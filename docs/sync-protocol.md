@@ -50,7 +50,7 @@ only whether one is set and its last four characters.
 | `node_id` | Which till. Also in the header. |
 | `sent_at` | When this request was built, ISO 8601 with offset. |
 | `rows[].id` | The queue row's id **on that node**. Unique per node, never reused. |
-| `rows[].table_name` | `customers`, `items`, `invoices`, `invoice_lines`, `credit_notes`, `credit_note_lines`, `payments`, `stock_movements`, `purchases` or `purchase_lines`. **`price_lists` and `item_prices` are not sent yet** — see the note under `customers` below. |
+| `rows[].table_name` | `customers`, `items`, `invoices`, `invoice_lines`, `credit_notes`, `credit_note_lines`, `payments`, `stock_movements`, `purchases`, `purchase_lines` or `quotations`. **`price_lists`, `item_prices` and `quotation_lines` are not sent yet** — see the notes under `customers` and `quotations` below. |
 | `rows[].row_id` | The record's primary key on that node. |
 | `rows[].op` | `insert` or `update`. |
 | `rows[].recorded_at` | When the write happened locally, `YYYY-MM-DD HH:MM:SS`, local time. |
@@ -137,6 +137,38 @@ Keys are the column names. Money is a JSON number in rupees; `id` fields are int
   "notes": "Part payment by hand",   // null when none was typed
   "sync_status": "pending",          // this node's own bookkeeping; ignore it
   "created_at": "2026-09-16 11:36:02",
+  "created_by_user_id": 1 }
+
+// quotations — an offer, not a sale. Nothing here has moved stock or money: a quotation
+// affects neither until it is converted, at which point an ordinary `invoices` row
+// arrives and `converted_invoice_id` points at it.
+//
+// The lines are NOT sent. `quotation_lines` has no envelope yet, so the far end gets the
+// document and its totals without its working — enough to list and reconcile a quote,
+// not enough to reprint one. Recorded here rather than quietly omitted.
+//
+// A quote may have NO customer_id: one can be priced before anybody is named. It cannot
+// be converted in that state, but it is a real row and it is sent.
+{ "id": 3, "quote_no": "Q-2026-0003", "date": "2026-08-01",
+  "valid_until": "2026-08-31",        // null means the offer does not lapse, which is
+                                      // NOT the same as an expiry of today
+  "customer_id": 1,                   // may be null
+  "status": "expired",                // "draft" | "sent" | "converted" | "rejected" |
+                                      // "expired". Expired is derived from valid_until
+                                      // by the till and then stored, so a row can arrive
+                                      // expired without anybody having touched it.
+  "pre_discount_subtotal": 620.0,
+  "discount_amount": 0.0,
+  "invoice_discount_type": "none", "invoice_discount_value": 0.0,
+  "invoice_discount_amount": 0.0,
+  "subtotal": 620.0,                  // the TAXABLE value, after every discount
+  "cgst": 55.8, "sgst": 55.8, "igst": 0.0,
+  "grand_total": 731.6,
+  "converted_invoice_id": null,       // the invoices row this became, once it did
+  "notes": null,
+  "sync_status": "pending",           // this node's own bookkeeping; ignore it
+  "created_at": "2026-09-20 12:04:11",
+  "updated_at": "2026-09-20 12:09:02",
   "created_by_user_id": 1 }
 
 // stock_movements — every reason a quantity changed, and the only stock record sent.

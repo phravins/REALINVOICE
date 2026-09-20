@@ -7,8 +7,8 @@
 
 use realinvoice_core::{
     seed, DateRange, DiscountType, InvoiceFilter, ItemPrice, LoginOutcome, NewCreditNote,
-    NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewPayment, NewUser, PaymentStatus,
-    Role, User,
+    NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewPayment, NewQuotation, NewUser,
+    PaymentStatus, Role, User,
 };
 use realinvoice_desktop_lib::commands::{
     check_credit_approval_for_test, check_discount_approval_for_test,
@@ -16,7 +16,8 @@ use realinvoice_desktop_lib::commands::{
     check_purchase_for_test as check_purchase, describe_wait, describe_window, discount_percent,
     require_owner_for_test as require_owner, require_session_for_test as require_session,
     ExpectedTotals, NewCreditNotePayload, NewCustomerPayload, NewInvoicePayload, NewItemPayload,
-    NewLinePayload, NewPaymentPayload, NewPurchaseLinePayload, NewPurchasePayload, OwnerApproval,
+    NewLinePayload, NewPaymentPayload, NewPurchaseLinePayload, NewPurchasePayload,
+    NewQuotationPayload, OwnerApproval,
 };
 use realinvoice_desktop_lib::state::{AppState, Session, DB_FILE_NAME};
 
@@ -1962,7 +1963,6 @@ fn only_an_owner_can_set_a_credit_limit() {
     assert!(require_owner(Some(Session { token: "t".into(), user: cashier })).is_err());
 }
 
-
 /* --------------------------------------------------------------------- stock */
 
 fn purchase_payload(quantity: f64, cost_price: f64) -> NewPurchasePayload {
@@ -2077,4 +2077,68 @@ fn only_an_owner_records_a_purchase_or_corrects_a_count() {
         require_session(Some(Session { token: "t".into(), user: cashier })).is_ok(),
         "a cashier still bills, and still sees the stock warning while doing it"
     );
+}
+
+/* ---------------------------------------------------------------- quotations */
+
+fn quotation_payload(valid_until: Option<&str>) -> NewQuotationPayload {
+    NewQuotationPayload {
+        customer_id: Some(1),
+        date: Some("2026-09-20".into()),
+        valid_until: valid_until.map(Into::into),
+        place_of_supply: Some("TN".into()),
+        invoice_discount_type: DiscountType::Percentage,
+        invoice_discount_value: 10.0,
+        notes: Some("  Delivery in two weeks  ".into()),
+        lines: vec![NewLinePayload {
+            item_id: 3,
+            qty: 40.0,
+            rate: None,
+            tax_rate: None,
+            discount_type: DiscountType::None,
+            discount_value: 0.0,
+        }],
+    }
+}
+
+#[test]
+fn a_quotation_payload_survives_the_trip_into_core() {
+    let new = NewQuotation::from(quotation_payload(Some("2026-10-31")));
+
+    assert_eq!(new.customer_id, Some(1));
+    assert_eq!(new.valid_until.as_deref(), Some("2026-10-31"));
+    assert_eq!(new.invoice_discount_type, DiscountType::Percentage);
+    assert_eq!(new.invoice_discount_value, 10.0);
+    assert_eq!(new.notes.as_deref(), Some("Delivery in two weeks"), "trimmed");
+    assert_eq!(new.lines.len(), 1);
+    assert_eq!(new.lines[0].rate, None, "the rate stays core's to resolve");
+    assert_eq!(
+        new.created_by_user_id, None,
+        "attribution is filled from the session, never sent by the screen"
+    );
+}
+
+#[test]
+fn a_blank_expiry_means_no_expiry_rather_than_an_unparseable_date() {
+    // The date box arrives as "" when nobody picked one. Passed through, that is a date
+    // core cannot read; what it means is that the offer does not lapse.
+    for blank in [Some(""), Some("   "), None] {
+        let new = NewQuotation::from(quotation_payload(blank));
+        assert_eq!(new.valid_until, None, "got {blank:?}");
+    }
+
+    let blank_note = NewQuotation::from(NewQuotationPayload {
+        notes: Some("   ".into()),
+        ..quotation_payload(None)
+    });
+    assert_eq!(blank_note.notes, None);
+}
+
+#[test]
+fn a_quotation_may_arrive_with_no_customer() {
+    let new = NewQuotation::from(NewQuotationPayload {
+        customer_id: None,
+        ..quotation_payload(None)
+    });
+    assert_eq!(new.customer_id, None, "a walk-in can be quoted before being named");
 }

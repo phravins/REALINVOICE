@@ -7,15 +7,16 @@
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use realinvoice_core::{
-    auth, gst, sync, CreditCheck, CreditNote, CreditNoteDetail, CreditableLine, Customer,
-    CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal, DateRange, DemoDataCleared,
-    DiscountType, DiscountedTotals, Invoice, InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet,
-    InvoiceSummary, Item, ItemFilter, ItemPrice, ItemPriceRow, Lockout, LoginOutcome,
-    NewCreditNote, NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment,
-    NewPurchase, NewPurchaseLine, NewStockAdjustment, NewUser, PaymentMix, PriceList, PricedItem,
-    Purchase, PurchaseDetail, RecordedPayment, ResolvedRate, Role, SalesSummary, StockLedgerEntry,
-    StockMovement, StockWarning, SyncStatus, TopItem, User, LOGIN_WINDOW_MINUTES,
-    MAX_FAILED_LOGINS,
+    auth, gst, sync, ConvertQuotation, CreditCheck, CreditNote, CreditNoteDetail, CreditableLine,
+    Customer, CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal, DateRange,
+    DemoDataCleared, DiscountType, DiscountedTotals, Invoice, InvoiceDetail, InvoiceFilter,
+    InvoiceLine, InvoiceNet, InvoiceSummary, Item, ItemFilter, ItemPrice, ItemPriceRow,
+    LinePriceChoice, Lockout, LoginOutcome, NewCreditNote, NewCreditNoteLine, NewCustomer,
+    NewInvoice, NewInvoiceLine, NewItem, NewPayment, NewPurchase, NewPurchaseLine, NewQuotation,
+    NewStockAdjustment, NewUser, PaymentMix, PriceChange, PriceList, PricedItem, Purchase,
+    PurchaseDetail, Quotation, QuotationDetail, QuotationFilter, QuotationSummary, QuoteStatus,
+    RecordedPayment, ResolvedRate, Role, SalesSummary, StockLedgerEntry, StockMovement,
+    StockWarning, SyncStatus, TopItem, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -1645,4 +1646,213 @@ pub fn adjust_stock(
             created_by_user_id: Some(session.user.id),
         })
         .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------- quotations
+
+/// What the quotation screen sends. The same shape the billing screen posts, minus the
+/// payment type — nothing has been paid, because nothing has been sold.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewQuotationPayload {
+    #[serde(default)]
+    pub customer_id: Option<i64>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    #[serde(default)]
+    pub place_of_supply: Option<String>,
+    #[serde(default)]
+    pub invoice_discount_type: DiscountType,
+    #[serde(default)]
+    pub invoice_discount_value: f64,
+    #[serde(default)]
+    pub notes: Option<String>,
+    pub lines: Vec<NewLinePayload>,
+}
+
+impl From<NewQuotationPayload> for NewQuotation {
+    fn from(payload: NewQuotationPayload) -> Self {
+        NewQuotation {
+            customer_id: payload.customer_id,
+            date: payload.date,
+            valid_until: blank_to_none(payload.valid_until),
+            place_of_supply: payload.place_of_supply,
+            invoice_discount_type: payload.invoice_discount_type,
+            invoice_discount_value: payload.invoice_discount_value,
+            notes: blank_to_none(payload.notes),
+            // Never sent by the frontend — filled from the session, like an invoice's.
+            created_by_user_id: None,
+            lines: payload.lines.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// An empty box means "not set", not an empty string. A blank `valid_until` in particular
+/// has to arrive as `None` or it becomes an unparseable date rather than "no expiry".
+fn blank_to_none(value: Option<String>) -> Option<String> {
+    value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// Saves a new quotation in draft.
+///
+/// Any signed-in user: quoting is ordinary counter work, and a cashier who had to fetch
+/// the owner to price a job would write the figure on paper instead.
+#[tauri::command]
+pub fn create_quotation(
+    quotation: NewQuotationPayload,
+    state: State<'_, AppState>,
+) -> Result<QuotationDetail, String> {
+    let session = require_session(&state)?;
+    let mut new = NewQuotation::from(quotation);
+    new.created_by_user_id = Some(session.user.id);
+    state.db().create_quotation(&new).map_err(|e| e.to_string())
+}
+
+/// Rewrites a draft (or a lapsed) quotation. Core refuses the rest.
+#[tauri::command]
+pub fn update_quotation(
+    quotation_id: i64,
+    quotation: NewQuotationPayload,
+    state: State<'_, AppState>,
+) -> Result<QuotationDetail, String> {
+    let session = require_session(&state)?;
+    let mut new = NewQuotation::from(quotation);
+    new.created_by_user_id = Some(session.user.id);
+    state.db().update_quotation(quotation_id, &new).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_quotation(
+    quotation_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Option<QuotationDetail>, String> {
+    require_session(&state)?;
+    state.db().get_quotation(quotation_id).map_err(|e| e.to_string())
+}
+
+/// The quotations list. Sweeps expiries first, so nothing is shown as live the day after
+/// it lapsed.
+#[tauri::command]
+pub fn list_quotations(
+    filter: QuotationFilter,
+    state: State<'_, AppState>,
+) -> Result<Vec<QuotationSummary>, String> {
+    require_session(&state)?;
+    state.db().list_quotations(&filter).map_err(|e| e.to_string())
+}
+
+/// Marks a quotation sent or rejected, or returns one to draft.
+#[tauri::command]
+pub fn set_quotation_status(
+    quotation_id: i64,
+    status: QuoteStatus,
+    state: State<'_, AppState>,
+) -> Result<Quotation, String> {
+    require_session(&state)?;
+    state.db().set_quotation_status(quotation_id, status).map_err(|e| e.to_string())
+}
+
+/// Runs the expiry sweep, for app start. Returns how many lapsed.
+#[tauri::command]
+pub fn expire_quotations(state: State<'_, AppState>) -> Result<usize, String> {
+    require_session(&state)?;
+    state.db().expire_quotations().map_err(|e| e.to_string())
+}
+
+/// Which lines on a quotation are priced differently today.
+///
+/// Asked before a conversion so the operator is shown the difference rather than having
+/// it applied to them.
+#[tauri::command]
+pub fn quotation_price_changes(
+    quotation_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<PriceChange>, String> {
+    require_session(&state)?;
+    state.db().quotation_price_changes(quotation_id).map_err(|e| e.to_string())
+}
+
+/// Turns a quotation into a real invoice.
+///
+/// Goes through the same gates a bill typed at the counter goes through, because that is
+/// what this is: the discount ceiling and the credit limit are checked against the
+/// figures core computes, not the ones the quote was saved with. A quote drafted last
+/// month must not be a way around a limit set last week.
+#[tauri::command]
+pub fn convert_quotation(
+    quotation_id: i64,
+    payment_type: String,
+    price_choices: Vec<LinePriceChoice>,
+    approval: Option<OwnerApproval>,
+    state: State<'_, AppState>,
+) -> Result<SavedInvoice, String> {
+    let session = require_session(&state)?;
+    let mut db = state.db();
+
+    let detail = db
+        .get_quotation(quotation_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("quotation {quotation_id} no longer exists"))?;
+    let customer = detail
+        .customer
+        .clone()
+        .ok_or_else(|| "Attach a customer before converting this quotation.".to_string())?;
+
+    // Priced as the invoice will be priced, including whichever rates the operator chose
+    // to honour, so the gates below see the real figures.
+    let choices: std::collections::HashMap<i64, bool> =
+        price_choices.iter().map(|c| (c.quotation_line_id, c.keep_quoted_rate)).collect();
+    let lines: Vec<NewInvoiceLine> = detail
+        .lines
+        .iter()
+        .map(|line| NewInvoiceLine {
+            item_id: line.item_id,
+            qty: line.qty,
+            rate: if choices.get(&line.id).copied().unwrap_or(true) {
+                Some(line.rate)
+            } else {
+                None
+            },
+            tax_rate: None,
+            discount_type: line.discount_type,
+            discount_value: line.discount_value,
+        })
+        .collect();
+
+    let totals = db
+        .price_invoice(&NewInvoice {
+            customer_id: customer.id,
+            date: None,
+            payment_type: payment_type.clone(),
+            created_by_user_id: None,
+            invoice_discount_type: detail.quotation.invoice_discount_type,
+            invoice_discount_value: detail.quotation.invoice_discount_value,
+            lines,
+        })
+        .map_err(|e| e.to_string())?;
+
+    check_discount_approval(&mut db, &session, &totals, approval.as_ref())?;
+    check_credit_approval(
+        &mut db,
+        &session,
+        &payment_type,
+        customer.id,
+        totals.grand_total,
+        approval.as_ref(),
+    )?;
+
+    let invoice = db
+        .convert_quotation(&ConvertQuotation {
+            quotation_id,
+            payment_type,
+            date: None,
+            created_by_user_id: Some(session.user.id),
+            price_choices,
+        })
+        .map_err(|e| e.to_string())?;
+
+    let lines = db.invoice_lines(invoice.id).map_err(|e| e.to_string())?;
+    let queued_sync_rows = db.pending_sync_rows().map_err(|e| e.to_string())?.len();
+    Ok(SavedInvoice { invoice, lines, customer, queued_sync_rows })
 }

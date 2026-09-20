@@ -136,6 +136,11 @@
           <span class="truncate">Billing</span>
         </button>
         <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+                role="tab" data-pane="quotations" aria-selected="false">
+          <span class="hero-document-text size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="truncate">Quotations</span>
+        </button>
+        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
                 role="tab" data-pane="history" aria-selected="false">
           <span class="hero-clock size-4.5 shrink-0" aria-hidden="true"></span>
           <span class="truncate">History</span>
@@ -240,12 +245,33 @@
 
         <header class="flex flex-wrap items-center justify-between gap-4" id="txn-head">
           <div class="flex items-center gap-3">
-            <h1 class="text-xl font-semibold tracking-tight">New Transaction</h1>
+            <h1 class="text-xl font-semibold tracking-tight" id="txn-title">New Transaction</h1>
             <span class="rounded-field bg-base-300 px-2 py-0.5 font-mono text-xs text-base-content"
                   id="inv-no" hidden></span>
+            <span class="rounded-field bg-base-300 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wider text-base-content/70"
+                  id="quote-status" hidden></span>
           </div>
-
+          <button id="quote-abandon" type="button" hidden
+                  class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content">
+            <span class="hero-arrow-left size-4" aria-hidden="true"></span> All quotations
+          </button>
         </header>
+
+        <!-- Quotation-only. Everything else on this screen — the customer, the item rows,
+             the price-list resolution, the per-line and per-bill discounts, the GST
+             summary — is the billing screen itself, running in a different mode. A second
+             copy of it would be a second set of arithmetic to keep in step. -->
+        <div class="flex flex-wrap items-end gap-3" id="quote-fields" hidden>
+          <label class="flex flex-col gap-1 text-xs text-base-content/60 w-44">Valid until
+            <input id="q-valid" type="date"
+                   class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono" />
+          </label>
+          <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs text-base-content/60">Note
+            <input id="q-notes" type="text" placeholder="Anything the customer should read with it"
+                   class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+          </label>
+          <p class="text-xs text-base-content/45">Leave the date blank for an offer that does not lapse</p>
+        </div>
 
         <div class="flex flex-1 flex-col gap-4">
           <!-- The Customer section. Previously this was an unlabelled box in the page
@@ -505,6 +531,8 @@
 
         <div class="flex flex-wrap items-center justify-end gap-3" id="txn-actions">
           <span class="text-sm text-base-content/60" id="action-msg"></span>
+          <button id="quote-convert" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content">Convert to Invoice</button>
+          <button id="quote-save" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save Quotation</button>
           <button id="print-lock" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Print &amp; Lock (F5)</button>
         </div>
       </section>
@@ -656,6 +684,71 @@
             <div id="credit-list"></div>
             <div class="w-full max-w-sm self-end" id="credit-net"></div>
           </div>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-quotations" role="tabpanel">
+        <div class="flex flex-1 flex-col gap-4">
+          <header class="flex flex-wrap items-start justify-between gap-4">
+            <div>
+              <h1 class="text-xl font-semibold tracking-tight">Quotations</h1>
+              <p class="mt-1 max-w-prose text-sm text-base-content/60">What a sale would
+                come to, priced the way it would actually be billed. Nothing here moves
+                stock or puts anybody in debt until it is converted.</p>
+            </div>
+            <button id="quote-new" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+              <span class="hero-plus size-4" aria-hidden="true"></span> New Quotation
+            </button>
+          </header>
+
+          <div class="flex flex-wrap items-end gap-3">
+            <label class="flex flex-col gap-1 text-xs text-base-content/60 w-40">Status
+              <select id="q-status" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
+                <option value="">All</option>
+                <option value="draft">Draft</option>
+                <option value="sent">Sent</option>
+                <option value="converted">Converted</option>
+                <option value="rejected">Rejected</option>
+                <option value="expired">Expired</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-base-content/60 w-40">From
+              <input id="q-from" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-base-content/60 w-40">To
+              <input id="q-to" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+            </label>
+            <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs text-base-content/60">Search
+              <input id="q-search" type="text" autocomplete="off" placeholder="Customer name or quote number"
+                     class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
+            </label>
+            <button id="q-apply" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content">
+              <span class="hero-funnel size-4" aria-hidden="true"></span> Apply
+            </button>
+          </div>
+
+          <div class="flex flex-1 flex-col overflow-x-auto">
+            <table class="w-full text-left">
+              <thead>
+                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
+                  <th class="w-32">Quote #</th>
+                  <th class="w-28">Date</th>
+                  <th>Customer</th>
+                  <th class="w-32">Valid until</th>
+                  <th class="w-28">Status</th>
+                  <th class="w-36 text-right">Grand Total (₹)</th>
+                </tr>
+              </thead>
+              <tbody id="quotes-body"></tbody>
+            </table>
+            <div class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center"
+                 id="quotes-empty" hidden>
+              <span class="hero-document-text size-8 text-base-content/25" aria-hidden="true"></span>
+              <p class="text-sm font-medium text-base-content">No quotations match</p>
+              <p class="text-xs text-base-content/60">Widen the filters, or start a new one</p>
+            </div>
+          </div>
+          <p class="text-xs text-base-content/45" id="quotes-count"></p>
         </div>
       </section>
 
@@ -1363,6 +1456,54 @@
         </div>
         <p class="min-h-[18px] text-xs text-base-content/60" id="adj-msg" aria-live="polite"></p>
       </form>
+    </div>
+
+    <!-- Asked when a quoted price is no longer the price. Neither answer is the obvious
+         one — honouring a stale figure and charging today's are both defensible, and both
+         are the shop's call — so nothing is preselected and nothing is defaulted. Core
+         refuses a conversion that leaves any of these unanswered. -->
+    <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-300/70 p-4"
+         id="drift-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="drift-title">
+      <div class="flex w-full max-w-2xl flex-col gap-4 rounded-box border border-base-300 bg-base-100 p-5 shadow-sm">
+        <div>
+          <h2 class="text-lg font-semibold tracking-tight" id="drift-title">Convert to invoice</h2>
+          <p class="mt-1 text-sm text-base-content/60" id="drift-what"></p>
+        </div>
+
+        <!-- Asked here rather than on the quotation screen, because this is the moment a
+             payment decision exists: a quote is not paid by anything. -->
+        <div class="flex flex-wrap items-center gap-2" id="conv-pay" role="radiogroup"
+             aria-label="Payment type">
+          <span class="mr-1 text-sm text-base-content/60">Payment</span>
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+            <input type="radio" name="conv-payment" value="upi" class="accent-primary" /><span>UPI</span></label>
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+            <input type="radio" name="conv-payment" value="cash" checked class="accent-primary" /><span>Cash</span></label>
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+            <input type="radio" name="conv-payment" value="card" class="accent-primary" /><span>Card</span></label>
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+            <input type="radio" name="conv-payment" value="credit" class="accent-primary" /><span>Credit / On Account</span></label>
+        </div>
+
+        <div class="max-h-80 overflow-y-auto" id="drift-table" hidden>
+          <table class="w-full text-left">
+            <thead>
+              <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
+                <th>Item</th>
+                <th class="w-32 pr-4 text-right">Quoted</th>
+                <th class="w-32 pr-6 text-right">Now</th>
+                <th class="w-56">Bill at</th>
+              </tr>
+            </thead>
+            <tbody id="drift-body"></tbody>
+          </table>
+        </div>
+        <div class="flex flex-wrap items-center gap-3">
+          <button type="button" id="drift-ok" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Convert</button>
+          <button type="button" id="drift-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
+          <span class="text-xs text-base-content/60" id="drift-msg" aria-live="polite"></span>
+        </div>
+      </div>
     </div>
 
     <!-- Where UI.toast() puts its notes. Fixed, so it is not in any pane's scroll, and

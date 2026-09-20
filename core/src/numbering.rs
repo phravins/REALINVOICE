@@ -1,13 +1,13 @@
 //! Document numbering: `RI-YYYY-NNNN` for invoices, `CN-YYYY-NNNN` for credit notes,
-//! each sequential within an Indian financial year.
+//! `Q-YYYY-NNNN` for quotations, each sequential within an Indian financial year.
 //!
 //! The financial year runs 1 April to 31 March, and `YYYY` is the year it *starts* in:
 //! 2026-09-11 and 2027-02-11 both sit in FY 2026 and share one counter, which resets to
 //! 0001 on 2027-04-01.
 //!
-//! The two series are **separate counters**, as GST expects: an invoice and a credit note
+//! The series are **separate counters**, as GST expects: an invoice and a credit note
 //! raised the same afternoon are `RI-2026-0007` and `CN-2026-0001`. They share the
-//! formatting and the financial-year rule so a change to either lands in one place.
+//! formatting and the financial-year rule so a change to any of them lands in one place.
 
 use chrono::{Datelike, NaiveDate};
 
@@ -28,6 +28,13 @@ pub const INVOICE_PREFIX: &str = "RI";
 /// The prefix on a credit note number. A different series, not a variant of the same one.
 pub const CREDIT_NOTE_PREFIX: &str = "CN";
 
+/// The prefix on a quotation number.
+///
+/// A third separate counter. A quote is an offer, not a tax document, and a number that
+/// could be mistaken for an invoice number is a number somebody will eventually pay
+/// against — or file a return on.
+pub const QUOTE_PREFIX: &str = "Q";
+
 /// Formats a sequence number for a financial year.
 pub fn format_invoice_no(fy: i32, sequence: u32) -> String {
     format_document_no(INVOICE_PREFIX, fy, sequence)
@@ -36,6 +43,11 @@ pub fn format_invoice_no(fy: i32, sequence: u32) -> String {
 /// Formats a credit note number.
 pub fn format_credit_note_no(fy: i32, sequence: u32) -> String {
     format_document_no(CREDIT_NOTE_PREFIX, fy, sequence)
+}
+
+/// Formats a quotation number.
+pub fn format_quote_no(fy: i32, sequence: u32) -> String {
+    format_document_no(QUOTE_PREFIX, fy, sequence)
 }
 
 /// `PREFIX-YYYY-NNNN`.
@@ -69,6 +81,11 @@ pub fn next_invoice_no(fy: i32, highest_existing: Option<&str>) -> Result<String
 /// The next credit note number in `fy`.
 pub fn next_credit_note_no(fy: i32, highest_existing: Option<&str>) -> Result<String> {
     next_document_no(CREDIT_NOTE_PREFIX, fy, highest_existing)
+}
+
+/// The next quotation number in `fy`.
+pub fn next_quote_no(fy: i32, highest_existing: Option<&str>) -> Result<String> {
+    next_document_no(QUOTE_PREFIX, fy, highest_existing)
 }
 
 /// The next number in a series.

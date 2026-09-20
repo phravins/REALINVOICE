@@ -1080,3 +1080,223 @@ pub struct NewStockAdjustment {
     #[serde(default)]
     pub created_by_user_id: Option<i64>,
 }
+
+/* -------------------------------------------------------------------- quotations */
+
+/// Where a quotation stands.
+///
+/// `Expired` is derived from `valid_until` rather than set by anybody, but it is *stored*
+/// once observed — see `Db::expire_quotations`. A status that only existed as a
+/// computation would have to be recomputed identically everywhere, and the one place that
+/// forgot would offer to convert a dead quote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuoteStatus {
+    /// Still being worked on, and the only state in which it can be edited.
+    Draft,
+    /// Given to the customer. Nothing functional changes; it is how a counter tells the
+    /// quotes it is waiting on from the ones it has not finished.
+    Sent,
+    /// Became an invoice. Terminal.
+    Converted,
+    /// The customer said no. Terminal.
+    Rejected,
+    /// `valid_until` passed while it was still open. Terminal until somebody extends it.
+    Expired,
+}
+
+impl QuoteStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QuoteStatus::Draft => "draft",
+            QuoteStatus::Sent => "sent",
+            QuoteStatus::Converted => "converted",
+            QuoteStatus::Rejected => "rejected",
+            QuoteStatus::Expired => "expired",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "draft" => Some(QuoteStatus::Draft),
+            "sent" => Some(QuoteStatus::Sent),
+            "converted" => Some(QuoteStatus::Converted),
+            "rejected" => Some(QuoteStatus::Rejected),
+            "expired" => Some(QuoteStatus::Expired),
+            _ => None,
+        }
+    }
+
+    /// Whether the offer is still live — the two states a quote can leave under its own
+    /// steam. The others are where a quote stops.
+    pub fn is_open(self) -> bool {
+        matches!(self, QuoteStatus::Draft | QuoteStatus::Sent)
+    }
+
+    /// Whether its lines, customer and dates may still be changed.
+    ///
+    /// A draft, because it is still being written — and an expired one, because extending
+    /// the offer is how a lapsed quote comes back and that is an edit like any other.
+    ///
+    /// Not a sent one: the customer is holding a piece of paper, and editing the row
+    /// behind it would leave the two disagreeing with nothing to say which is real. An
+    /// expired quote escapes that objection because the paper is void on its own face —
+    /// it says what date it lapsed on — so rewriting it contradicts nothing.
+    ///
+    /// Never a converted or rejected one. Those are finished.
+    pub fn is_editable(self) -> bool {
+        matches!(self, QuoteStatus::Draft | QuoteStatus::Expired)
+    }
+}
+
+/// An offer: what a sale would come to, priced by the same code that prices a real one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Quotation {
+    pub id: i64,
+    pub quote_no: String,
+    pub date: String,
+    /// `None` means the offer does not lapse.
+    pub valid_until: Option<String>,
+    /// `None` until somebody is named. A quote may be priced before there is a customer;
+    /// an invoice may not.
+    pub customer_id: Option<i64>,
+    pub status: QuoteStatus,
+    pub pre_discount_subtotal: f64,
+    pub discount_amount: f64,
+    pub invoice_discount_type: DiscountType,
+    pub invoice_discount_value: f64,
+    pub invoice_discount_amount: f64,
+    /// The **taxable** value, after every discount — same meaning as on an invoice.
+    pub subtotal: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub grand_total: f64,
+    /// The invoice this became, once it did.
+    pub converted_invoice_id: Option<i64>,
+    pub notes: Option<String>,
+    pub sync_status: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub created_by_user_id: Option<i64>,
+}
+
+/// One quoted line, carrying every frozen figure an invoice line carries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotationLine {
+    pub id: i64,
+    pub quotation_id: i64,
+    pub item_id: i64,
+    pub qty: f64,
+    /// The rate as quoted. Frozen — a quote whose price could move is not a quote.
+    pub rate: f64,
+    pub tax_rate: f64,
+    pub line_total: f64,
+    pub discount_type: DiscountType,
+    pub discount_value: f64,
+    pub discount_amount: f64,
+    pub invoice_discount_share: f64,
+    pub taxable_value: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotationDetail {
+    pub quotation: Quotation,
+    pub lines: Vec<QuotationLine>,
+    pub customer: Option<Customer>,
+    /// The catalogue rows the lines point at, so a screen can name what was quoted
+    /// without a round trip per line. A line stores an `item_id`, not a description —
+    /// the description is the catalogue's and may since have been corrected.
+    pub items: Vec<Item>,
+}
+
+/// A quotation for the list screen, with the customer's name already joined on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotationSummary {
+    pub quotation: Quotation,
+    /// `None` for a quote raised before anybody was named.
+    pub customer_name: Option<String>,
+}
+
+/// What a caller hands to `Db::create_quotation` or `Db::update_quotation`.
+///
+/// Deliberately the same shape as [`NewInvoice`] minus `payment_type`: nothing has been
+/// paid, because nothing has been sold. The lines are [`NewInvoiceLine`]s so the pricing
+/// path is literally the same code, not a parallel one that agrees today.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewQuotation {
+    #[serde(default)]
+    pub customer_id: Option<i64>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    /// Only used when no customer is attached, exactly as on the billing screen: it
+    /// decides the CGST/SGST-versus-IGST split so the figures are not blank until
+    /// somebody is named.
+    #[serde(default)]
+    pub place_of_supply: Option<String>,
+    #[serde(default)]
+    pub invoice_discount_type: DiscountType,
+    #[serde(default)]
+    pub invoice_discount_value: f64,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub created_by_user_id: Option<i64>,
+    #[serde(default)]
+    pub lines: Vec<NewInvoiceLine>,
+}
+
+/// One line whose price has moved since the quote was drafted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PriceChange {
+    pub quotation_line_id: i64,
+    pub item_id: i64,
+    pub item_code: String,
+    pub description: String,
+    /// What the customer was told.
+    pub quoted_rate: f64,
+    /// What the price list says today.
+    pub current_rate: f64,
+}
+
+/// What to do about one line whose price has moved.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LinePriceChoice {
+    pub quotation_line_id: i64,
+    /// `true` bills what was quoted; `false` bills today's rate. There is no default —
+    /// see `Db::convert_quotation`, which refuses to guess.
+    pub keep_quoted_rate: bool,
+}
+
+/// How a conversion should handle prices that have moved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConvertQuotation {
+    pub quotation_id: i64,
+    pub payment_type: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub created_by_user_id: Option<i64>,
+    /// One entry per line whose price has moved. A conversion with drift and no choices
+    /// is refused rather than resolved silently.
+    #[serde(default)]
+    pub price_choices: Vec<LinePriceChoice>,
+}
+
+/// The list screen's filter.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuotationFilter {
+    #[serde(default)]
+    pub status: Option<QuoteStatus>,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Matched against the customer's name and against the quote number.
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
+}

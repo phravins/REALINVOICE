@@ -384,6 +384,9 @@
       $("purchase-form").hidden = true;
       loadCatalogue();
       status("The catalogue the billing screen prices from.");
+    } else if (name === "quotations") {
+      loadQuotations();
+      status("What a sale would come to, before it is one.");
     } else if (name === "billing") {
       // A sale or a credit note moves stock, so what was low a minute ago may not be.
       refreshLowStockBadge();
@@ -1112,7 +1115,11 @@
       return {
         item_id: row.item_id,
         qty: row.qty,
-        rate: null,
+        // Null for an ordinary bill — the rate is core's to resolve from the customer's
+        // price list. A row loaded from a saved quotation sends the rate that was
+        // quoted, so the screen shows the offer rather than what the offer would be if
+        // it were written today.
+        rate: row.quoted_rate == null ? null : row.quoted_rate,
         tax_rate: null,
         discount_type: row.discount_type || "none",
         discount_value: row.discount_value || 0,
@@ -1327,9 +1334,11 @@
    * to what anyone owes, however large. Core checks again on the way to the save, so a
    * stale answer here cannot let one through.
    */
-  function creditApprovalReason(grandTotal) {
+  function creditApprovalReason(grandTotal, paymentType) {
     if (!invoke || !customer || !user || user.role === "owner") return Promise.resolve(null);
-    if (selectedPayment() !== "credit") return Promise.resolve(null);
+    // The billing screen's own selector by default; a conversion passes the one from its
+    // dialog, because that is where the decision was actually made.
+    if ((paymentType || selectedPayment()) !== "credit") return Promise.resolve(null);
 
     return invoke("check_credit_limit", { customerId: customer.id, amount: grandTotal })
       .then(function (check) {
@@ -1393,11 +1402,19 @@
   function setLocked(on) {
     locked = on;
 
+    // A read-only *quotation* is locked by the same mechanism, so there is only ever one
+    // idea of "frozen" on this screen. Three things differ, and each for a reason: the
+    // quote keeps its header (that is where its number, its status and the way back to
+    // the list live), it never shows the invoice-saved banner (no invoice was saved), and
+    // it keeps the action bar, because a quote that has been sent is not editable but is
+    // still very much convertible.
+    var quoting = docMode === "quotation";
+
     // The editing header (customer search) and the editing controls are removed, not
     // disabled. A row of greyed-out buttons reads as broken; their absence reads as
     // finished.
-    $("txn-head").hidden = on;
-    $("saved-banner").hidden = !on;
+    $("txn-head").hidden = on && !quoting;
+    $("saved-banner").hidden = !on || quoting;
 
     // The Customer section stays — a locked card must still say who it was billed to —
     // but its editing controls go with everything else.
@@ -1411,7 +1428,7 @@
     // dropdown would imply the saved invoice could be repriced, and it cannot.
     renderPricing();
     $("add-item").hidden = on;
-    $("txn-actions").hidden = on;
+    $("txn-actions").hidden = on && !quoting;
     // A saved invoice's discount is part of the document now, not a control.
     $("invoice-discount").hidden = on;
     if (on) closeLineDiscount();
@@ -1419,10 +1436,12 @@
     // "Saving…" was the last thing this row said; the banner has superseded it.
     clearMessage();
 
-    // Payment becomes a stated fact rather than a choice still on offer.
-    $("pay-group").hidden = on;
-    $("pay-static").hidden = !on;
-    $("upi-box").hidden = on || selectedPayment() !== "upi";
+    // Payment becomes a stated fact rather than a choice still on offer — and on a
+    // quotation it is neither, because nothing has been paid. It is asked for at
+    // conversion, which is when money is actually involved.
+    $("pay-group").hidden = on || quoting;
+    $("pay-static").hidden = !on || quoting;
+    $("upi-box").hidden = on || quoting || selectedPayment() !== "upi";
 
     // Re-rendering swaps the Qty boxes and remove buttons for plain text, because
     // lineRowsHtml only draws them when the table is editable.
@@ -1473,6 +1492,9 @@
    */
   function printAndLock() {
     if (locked) return; // already saved; New Transaction is the only way on
+    // The screen is writing a quotation. Nothing to print, nothing to lock, and F5 must
+    // not silently save a different kind of document than the one it names.
+    if (docMode === "quotation") return;
 
     if (!customer) {
       // Not just a complaint: the message takes them to the box that satisfies it, and
@@ -1591,6 +1613,10 @@
   function newTransaction() {
     customer = null;
     rows = [];
+    // A blank screen is a blank bill unless somebody asks for a quotation. `newQuotation`
+    // and `openQuotation` call this first and then set the mode, so this is only
+    // resetting the ordinary case.
+    if (docMode === "quotation" && !openQuote) docMode = "invoice";
     lastQuote = null;
     lastSaved = null;
 
@@ -2035,6 +2061,10 @@
     // The point of the badge is being visible from the billing screen, so it is filled in
     // before any pane is opened rather than when Inventory first is.
     refreshLowStockBadge();
+    // Offers lapse by the calendar, not by anything anybody does, so a till that was off
+    // for a week catches up the moment it is switched on rather than the next time
+    // somebody happens to open the list.
+    sweepExpiredQuotations();
     startSyncPolling();
     showPane("billing");
     $("mobile-input").focus();
@@ -2419,6 +2449,455 @@
    * Clears an in-progress transaction. Confirms first if anything has been billed — a
    * stray Esc must not wipe a half-entered invoice.
    */
+  /* ----------------------------------------------------------------- quotations */
+
+  /**
+   * Which document the billing screen is currently writing: `"invoice"` or `"quotation"`.
+   *
+   * The two share this screen rather than having one each. Everything that makes a total
+   * — the customer, the price-list resolution, the per-line and per-bill discounts, the
+   * GST split — is identical, and a second copy of it would be a second set of arithmetic
+   * to keep in step with the first. What differs is the header, the payment selector, the
+   * save button, and which command it calls.
+   */
+  var docMode = "invoice";
+
+  /** The quotation open on the billing screen, or null when writing a fresh one. */
+  var openQuote = null;
+
+  function setDocMode(mode, quote) {
+    docMode = mode;
+    openQuote = quote || null;
+    var quoting = mode === "quotation";
+    var editable = !quoting || !openQuote || openQuote.status === "draft" ||
+                   openQuote.status === "expired";
+
+    $("txn-title").textContent = quoting
+      ? openQuote
+        ? "Quotation"
+        : "New Quotation"
+      : "New Transaction";
+    $("quote-fields").hidden = !quoting;
+    $("quote-abandon").hidden = !quoting;
+    $("quote-save").hidden = !quoting || !editable;
+    $("print-lock").hidden = quoting;
+    var convertible = quoting && openQuote &&
+                      (openQuote.status === "draft" || openQuote.status === "sent");
+    $("quote-convert").hidden = !convertible;
+
+    var badge = $("quote-status");
+    badge.hidden = !(quoting && openQuote);
+    if (quoting && openQuote) badge.textContent = openQuote.status;
+
+    $("inv-no").hidden = !(quoting && openQuote);
+    if (quoting && openQuote) $("inv-no").textContent = openQuote.quote_no;
+
+    // A quote that is no longer a draft is read-only on this screen, the same way a
+    // locked invoice is — one mechanism, so there is no second idea of "frozen". Called
+    // last, because `setLocked` reads `docMode` to decide what "frozen" means here.
+    setLocked(quoting ? !editable : false);
+  }
+
+  /** Opens the billing screen as a blank quotation. */
+  function newQuotation() {
+    newTransaction();
+    $("q-valid").value = "";
+    $("q-notes").value = "";
+    setDocMode("quotation", null);
+    showPane("billing");
+    $("mobile-input").focus();
+    status("A quotation prices a sale without making one.");
+  }
+
+  /** Loads a saved quotation onto the billing screen. */
+  function openQuotation(id) {
+    if (!invoke) return bridgeMissing("get_quotation");
+
+    invoke("get_quotation", { quotationId: id })
+      .then(function (detail) {
+        if (!detail) return status("That quotation no longer exists.");
+
+        newTransaction();
+        customer = detail.customer || null;
+
+        // Rebuilt as ordinary billing rows, so every control on the screen — the discount
+        // editor, the quantity boxes, the picker — works on them unchanged. The labels
+        // come from the detail rather than from a lookup per line: a quotation line
+        // stores an item id, and the name belongs to the catalogue.
+        var byId = {};
+        (detail.items || []).forEach(function (item) {
+          byId[item.id] = item;
+        });
+
+        rows = detail.lines.map(function (line) {
+          var item = byId[line.item_id] || {};
+          return {
+            item_id: line.item_id,
+            // An item deleted since the quote was drafted still shows its figures; only
+            // the name is gone, and blanking the row would hide a real offer.
+            item_code: item.item_code || "(removed)",
+            description: item.description || "",
+            qty: line.qty,
+            rate: line.rate,
+            // The rate as quoted, carried so re-pricing and re-saving this quote keep
+            // the promise. Without it, reopening a draft to fix a typo in the note would
+            // silently re-rate the whole offer at today's prices — which is the one thing
+            // a quotation exists to prevent. A line added fresh from the picker has no
+            // quoted rate and is resolved live, which is equally right.
+            quoted_rate: line.rate,
+            tax_rate: line.tax_rate,
+            total: line.line_total,
+            discount_type: line.discount_type,
+            discount_value: line.discount_value,
+            discount_amount: line.discount_amount,
+            custom: !!item.custom,
+          };
+        });
+
+        invoiceDiscount = {
+          type: detail.quotation.invoice_discount_type,
+          value: detail.quotation.invoice_discount_value,
+        };
+        $("id-type").value = invoiceDiscount.type;
+        $("id-value").value = invoiceDiscount.value || "";
+        syncInvoiceDiscountControls();
+
+        $("q-valid").value = detail.quotation.valid_until || "";
+        $("q-notes").value = detail.quotation.notes || "";
+
+        setDocMode("quotation", detail.quotation);
+        showPane("billing");
+        renderCustomer();
+
+        renderRows();
+        requote();
+        loadOutstanding();
+      })
+      .catch(function (err) {
+        status("get_quotation failed: " + errText(err));
+      });
+  }
+
+  /** What the quotation screen posts. Same shape the billing screen posts, no payment. */
+  function buildQuotePayload() {
+    return {
+      customer_id: customer ? customer.id : null,
+      date: null,
+      valid_until: $("q-valid").value || null,
+      place_of_supply: customer ? customer.place_of_supply : "TN",
+      invoice_discount_type: invoiceDiscount.type,
+      invoice_discount_value: invoiceDiscount.value,
+      notes: $("q-notes").value.trim() || null,
+      // A line that was already on this quote keeps the rate it was quoted at; a line
+      // just added is resolved from the price list, like a bill's. Sending null for both
+      // would re-rate a reopened quote on every save.
+      lines: rows.map(function (row) {
+        return {
+          item_id: row.item_id,
+          qty: row.qty,
+          rate: row.quoted_rate == null ? null : row.quoted_rate,
+          tax_rate: null,
+          discount_type: row.discount_type || "none",
+          discount_value: row.discount_value || 0,
+        };
+      }),
+    };
+  }
+
+  function saveQuotation() {
+    if (!rows.length) return saveError("Add at least one item.");
+    var bad = rows.filter(function (row) {
+      return !(row.qty > 0);
+    });
+    if (bad.length) return saveError("Every row needs a quantity above zero.");
+    if (!invoke) return bridgeMissing("create_quotation");
+
+    var button = $("quote-save");
+    button.disabled = true;
+    actionMsg("Saving…", false);
+
+    var editing = openQuote && openQuote.id;
+    var call = editing
+      ? invoke("update_quotation", {
+          quotationId: openQuote.id,
+          quotation: buildQuotePayload(),
+        })
+      : invoke("create_quotation", { quotation: buildQuotePayload() });
+
+    call
+      .then(function (detail) {
+        button.disabled = false;
+        setDocMode("quotation", detail.quotation);
+        actionMsg("", false);
+        status(
+          (editing ? "Updated " : "Saved ") + detail.quotation.quote_no + " · " +
+            rupees(detail.quotation.grand_total) + "."
+        );
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        saveError(errText(err));
+      });
+  }
+
+  /* ----------------------------------------------------- the quotations list */
+
+  /** The quotations currently listed, by index, so a row click knows what it opened. */
+  var quotations = [];
+
+  function quoteStatusBadge(status) {
+    var tone = {
+      draft: "bg-base-300 text-base-content/70",
+      sent: "bg-info/20 text-base-content",
+      converted: "bg-success/20 text-base-content",
+      rejected: "bg-error/15 text-base-content",
+      expired: "bg-warning text-warning-content",
+    }[status] || "bg-base-300 text-base-content/70";
+
+    return (
+      '<span class="whitespace-nowrap rounded-field px-1.5 py-0.5 text-2xs font-semibold ' +
+      'uppercase tracking-wider ' + tone + '">' + escapeHtml(status) + "</span>"
+    );
+  }
+
+  function loadQuotations() {
+    if (!invoke || !user) return;
+
+    var filter = {
+      status: $("q-status").value || null,
+      from: $("q-from").value || null,
+      to: $("q-to").value || null,
+      text: $("q-search").value.trim() || null,
+    };
+
+    invoke("list_quotations", { filter: filter })
+      .then(function (list) {
+        quotations = list;
+        $("quotes-body").innerHTML = list
+          .map(function (entry, index) {
+            var q = entry.quotation;
+            return (
+              '<tr class="cursor-pointer border-b border-base-200 text-sm ' +
+              'hover:bg-base-200/60" data-quote="' + index + '">' +
+              '<td class="py-2 font-mono">' + escapeHtml(q.quote_no) + "</td>" +
+              '<td class="py-2 font-mono text-base-content/60">' + escapeHtml(q.date) +
+              "</td>" +
+              '<td class="py-2">' +
+              (entry.customer_name
+                ? escapeHtml(entry.customer_name)
+                : '<span class="text-base-content/45">No customer yet</span>') +
+              "</td>" +
+              '<td class="py-2 font-mono text-base-content/60">' +
+              (q.valid_until ? escapeHtml(q.valid_until) : "—") + "</td>" +
+              '<td class="py-2">' + quoteStatusBadge(q.status) + "</td>" +
+              '<td class="py-2 text-right font-mono tabular-nums">' +
+              money(q.grand_total) + "</td></tr>"
+            );
+          })
+          .join("");
+
+        $("quotes-empty").hidden = list.length > 0;
+        var open = list.filter(function (entry) {
+          return entry.quotation.status === "draft" || entry.quotation.status === "sent";
+        }).length;
+        $("quotes-count").textContent =
+          list.length + " quotation(s) · " + open + " still open";
+      })
+      .catch(function (err) {
+        $("quotes-body").innerHTML = "";
+        $("quotes-empty").hidden = false;
+        status("list_quotations failed: " + errText(err));
+      });
+  }
+
+  /** Runs the expiry sweep at sign-in, and says so if anything lapsed while away. */
+  function sweepExpiredQuotations() {
+    if (!invoke) return;
+    invoke("expire_quotations")
+      .then(function (lapsed) {
+        if (!lapsed) return;
+        status(
+          lapsed === 1
+            ? "1 quotation has expired."
+            : lapsed + " quotations have expired."
+        );
+      })
+      .catch(function () {
+        // A sweep that could not run is not worth a message on the sign-in screen; the
+        // list runs it again when it loads.
+      });
+  }
+
+  $("quote-new").addEventListener("click", newQuotation);
+  $("q-apply").addEventListener("click", loadQuotations);
+  $("q-search").addEventListener("keydown", function (event) {
+    if (event.key === "Enter") loadQuotations();
+  });
+  $("quotes-body").addEventListener("click", function (event) {
+    var row = event.target.closest("[data-quote]");
+    if (row) openQuotation(quotations[Number(row.dataset.quote)].quotation.id);
+  });
+  $("quote-save").addEventListener("click", saveQuotation);
+  $("quote-abandon").addEventListener("click", function () {
+    setDocMode("invoice", null);
+    newTransaction();
+    showPane("quotations");
+  });
+
+  /* ------------------------------------------------------------- conversion */
+
+  /** The drift rows currently being answered, and the quote they belong to. */
+  var driftChanges = [];
+
+  function startConversion() {
+    if (!openQuote) return;
+    if (!customer) {
+      focusCustomerSection();
+      return saveError("Attach a customer before converting this quotation.");
+    }
+    if (!invoke) return bridgeMissing("quotation_price_changes");
+
+    actionMsg("Checking prices…", false);
+    invoke("quotation_price_changes", { quotationId: openQuote.id })
+      .then(function (changes) {
+        actionMsg("", false);
+        driftChanges = changes || [];
+        // The dialog opens either way. Converting always needs a payment decision — a
+        // quote is not paid by anything — and the prices that moved, when any have,
+        // belong in the same breath as that decision rather than before it.
+        showDrift(true);
+      })
+      .catch(function (err) {
+        saveError(errText(err));
+      });
+  }
+
+  function showDrift(on) {
+    $("drift-overlay").hidden = !on;
+    if (!on) return;
+
+    $("drift-what").textContent = !driftChanges.length
+      ? openQuote.quote_no + " becomes a real invoice: stock moves and the customer's " +
+        "balance changes."
+      : driftChanges.length === 1
+        ? "One item on " + openQuote.quote_no + " is priced differently today."
+        : driftChanges.length + " items on " + openQuote.quote_no +
+          " are priced differently today.";
+    $("drift-table").hidden = !driftChanges.length;
+    $("drift-title").textContent = driftChanges.length
+      ? "Prices have changed"
+      : "Convert to invoice";
+    setMsg("drift-msg", "", false);
+
+    $("drift-body").innerHTML = driftChanges
+      .map(function (change, index) {
+        // Neither option is preselected. A default here is the software quietly deciding
+        // whether the shop honours its own quote.
+        var choice = function (value, label) {
+          return (
+            '<label class="inline-flex cursor-pointer items-center gap-1.5 rounded-field ' +
+            'border border-base-300 bg-base-100 px-2 py-1 text-xs ' +
+            'has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">' +
+            '<input type="radio" name="drift-' + index + '" value="' + value +
+            '" class="accent-primary" /><span>' + label + "</span></label>"
+          );
+        };
+
+        return (
+          '<tr class="border-b border-base-200 text-sm">' +
+          '<td class="py-2"><span class="font-mono">' + escapeHtml(change.item_code) +
+          '</span><span class="block text-xs text-base-content/60">' +
+          escapeHtml(change.description) + "</span></td>" +
+          '<td class="py-2 pr-4 text-right font-mono tabular-nums">' +
+          money(change.quoted_rate) + "</td>" +
+          '<td class="py-2 pr-6 text-right font-mono tabular-nums' +
+          (change.current_rate > change.quoted_rate ? " text-error" : " text-success") +
+          '">' + money(change.current_rate) + "</td>" +
+          '<td class="py-2"><span class="flex flex-wrap gap-1.5">' +
+          choice("quoted", "Quoted") + choice("current", "New") +
+          "</span></td></tr>"
+        );
+      })
+      .join("");
+  }
+
+  $("drift-cancel").addEventListener("click", function () {
+    showDrift(false);
+  });
+  $("drift-ok").addEventListener("click", function () {
+    var choices = [];
+    for (var index = 0; index < driftChanges.length; index += 1) {
+      var picked = document.querySelector('input[name="drift-' + index + '"]:checked');
+      if (!picked) {
+        return setMsg(
+          "drift-msg",
+          "Choose a price for " + driftChanges[index].item_code + ".",
+          true
+        );
+      }
+      choices.push({
+        quotation_line_id: driftChanges[index].quotation_line_id,
+        keep_quoted_rate: picked.value === "quoted",
+      });
+    }
+    showDrift(false);
+    convertWith(choices);
+  });
+
+  /** What the conversion dialog's payment selector is set to. */
+  function selectedConversionPayment() {
+    var chosen = document.querySelector('input[name="conv-payment"]:checked');
+    return chosen ? chosen.value : "cash";
+  }
+
+  /** Converts the open quotation, having settled any prices that moved. */
+  function convertWith(choices) {
+    if (!openQuote || !invoke) return;
+
+    var button = $("quote-convert");
+    button.disabled = true;
+    actionMsg("Converting…", false);
+
+    // The same approval prompt a bill gets, because this *is* a bill: a quote drafted
+    // last month must not be a way around a credit limit set last week.
+    creditApprovalReason(
+      lastQuote ? lastQuote.grand_total : 0,
+      selectedConversionPayment()
+    )
+      .then(function (creditReason) {
+        if (creditReason) return askOwnerApproval(creditReason);
+        return null;
+      })
+      .then(function (credentials) {
+        return invoke("convert_quotation", {
+          quotationId: openQuote.id,
+          paymentType: selectedConversionPayment(),
+          priceChoices: choices,
+          approval: credentials,
+        });
+      })
+      .then(function (saved) {
+        button.disabled = false;
+        // Read before the mode is reset: `setDocMode` clears `openQuote`, and the
+        // sentence is about the quotation that has just stopped being one.
+        var became = openQuote.quote_no;
+        // It is an invoice now, so the screen becomes the one that shows an invoice.
+        setDocMode("invoice", null);
+        showSaved(saved);
+        loadOutstanding();
+        status(
+          became + " became " + saved.invoice.invoice_no + " · " +
+            rupees(saved.invoice.grand_total) + "."
+        );
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        saveError(errText(err));
+      });
+  }
+
+  $("quote-convert").addEventListener("click", startConversion);
+
   function clearTransaction() {
     if (locked) return; // a saved invoice is cleared with New Transaction, not Esc
 
