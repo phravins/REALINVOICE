@@ -287,7 +287,12 @@
         return (
           '<tr class="border-b border-base-300 text-sm last:border-0 hover:bg-base-200/60">' +
           '<td class="py-2">' + code + "</td>" +
-          '<td class="py-2">' + escapeHtml(line.description) + "</td>" +
+          '<td class="py-2">' + escapeHtml(line.description) +
+          // Filled in by showStockWarnings() once core has answered. An id per row rather
+          // than a re-render, so a warning appearing cannot move the caret out of the
+          // quantity box that is being typed in.
+          '<span data-stock-warn="' + index + '"></span>' +
+          "</td>" +
           '<td class="py-2 text-right">' + qty + "</td>" +
           '<td class="py-2 text-right font-mono tabular-nums">' + money(line.rate) +
           (discountCell ? '<span class="block font-sans">' + discountCell + "</span>" : "") +
@@ -375,8 +380,13 @@
       closeLedger();
       status("Who owes what.");
     } else if (name === "inventory") {
+      showItemForm(false);
+      $("purchase-form").hidden = true;
       loadCatalogue();
       status("The catalogue the billing screen prices from.");
+    } else if (name === "billing") {
+      // A sale or a credit note moves stock, so what was low a minute ago may not be.
+      refreshLowStockBadge();
     } else if (name === "analytics") {
       loadAnalytics();
     } else if (name === "sync") {
@@ -1120,6 +1130,7 @@
       .then(function (quote) {
         if (seq !== quoteSeq) return; // a newer edit already won
         renderQuote(quote);
+        checkStock(seq);
       })
       .catch(function (err) {
         // A discount core refuses — bigger than the bill, say — leaves the last good
@@ -1127,6 +1138,58 @@
         setMsg("id-msg", errText(err), true);
         status("quote_invoice failed: " + errText(err));
       });
+  }
+
+  /**
+   * Asks core what the shelf can cover, and says so beside the line.
+   *
+   * A warning, never a block. A shop sells what is physically there, not what the
+   * database believes is there, and the two differ constantly — a delivery signed for but
+   * not entered, a miscount, a return nobody logged. Refusing the sale would make the
+   * counter's job harder without making the number any truer, so the save goes through
+   * and the figure goes negative, which is the honest reading of having sold more than
+   * was ever logged as received.
+   *
+   * Tied to `seq` like the quote it rides with: a warning from a superseded edit must not
+   * land on top of a newer one.
+   */
+  function checkStock(seq) {
+    if (!invoke) return;
+
+    var wanted = rows.map(function (row) {
+      return { item_id: row.item_id, qty: row.qty };
+    });
+    if (!wanted.length) return showStockWarnings([]);
+
+    invoke("check_stock", { lines: wanted })
+      .then(function (warnings) {
+        if (seq !== quoteSeq) return;
+        showStockWarnings(warnings);
+      })
+      .catch(function () {
+        // Stock advice failing must never interrupt a sale. The bill is still right;
+        // only the hint is missing.
+        showStockWarnings([]);
+      });
+  }
+
+  /** Puts "Only N in stock" beside each line that asks for more than there is. */
+  function showStockWarnings(warnings) {
+    var byItem = {};
+    warnings.forEach(function (warning) {
+      byItem[warning.item_id] = warning;
+    });
+
+    rows.forEach(function (row, index) {
+      var slot = document.querySelector('[data-stock-warn="' + index + '"]');
+      if (!slot) return;
+      var warning = byItem[row.item_id];
+      slot.innerHTML = warning
+        ? '<span class="ml-2 whitespace-nowrap rounded-field bg-warning px-1.5 ' +
+          'py-0.5 align-middle text-2xs font-medium text-warning-content">Only ' +
+          warning.available + " in stock</span>"
+        : "";
+    });
   }
 
   /* ---------------------------------------------------------------- discounts */
@@ -1969,6 +2032,9 @@
     loadPriceLists();
     loadDiscountLimit();
     refreshAbout();
+    // The point of the badge is being visible from the billing screen, so it is filled in
+    // before any pane is opened rather than when Inventory first is.
+    refreshLowStockBadge();
     startSyncPolling();
     showPane("billing");
     $("mobile-input").focus();
@@ -3014,11 +3080,51 @@
   /** The catalogue, as last loaded. Kept so the edit button can prefill from it. */
   var catalogue = [];
 
+  /**
+   * How an item's stock reads in the catalogue list.
+   *
+   * Three different states, and collapsing any two of them would mislead: an item nobody
+   * counts shows nothing at all, a counted item shows its number, and one at or below its
+   * reorder point says so in amber. "—" is not zero and zero is not "low".
+   */
+  function stockCell(item) {
+    if (!item.is_stock_tracked) {
+      return '<td class="py-2 pr-4 text-right text-base-content/30">—</td>';
+    }
+
+    var qty = item.stock_quantity == null ? 0 : item.stock_quantity;
+    var low =
+      item.low_stock_threshold != null && qty <= item.low_stock_threshold;
+    var negative = qty < 0;
+
+    // Below zero means the shop billed more than it ever logged receiving. That is a
+    // real state worth seeing, not an error to hide. Low stock is left in the ordinary
+    // text colour and signalled by the badge beside it: `warning-content` is the colour
+    // for text *on* solid amber — near-white in the light theme — so using it on the page
+    // background makes the number vanish.
+    var tone = negative ? "text-error" : "text-base-content";
+
+    return (
+      '<td class="py-2 pr-4 text-right">' +
+      '<span class="font-mono text-sm tabular-nums ' + tone + '">' +
+      qty +
+      "</span>" +
+      (low
+        ? '<span class="ml-2 rounded-field bg-warning px-1.5 py-0.5 align-middle ' +
+          'text-2xs font-semibold uppercase tracking-wider text-warning-content">Low</span>'
+        : "") +
+      "</td>"
+    );
+  }
+
+  /** Whether the catalogue is showing only what needs reordering. */
+  var lowStockOnly = false;
+
   function loadCatalogue() {
     if (!invoke || !user) return;
 
     var text = $("it-filter").value.trim();
-    invoke("list_items", { filter: { text: text || null } })
+    invoke("list_items", { filter: { text: text || null, low_stock_only: lowStockOnly } })
       .then(function (items) {
         catalogue = items;
         $("catalogue-body").innerHTML = items
@@ -3031,6 +3137,7 @@
               '<td class="py-2 pr-4 text-right font-mono tabular-nums">' +
               money(item.tax_rate) + "</td>" +
               '<td class="py-2 text-base-content/60">' + escapeHtml(item.uom) + "</td>" +
+              stockCell(item) +
               '<td class="py-2 text-right"><button type="button" data-edit="' + index +
               '" title="Edit ' + escapeHtml(item.item_code) + '" aria-label="Edit ' +
               escapeHtml(item.item_code) +
@@ -3048,10 +3155,14 @@
       })
       .then(function (total) {
         var shown = catalogue.length;
-        $("catalogue-count").textContent =
-          shown === total
+        $("catalogue-count").textContent = lowStockOnly
+          ? shown + " item(s) at or below the reorder point, of " + total
+          : shown === total
             ? total + " item(s)"
             : shown + " of " + total + " item(s) match";
+        // The list just changed, and an adjustment or a purchase may have taken an item
+        // off the low list — so the badge is refreshed from the same load.
+        refreshLowStockBadge();
       })
       .catch(function (err) {
         $("catalogue-body").innerHTML = "";
@@ -3070,6 +3181,19 @@
     $("it-desc").value = existing ? existing.description : "";
     $("it-tax").value = existing ? String(existing.tax_rate) : "18";
     $("it-uom").value = existing ? existing.uom : "";
+
+    // Stock. A new item starts untracked: an owner opts each one in.
+    var tracked = !!(existing && existing.is_stock_tracked);
+    $("it-tracked").checked = tracked;
+    $("it-low").value =
+      existing && existing.low_stock_threshold != null ? existing.low_stock_threshold : "";
+    $("it-stock-now").textContent =
+      existing && existing.stock_quantity != null ? String(existing.stock_quantity) : "0";
+    // Adjusting needs something to adjust — an item that has not been saved yet has no
+    // shelf, and only an owner may correct a count.
+    $("it-adjust").hidden = !(existing && tracked && isOwner());
+    adjustTarget = existing || null;
+    showStockFields(tracked);
     // The code is the key core matches on, so changing it while editing would quietly
     // create a second item rather than rename this one.
     $("it-code").readOnly = !!existing;
@@ -3161,6 +3285,19 @@
     return out;
   }
 
+  /** Shows the quantity and reorder boxes only when the item is actually counted. */
+  function showStockFields(on) {
+    $("it-stock-fields").hidden = !on;
+  }
+
+  /** Whether the signed-in user may correct a count or record a purchase. */
+  function isOwner() {
+    return !!user && user.role === "owner";
+  }
+
+  /** The item the adjustment overlay is about, set when the form opens. */
+  var adjustTarget = null;
+
   function saveItem(event) {
     if (event) event.preventDefault();
     if (!invoke) return bridgeMissing("save_item");
@@ -3189,6 +3326,15 @@
     );
     if (badList) return setMsg("it-msg", badList + " must be 0 or more, or blank.", true);
 
+    var lowText = $("it-low").value.trim();
+    var lowThreshold = null;
+    if ($("it-tracked").checked && lowText) {
+      lowThreshold = parseFloat(lowText);
+      if (!isFinite(lowThreshold) || lowThreshold < 0) {
+        return setMsg("it-msg", "Low stock alert must be 0 or more, or blank.", true);
+      }
+    }
+
     var button = $("it-save");
     button.disabled = true;
     setMsg("it-msg", "Saving…", false);
@@ -3200,6 +3346,12 @@
         rate: rate,
         tax_rate: parseFloat($("it-tax").value),
         uom: $("it-uom").value.trim(),
+        is_stock_tracked: $("it-tracked").checked,
+        // Blank means no reorder point, which is not a reorder point of zero: zero says
+        // "tell me when it is gone", blank says "do not tell me".
+        low_stock_threshold: lowThreshold,
+        // `stock_quantity` is deliberately absent. It moves only through a sale, a
+        // purchase or an adjustment, each of which writes a movement explaining it.
       },
     })
       .then(function (saved) {
@@ -3225,6 +3377,127 @@
       });
   }
 
+  /**
+   * The count beside Inventory in the sidebar.
+   *
+   * Its point is being visible from the billing screen: an owner should not have to open
+   * Inventory to find out that something needs reordering. Hidden entirely at zero — a
+   * badge reading "0" is a permanent piece of furniture that stops being read.
+   */
+  function refreshLowStockBadge() {
+    if (!invoke || !user) return;
+    invoke("count_low_stock")
+      .then(function (count) {
+        var badge = $("low-stock-badge");
+        badge.hidden = !count;
+        badge.textContent = count || "";
+        badge.title =
+          count === 1 ? "1 item needs reordering" : count + " items need reordering";
+      })
+      .catch(function () {
+        // A badge is not worth a message on screen; the Inventory pane says the same
+        // thing in full when it is opened.
+        $("low-stock-badge").hidden = true;
+      });
+  }
+
+  $("it-tracked").addEventListener("change", function () {
+    showStockFields($("it-tracked").checked);
+  });
+
+  $("it-low-only").addEventListener("click", function () {
+    lowStockOnly = !lowStockOnly;
+    var button = $("it-low-only");
+    button.setAttribute("aria-pressed", String(lowStockOnly));
+    button.classList.toggle("bg-warning/20", lowStockOnly);
+    button.classList.toggle("text-warning-content", lowStockOnly);
+    button.classList.toggle("text-base-content/60", !lowStockOnly);
+    loadCatalogue();
+  });
+
+  /* ------------------------------------------------------------ stock adjustment */
+
+  function showAdjust(on) {
+    $("adjust-overlay").hidden = !on;
+    if (!on) return;
+
+    var item = adjustTarget;
+    var current = item && item.stock_quantity != null ? item.stock_quantity : 0;
+    $("adjust-what").textContent =
+      item.item_code + " — " + item.description + ", counted at " + current + " now.";
+    $("adj-qty").value = current;
+    $("adj-reason").value = "";
+    setMsg("adj-msg", "", false);
+    showAdjustDelta();
+    $("adj-qty").focus();
+    $("adj-qty").select();
+  }
+
+  /**
+   * Says what the correction will do, in the direction the operator thinks in.
+   *
+   * They type what they counted; this is where they see it means "3 fewer". Showing the
+   * arithmetic beats asking them to do it.
+   */
+  function showAdjustDelta() {
+    var item = adjustTarget;
+    if (!item) return;
+    var current = item.stock_quantity != null ? item.stock_quantity : 0;
+    var counted = parseFloat($("adj-qty").value);
+    if (!isFinite(counted)) return ($("adj-delta").textContent = "");
+
+    var delta = Math.round((counted - current) * 1000) / 1000;
+    $("adj-delta").textContent =
+      delta === 0
+        ? "That is the count already recorded — nothing to correct."
+        : (delta > 0 ? "Adds " + delta : "Removes " + Math.abs(delta)) +
+          ", from " + current + " to " + counted + ".";
+  }
+
+  $("it-adjust").addEventListener("click", function () {
+    showAdjust(true);
+  });
+  $("adj-cancel").addEventListener("click", function () {
+    showAdjust(false);
+  });
+  $("adj-qty").addEventListener("input", showAdjustDelta);
+  $("adjust-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (!invoke) return bridgeMissing("adjust_stock");
+    if (!adjustTarget) return;
+
+    var counted = parseFloat($("adj-qty").value);
+    if (!isFinite(counted) || counted < 0) {
+      return setMsg("adj-msg", "Enter the quantity you counted.", true);
+    }
+    var reason = $("adj-reason").value.trim();
+    if (!reason) return setMsg("adj-msg", "Say why the count is being corrected.", true);
+
+    var button = $("adj-ok");
+    button.disabled = true;
+    setMsg("adj-msg", "Saving…", false);
+
+    invoke("adjust_stock", {
+      itemId: adjustTarget.id,
+      countedQuantity: counted,
+      reason: reason,
+    })
+      .then(function (movement) {
+        button.disabled = false;
+        showAdjust(false);
+        showItemForm(false);
+        loadCatalogue();
+        status(
+          "Corrected " + adjustTarget.item_code + " to " + counted +
+            " (" + (movement.quantity_change > 0 ? "+" : "") + movement.quantity_change + ")."
+        );
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("adj-msg", errText(err), true);
+      });
+  });
+
   $("item-add-toggle").addEventListener("click", function () {
     showItemForm(true, null);
   });
@@ -3236,6 +3509,249 @@
   $("catalogue-body").addEventListener("click", function (event) {
     var button = event.target.closest("[data-edit]");
     if (button) showItemForm(true, catalogue[Number(button.dataset.edit)]);
+  });
+
+  /* ------------------------------------------------------------------- purchases */
+
+  /**
+   * The lines on the purchase being entered.
+   *
+   * Held here rather than read back out of the DOM, so a half-typed cost in an input is
+   * never the thing a total is computed from.
+   */
+  var purchaseLines = [];
+
+  function showPurchaseForm(on) {
+    $("purchase-form").hidden = !on;
+    if (!on) return;
+
+    purchaseLines = [];
+    $("pu-supplier").value = "";
+    $("pu-ref").value = "";
+    $("pu-date").value = todayIso();
+    $("pu-search").value = "";
+    hidePurchasePicker();
+    setMsg("pu-msg", "", false);
+    renderPurchaseLines();
+    $("pu-supplier").focus();
+  }
+
+  function hidePurchasePicker() {
+    $("pu-picker").hidden = true;
+    $("pu-picker").innerHTML = "";
+  }
+
+  /** The catalogue search that feeds the purchase form, same shape as the billing one. */
+  function searchPurchaseItems() {
+    var query = $("pu-search").value.trim();
+    if (!invoke || query.length < 1) return hidePurchasePicker();
+
+    invoke("search_item", { query: query })
+      .then(function (priced) {
+        if (!priced.length) {
+          $("pu-picker").innerHTML =
+            '<p class="px-3 py-3 text-sm text-base-content/60">Nothing matches. ' +
+            "Add it in the catalogue first.</p>";
+          $("pu-picker").hidden = false;
+          return;
+        }
+
+        // `search_item` answers with priced items — the item wrapped alongside the rate
+        // the billing screen would charge. A purchase wants the item; the selling rate is
+        // beside the point here, and writing one into a cost box would be worse than
+        // beside the point.
+        $("pu-picker").innerHTML = priced
+          .map(function (entry, index) {
+            var item = entry.item;
+            purchasePicked[index] = item;
+            return (
+              '<button type="button" data-pick="' + index + '" ' +
+              'class="flex w-full items-baseline justify-between gap-3 px-3 py-2 ' +
+              'text-left text-sm transition-colors hover:bg-base-200">' +
+              '<span class="font-mono">' + escapeHtml(item.item_code) + "</span>" +
+              '<span class="flex-1 truncate text-base-content/70">' +
+              escapeHtml(item.description) + "</span>" +
+              '<span class="shrink-0 text-2xs text-base-content/45">' +
+              (item.is_stock_tracked ? "in stock " + (item.stock_quantity || 0) : "not tracked") +
+              "</span></button>"
+            );
+          })
+          .join("");
+        $("pu-picker").hidden = false;
+      })
+      .catch(function (err) {
+        setMsg("pu-msg", errText(err), true);
+      });
+  }
+
+  /** What the picker is currently offering, by index. */
+  var purchasePicked = {};
+
+  function addPurchaseLine(item) {
+    // The same item twice is a second line rather than a merge: two deliveries of the
+    // same thing can arrive at two different costs, and averaging them silently would
+    // lose what was actually paid.
+    purchaseLines.push({ item: item, quantity: 1, cost_price: 0 });
+    $("pu-search").value = "";
+    hidePurchasePicker();
+    renderPurchaseLines();
+
+    // Straight to the cost box of the line just added: the quantity usually defaults
+    // right and the cost never does.
+    var boxes = $("pu-lines").querySelectorAll("input[data-cost]");
+    if (boxes.length) boxes[boxes.length - 1].focus();
+  }
+
+  function renderPurchaseLines() {
+    var box =
+      "h-8 w-full rounded-field border border-base-300 bg-base-100 px-2 text-right " +
+      "font-mono text-sm tabular-nums focus:border-base-content/30 focus:outline-none " +
+      "focus:ring-2 focus:ring-base-content/10";
+
+    $("pu-lines").innerHTML = purchaseLines
+      .map(function (line, index) {
+        var total = Math.round(line.quantity * line.cost_price * 100) / 100;
+        return (
+          '<tr class="border-b border-base-200 text-sm">' +
+          '<td class="py-2 font-mono">' + escapeHtml(line.item.item_code) + "</td>" +
+          '<td class="py-2">' + escapeHtml(line.item.description) +
+          (line.item.is_stock_tracked
+            ? ""
+            : '<span class="ml-2 text-2xs text-base-content/45">not stock-tracked</span>') +
+          "</td>" +
+          '<td class="py-2 text-right"><input type="number" min="0" step="0.001" ' +
+          'data-qty="' + index + '" aria-label="Quantity" value="' + line.quantity +
+          '" class="' + box + '" /></td>' +
+          '<td class="py-2 text-right"><input type="number" min="0" step="0.01" ' +
+          'data-cost="' + index + '" aria-label="Cost price" value="' +
+          (line.cost_price || "") + '" class="' + box + '" /></td>' +
+          '<td class="py-2 pr-4 text-right font-mono tabular-nums">' + money(total) + "</td>" +
+          '<td class="py-2 text-right"><button type="button" data-drop="' + index +
+          '" aria-label="Remove line" class="flex size-7 items-center justify-center ' +
+          'rounded-field text-base-content/45 transition-colors hover:bg-base-200 ' +
+          'hover:text-error"><span class="hero-trash size-4" aria-hidden="true"></span>' +
+          "</button></td></tr>"
+        );
+      })
+      .join("");
+
+    $("pu-empty").hidden = purchaseLines.length > 0;
+
+    // The running total, in the same collapsible strip every other total uses. There is
+    // no tax here: a purchase records what was paid, and input credit is a back-office
+    // matter this till does not pretend to compute.
+    var total = purchaseLines.reduce(function (sum, line) {
+      return sum + Math.round(line.quantity * line.cost_price * 100) / 100;
+    }, 0);
+    total = Math.round(total * 100) / 100;
+    $("pu-total").innerHTML = purchaseLines.length
+      ? '<div class="flex items-baseline justify-between gap-4 border-t-2 ' +
+        'border-base-content/15 py-2"><span class="text-base font-semibold">Purchase total' +
+        '</span><span class="font-mono text-2xl font-semibold tabular-nums">' +
+        rupees(total) + "</span></div>"
+      : "";
+  }
+
+  $("purchase-toggle").addEventListener("click", function () {
+    if (!isOwner()) return status("Only an owner can record a purchase.");
+    showPurchaseForm($("purchase-form").hidden);
+  });
+  $("pu-cancel").addEventListener("click", function () {
+    showPurchaseForm(false);
+    $("purchase-form").hidden = true;
+  });
+  $("pu-search").addEventListener("input", searchPurchaseItems);
+  $("pu-picker").addEventListener("click", function (event) {
+    var button = event.target.closest("[data-pick]");
+    if (button) addPurchaseLine(purchasePicked[Number(button.dataset.pick)]);
+  });
+  $("pu-lines").addEventListener("input", function (event) {
+    var qty = event.target.closest("[data-qty]");
+    var cost = event.target.closest("[data-cost]");
+    if (qty) {
+      purchaseLines[Number(qty.dataset.qty)].quantity = parseFloat(qty.value) || 0;
+    } else if (cost) {
+      purchaseLines[Number(cost.dataset.cost)].cost_price = parseFloat(cost.value) || 0;
+    } else {
+      return;
+    }
+    // Only the totals are redrawn, not the rows: rewriting the inputs would take the
+    // caret out of the box being typed in.
+    renderPurchaseTotalOnly();
+  });
+  $("pu-lines").addEventListener("click", function (event) {
+    var drop = event.target.closest("[data-drop]");
+    if (!drop) return;
+    purchaseLines.splice(Number(drop.dataset.drop), 1);
+    renderPurchaseLines();
+  });
+
+  /** The line totals and the grand total, without touching the inputs. */
+  function renderPurchaseTotalOnly() {
+    var cells = $("pu-lines").querySelectorAll("tr");
+    var total = 0;
+    purchaseLines.forEach(function (line, index) {
+      var lineTotal = Math.round(line.quantity * line.cost_price * 100) / 100;
+      total += lineTotal;
+      var row = cells[index];
+      if (row) row.children[4].textContent = money(lineTotal);
+    });
+    total = Math.round(total * 100) / 100;
+    $("pu-total").innerHTML = purchaseLines.length
+      ? '<div class="flex items-baseline justify-between gap-4 border-t-2 ' +
+        'border-base-content/15 py-2"><span class="text-base font-semibold">Purchase total' +
+        '</span><span class="font-mono text-2xl font-semibold tabular-nums">' +
+        rupees(total) + "</span></div>"
+      : "";
+  }
+
+  $("purchase-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (!invoke) return bridgeMissing("record_purchase");
+
+    var supplier = $("pu-supplier").value.trim();
+    if (!supplier) return setMsg("pu-msg", "Enter who it came from.", true);
+    if (!purchaseLines.length) return setMsg("pu-msg", "Add at least one item.", true);
+
+    var bad = purchaseLines.filter(function (line) {
+      return !(line.quantity > 0) || !(line.cost_price >= 0);
+    })[0];
+    if (bad) {
+      return setMsg("pu-msg", bad.item.item_code + " needs a quantity above zero.", true);
+    }
+
+    var button = $("pu-save");
+    button.disabled = true;
+    setMsg("pu-msg", "Saving…", false);
+
+    invoke("record_purchase", {
+      purchase: {
+        supplier_name: supplier,
+        date: $("pu-date").value || null,
+        invoice_ref: $("pu-ref").value.trim() || null,
+        lines: purchaseLines.map(function (line) {
+          return {
+            item_id: line.item.id,
+            quantity: line.quantity,
+            cost_price: line.cost_price,
+          };
+        }),
+      },
+    })
+      .then(function (detail) {
+        button.disabled = false;
+        showPurchaseForm(false);
+        $("purchase-form").hidden = true;
+        loadCatalogue();
+        status(
+          "Recorded " + detail.lines.length + " line(s) from " +
+            detail.purchase.supplier_name + ", " + rupees(detail.purchase.total_amount) + "."
+        );
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("pu-msg", errText(err), true);
+      });
   });
 
   /* ------------------------------------------------------------------ analytics */

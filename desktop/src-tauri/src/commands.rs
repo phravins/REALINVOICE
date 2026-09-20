@@ -12,8 +12,10 @@ use realinvoice_core::{
     DiscountType, DiscountedTotals, Invoice, InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet,
     InvoiceSummary, Item, ItemFilter, ItemPrice, ItemPriceRow, Lockout, LoginOutcome,
     NewCreditNote, NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment,
-    NewUser, PaymentMix, PriceList, PricedItem, RecordedPayment, ResolvedRate, Role, SalesSummary,
-    SyncStatus, TopItem, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
+    NewPurchase, NewPurchaseLine, NewStockAdjustment, NewUser, PaymentMix, PriceList, PricedItem,
+    Purchase, PurchaseDetail, RecordedPayment, ResolvedRate, Role, SalesSummary, StockLedgerEntry,
+    StockMovement, StockWarning, SyncStatus, TopItem, User, LOGIN_WINDOW_MINUTES,
+    MAX_FAILED_LOGINS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -995,6 +997,12 @@ pub struct NewItemPayload {
     pub rate: f64,
     pub tax_rate: f64,
     pub uom: String,
+    #[serde(default)]
+    pub is_stock_tracked: bool,
+    /// Blank on the form arrives as `None`, which means no reorder point rather than a
+    /// reorder point of zero.
+    #[serde(default)]
+    pub low_stock_threshold: Option<f64>,
 }
 
 /// Adds an item, or updates the one that already has that code.
@@ -1023,6 +1031,19 @@ fn check_item(item: &NewItemPayload) -> Result<NewItem, String> {
         return Err("Tax % must be between 0 and 100.".to_string());
     }
 
+    // A reorder point below zero is a typo. Zero itself is meaningful — "tell me when it
+    // is gone" — so it is allowed, and only a blank box means "do not tell me".
+    let threshold = match item.low_stock_threshold {
+        Some(t) if !t.is_finite() || t < 0.0 => {
+            return Err("Low stock alert must be a number, and cannot be negative.".to_string());
+        }
+        other => other,
+    };
+
+    // Note that `stock_quantity` is not on this payload at all, and that is the point: a
+    // quantity is only ever moved by a sale, a purchase or an adjustment, each of which
+    // writes a movement explaining itself. Letting the edit form set it would put a number
+    // on the shelf that the history cannot account for.
     let uom = item.uom.trim();
     Ok(NewItem {
         item_code: item.item_code.trim().to_string(),
@@ -1033,6 +1054,8 @@ fn check_item(item: &NewItemPayload) -> Result<NewItem, String> {
         uom: if uom.is_empty() { "NOS".to_string() } else { uom.to_string() },
         // Saved from the Inventory screen, so it is a catalogue item by definition.
         custom: false,
+        is_stock_tracked: item.is_stock_tracked,
+        low_stock_threshold: threshold,
     })
 }
 
@@ -1460,4 +1483,166 @@ pub fn check_expected_totals_for_test(
     actual: &DiscountedTotals,
 ) -> Result<(), String> {
     check_expected_totals(expected, actual)
+}
+
+// --------------------------------------------------------------------- stock
+
+/// What the billing screen asks before it lets a quantity stand.
+///
+/// Advice, not permission. The answer never blocks a sale — see [`StockWarning`] — and
+/// this command exists so the warning can be shown at the moment the quantity is typed
+/// rather than discovered after the bill is printed.
+#[tauri::command]
+pub fn check_stock(
+    lines: Vec<StockRequest>,
+    state: State<'_, AppState>,
+) -> Result<Vec<StockWarning>, String> {
+    require_session(&state)?;
+    let requests: Vec<(i64, f64)> = lines.iter().map(|l| (l.item_id, l.qty)).collect();
+    state.db().check_stock(&requests).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StockRequest {
+    pub item_id: i64,
+    pub qty: f64,
+}
+
+/// How many items are at or below their reorder point, for the sidebar badge.
+///
+/// Cheap enough to call on every screen change: it counts in SQL rather than fetching the
+/// catalogue to count it here.
+#[tauri::command]
+pub fn count_low_stock(state: State<'_, AppState>) -> Result<i64, String> {
+    require_session(&state)?;
+    state.db().count_low_stock().map_err(|e| e.to_string())
+}
+
+/// Every movement against one item, with the running total after each.
+#[tauri::command]
+pub fn stock_ledger(
+    item_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<StockLedgerEntry>, String> {
+    require_session(&state)?;
+    state.db().stock_ledger(item_id).map_err(|e| e.to_string())
+}
+
+/// Records a delivery and puts its stock on the shelf.
+///
+/// Owner-only. A purchase is the one action that creates stock out of nothing as far as
+/// this till is concerned, and it carries a cost the shop is committing to.
+#[tauri::command]
+pub fn record_purchase(
+    purchase: NewPurchasePayload,
+    state: State<'_, AppState>,
+) -> Result<PurchaseDetail, String> {
+    let session = require_owner(&state)?;
+    let new = check_purchase(&purchase, Some(session.user.id))?;
+    state.db().record_purchase(&new).map_err(|e| e.to_string())
+}
+
+/// What the purchase form sends.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewPurchasePayload {
+    pub supplier_name: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub invoice_ref: Option<String>,
+    pub lines: Vec<NewPurchaseLinePayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewPurchaseLinePayload {
+    pub item_id: i64,
+    pub quantity: f64,
+    pub cost_price: f64,
+}
+
+/// Validates a purchase from the form, so a typo reaches the screen as a sentence rather
+/// than as a constraint violation.
+fn check_purchase(
+    purchase: &NewPurchasePayload,
+    user_id: Option<i64>,
+) -> Result<NewPurchase, String> {
+    if purchase.supplier_name.trim().is_empty() {
+        return Err("A supplier name is required.".to_string());
+    }
+    if purchase.lines.is_empty() {
+        return Err("Add at least one item to the purchase.".to_string());
+    }
+    for line in &purchase.lines {
+        if !line.quantity.is_finite() || line.quantity <= 0.0 {
+            return Err("Each quantity must be more than zero.".to_string());
+        }
+        if !line.cost_price.is_finite() || line.cost_price < 0.0 {
+            return Err("Each cost price must be a number, and cannot be negative.".to_string());
+        }
+    }
+
+    Ok(NewPurchase {
+        supplier_name: purchase.supplier_name.trim().to_string(),
+        date: purchase.date.clone(),
+        invoice_ref: purchase.invoice_ref.clone(),
+        lines: purchase
+            .lines
+            .iter()
+            .map(|l| NewPurchaseLine {
+                item_id: l.item_id,
+                quantity: l.quantity,
+                // Rounded by the same function every other amount goes through, so a cost
+                // cannot carry a fraction of a paisa into a purchase total.
+                cost_price: gst::round_money(l.cost_price),
+            })
+            .collect(),
+        created_by_user_id: user_id,
+    })
+}
+
+/// Test hook for [`check_purchase`], which the command itself needs a running app to reach.
+#[doc(hidden)]
+pub fn check_purchase_for_test(
+    purchase: &NewPurchasePayload,
+    user_id: Option<i64>,
+) -> Result<NewPurchase, String> {
+    check_purchase(purchase, user_id)
+}
+
+/// Every purchase recorded, newest first.
+#[tauri::command]
+pub fn list_purchases(
+    limit: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Vec<Purchase>, String> {
+    require_session(&state)?;
+    state.db().list_purchases(limit).map_err(|e| e.to_string())
+}
+
+/// Corrects a counted quantity, with a reason that goes into the history.
+///
+/// Owner-only, and the reason is required by core as well as here. This is the only path
+/// in the product that sets a stock figure by hand, which is exactly why it has to explain
+/// itself: an unexplained correction is indistinguishable from a mistake, and a shop that
+/// can silently overwrite its own count has no audit trail worth the name.
+#[tauri::command]
+pub fn adjust_stock(
+    item_id: i64,
+    counted_quantity: f64,
+    reason: String,
+    state: State<'_, AppState>,
+) -> Result<StockMovement, String> {
+    let session = require_owner(&state)?;
+    if reason.trim().is_empty() {
+        return Err("A reason is required for a stock adjustment.".to_string());
+    }
+    state
+        .db()
+        .adjust_stock(&NewStockAdjustment {
+            item_id,
+            counted_quantity,
+            reason,
+            created_by_user_id: Some(session.user.id),
+        })
+        .map_err(|e| e.to_string())
 }

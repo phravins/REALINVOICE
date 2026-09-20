@@ -50,7 +50,7 @@ only whether one is set and its last four characters.
 | `node_id` | Which till. Also in the header. |
 | `sent_at` | When this request was built, ISO 8601 with offset. |
 | `rows[].id` | The queue row's id **on that node**. Unique per node, never reused. |
-| `rows[].table_name` | `customers`, `items`, `invoices`, `invoice_lines`, `credit_notes`, `credit_note_lines` or `payments`. **`price_lists` and `item_prices` are not sent yet** — see the note under `customers` below. |
+| `rows[].table_name` | `customers`, `items`, `invoices`, `invoice_lines`, `credit_notes`, `credit_note_lines`, `payments`, `stock_movements`, `purchases` or `purchase_lines`. **`price_lists` and `item_prices` are not sent yet** — see the note under `customers` below. |
 | `rows[].row_id` | The record's primary key on that node. |
 | `rows[].op` | `insert` or `update`. |
 | `rows[].recorded_at` | When the write happened locally, `YYYY-MM-DD HH:MM:SS`, local time. |
@@ -95,11 +95,19 @@ Keys are the column names. Money is a JSON number in rupees; `id` fields are int
 // items
 { "id": 7, "item_code": "SAND-M-UNIT", "description": "M-Sand per unit",
   "rate": 4800.0, "tax_rate": 5.0, "uom": "UNIT",
-  "custom": false }                   // true for a one-off typed onto a single bill:
+  "custom": false,                    // true for a one-off typed onto a single bill:
                                       // a real row so its invoice line can point at it,
                                       // but not part of the node's catalogue. Absent on
                                       // rows queued before this field existed, and read
                                       // as false.
+  "is_stock_tracked": true,           // opt-in, per item. False for anything that cannot
+                                      // run out, and always false for a custom item.
+  "stock_quantity": 67.0,             // null when the item is not counted. A LOCAL
+                                      // running total of stock_movements — an item row
+                                      // is not re-queued when a sale moves it, so treat
+                                      // this as a snapshot and sum the movements.
+  "low_stock_threshold": 80.0 }       // null means no reorder point was set, which is
+                                      // NOT a reorder point of zero.
 
 // invoices
 { "id": 1, "invoice_no": "RI-2026-0001", "date": "2026-09-13", "customer_id": 1,
@@ -130,6 +138,43 @@ Keys are the column names. Money is a JSON number in rupees; `id` fields are int
   "sync_status": "pending",          // this node's own bookkeeping; ignore it
   "created_at": "2026-09-16 11:36:02",
   "created_by_user_id": 1 }
+
+// stock_movements — every reason a quantity changed, and the only stock record sent.
+//
+// The item row is deliberately NOT re-queued when its stock_quantity moves. These
+// movements are the whole history, so the far end can add them up and get the same
+// number; being told the total separately is how the two come to disagree, since a
+// queue applied out of order would leave a stale total sitting on top of a correct sum.
+// Sum quantity_change per item_id rather than trusting any total.
+//
+// reference_id points at a DIFFERENT TABLE depending on movement_type: an invoice for
+// "sale", a purchase for "purchase", a credit note for "credit_return", and null for
+// "adjustment", which has no document behind it. Read it accordingly; it is not a
+// foreign key and cannot be joined blind.
+{ "id": 4, "item_id": 3, "movement_type": "adjustment",
+                                      // "sale" | "purchase" | "credit_return" |
+                                      // "adjustment"
+  "quantity_change": -3.0,            // signed: negative off the shelf, positive back on
+  "reference_id": null,
+  "notes": "Three bags split in the rain",  // required for an adjustment, else null
+  "sync_status": "pending",           // this node's own bookkeeping; ignore it
+  "created_at": "2026-09-20 11:42:07",
+  "created_by_user_id": 1 }
+
+// purchases — what the shop bought, from whom. supplier_name is plain text: there is no
+// suppliers table yet, so do not expect an id to resolve.
+{ "id": 1, "supplier_name": "Dalmia Distributors", "date": "2026-09-02",
+  "invoice_ref": "DD/2026/8841",      // the SUPPLIER's bill number, not ours, and not
+                                      // unique — two suppliers may both call a bill "1"
+  "total_amount": 65000.0,            // sum of the lines; carries no tax
+  "sync_status": "pending",
+  "created_at": "2026-09-02 09:14:00",
+  "created_by_user_id": 1 }
+
+// purchase_lines — cost_price is what was PAID. It is never the selling rate and must
+// never be written back to items.rate or to a price list.
+{ "id": 1, "purchase_id": 1, "item_id": 3,
+  "quantity": 200.0, "cost_price": 325.0, "line_total": 65000.0 }
 
 // invoice_lines
 { "id": 1, "invoice_id": 1, "item_id": 1,

@@ -107,6 +107,42 @@ pub struct Item {
     /// is clear at a glance which lines came from the catalogue.
     #[serde(default)]
     pub custom: bool,
+    /// Whether this item's quantity is counted at all. Off by default: a catalogue is
+    /// mostly things that cannot run out, and a delivery charge with a low-stock warning
+    /// on it teaches an owner to ignore low-stock warnings.
+    #[serde(default)]
+    pub is_stock_tracked: bool,
+    /// How many are on the shelf, or `None` for an item nobody counts.
+    ///
+    /// A running total of [`StockMovement::quantity_change`], never set by hand — see
+    /// `Db::adjust_stock` for the one path that corrects it, which still writes a
+    /// movement explaining itself.
+    #[serde(default)]
+    pub stock_quantity: Option<f64>,
+    /// At or below this, the item is low. `None` means no reorder point was set, which is
+    /// not a reorder point of zero: zero says "tell me when it is gone", `None` says
+    /// "do not tell me".
+    #[serde(default)]
+    pub low_stock_threshold: Option<f64>,
+}
+
+impl Item {
+    /// Whether a sale of this item should move stock.
+    ///
+    /// The `custom` half is not belt and braces. A one-off item is created per bill and
+    /// never restocked, so counting it would leave a trail of items at −1 that no
+    /// purchase will ever bring back up.
+    pub fn tracks_stock(&self) -> bool {
+        self.is_stock_tracked && !self.custom
+    }
+
+    /// Whether this item is at or below its reorder point.
+    pub fn is_low_stock(&self) -> bool {
+        match (self.tracks_stock(), self.stock_quantity, self.low_stock_threshold) {
+            (true, Some(qty), Some(threshold)) => qty <= threshold,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,6 +154,32 @@ pub struct NewItem {
     pub uom: String,
     #[serde(default)]
     pub custom: bool,
+    #[serde(default)]
+    pub is_stock_tracked: bool,
+    #[serde(default)]
+    pub low_stock_threshold: Option<f64>,
+}
+
+impl NewItem {
+    /// A catalogue item with stock tracking off, which is most of them.
+    pub fn untracked(
+        item_code: impl Into<String>,
+        description: impl Into<String>,
+        rate: f64,
+        tax_rate: f64,
+        uom: impl Into<String>,
+    ) -> Self {
+        Self {
+            item_code: item_code.into(),
+            description: description.into(),
+            rate,
+            tax_rate,
+            uom: uom.into(),
+            custom: false,
+            is_stock_tracked: false,
+            low_stock_threshold: None,
+        }
+    }
 }
 
 /// How a discount is expressed.
@@ -623,6 +685,9 @@ pub struct ItemFilter {
     pub text: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Only items at or below their reorder point — the "what do I need to buy" view.
+    #[serde(default)]
+    pub low_stock_only: bool,
 }
 
 /// A date range for the Analytics pane. Both bounds are inclusive `YYYY-MM-DD`, and
@@ -861,4 +926,157 @@ pub struct DemoDataCleared {
     pub customers_removed: usize,
     /// Demo customers left because they have been billed.
     pub customers_kept: usize,
+}
+
+/* ------------------------------------------------------------------------- stock */
+
+/// Why a quantity changed.
+///
+/// Stored as a string rather than an integer so a movement row is readable in a database
+/// browser at 9pm when a count does not add up, which is the only time anyone opens one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MovementType {
+    /// Billed to a customer. Negative.
+    Sale,
+    /// Received from a supplier. Positive.
+    Purchase,
+    /// Came back through a credit note. Positive.
+    CreditReturn,
+    /// A counted correction — damage, loss, a miscount. Either sign, and the only kind
+    /// with no document behind it, which is why it is the only kind that demands a note.
+    Adjustment,
+}
+
+impl MovementType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MovementType::Sale => "sale",
+            MovementType::Purchase => "purchase",
+            MovementType::CreditReturn => "credit_return",
+            MovementType::Adjustment => "adjustment",
+        }
+    }
+
+    /// Named `parse` rather than `from_str` to match [`DiscountType`] and
+    /// [`PaymentStatus`], and to stay clear of the `FromStr` trait method it would
+    /// otherwise shadow.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "sale" => Some(MovementType::Sale),
+            "purchase" => Some(MovementType::Purchase),
+            "credit_return" => Some(MovementType::CreditReturn),
+            "adjustment" => Some(MovementType::Adjustment),
+            _ => None,
+        }
+    }
+}
+
+/// One reason a quantity changed. Written once, never edited.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockMovement {
+    pub id: i64,
+    pub item_id: i64,
+    pub movement_type: MovementType,
+    /// Signed: negative took stock off the shelf, positive put it back.
+    pub quantity_change: f64,
+    /// The invoice, purchase or credit note behind it, read according to
+    /// `movement_type`. `None` for an adjustment.
+    pub reference_id: Option<i64>,
+    pub notes: Option<String>,
+    pub sync_status: String,
+    pub created_at: String,
+    pub created_by_user_id: Option<i64>,
+}
+
+/// A movement with the running total after it, for the per-item history.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockLedgerEntry {
+    pub movement: StockMovement,
+    /// What the item stood at once this movement had been applied.
+    pub balance: f64,
+    /// The document number — `RI-2026-0001`, `CN-2026-0001`, a supplier's bill — rather
+    /// than the bare id, which tells a shopkeeper nothing.
+    pub reference_label: Option<String>,
+}
+
+/// What a shop bought, from whom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Purchase {
+    pub id: i64,
+    pub supplier_name: String,
+    pub date: String,
+    pub invoice_ref: Option<String>,
+    pub total_amount: f64,
+    pub sync_status: String,
+    pub created_at: String,
+    pub created_by_user_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PurchaseLine {
+    pub id: i64,
+    pub purchase_id: i64,
+    pub item_id: i64,
+    pub quantity: f64,
+    /// What was paid per unit. Never the selling rate, and never written back to one.
+    pub cost_price: f64,
+    pub line_total: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PurchaseDetail {
+    pub purchase: Purchase,
+    pub lines: Vec<PurchaseLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewPurchase {
+    pub supplier_name: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub invoice_ref: Option<String>,
+    pub lines: Vec<NewPurchaseLine>,
+    #[serde(default)]
+    pub created_by_user_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewPurchaseLine {
+    pub item_id: i64,
+    pub quantity: f64,
+    pub cost_price: f64,
+}
+
+/// The answer to "can I sell this many", which is advice and not permission.
+///
+/// A shop sells what is on the shelf, not what the database believes is on the shelf, and
+/// those differ constantly — a delivery signed for but not entered, a miscount, a return
+/// nobody logged. Refusing the sale would make the counter's job harder without making the
+/// number truer, so this warns and the sale proceeds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockWarning {
+    pub item_id: i64,
+    pub item_code: String,
+    pub description: String,
+    /// What the books say is there.
+    pub available: f64,
+    /// What is being billed.
+    pub requested: f64,
+}
+
+/// A correction to a counted quantity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewStockAdjustment {
+    pub item_id: i64,
+    /// The quantity the shelf actually holds — a counted figure, not a delta. Somebody
+    /// standing in a storeroom counts 37; asking them to work out that this means −3
+    /// is asking them to do arithmetic they have no reason to get right.
+    pub counted_quantity: f64,
+    /// Required. An adjustment with no document behind it and no stated reason is the one
+    /// an auditor asks about and nobody can answer.
+    pub reason: String,
+    #[serde(default)]
+    pub created_by_user_id: Option<i64>,
 }

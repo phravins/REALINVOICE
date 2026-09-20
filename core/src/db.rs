@@ -22,6 +22,12 @@ const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst
      invoice_discount_value, invoice_discount_amount,
      amount_paid, amount_due, payment_status";
 
+/// Every column of `items`, in the order [`item_from_row`] reads them. Same reason
+/// [`INVOICE_COLUMNS`] exists: the stock columns were added to four queries at once, and
+/// the fifth one somebody writes next year has to get them for free.
+const ITEM_COLUMNS: &str = "id, item_code, description, rate, tax_rate, uom, custom,
+     is_stock_tracked, stock_quantity, low_stock_threshold";
+
 /// The payment type that means "not paid yet".
 ///
 /// Everything else on the selector — cash, UPI, card — means the money arrived at the
@@ -820,15 +826,15 @@ impl Db {
     /// lists the catalogue so the UI can show something before the operator types.
     pub fn search_item(&self, query: &str) -> Result<Vec<Item>> {
         let pattern = format!("%{}%", query.trim());
-        let mut stmt = self.conn.prepare(
-            "SELECT id, item_code, description, rate, tax_rate, uom, custom
-               FROM items
-              WHERE custom = 0
-                AND (item_code LIKE ?1 COLLATE NOCASE
-                  OR description LIKE ?1 COLLATE NOCASE)
-              ORDER BY item_code
-              LIMIT 50",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS}
+                   FROM items
+                  WHERE custom = 0
+                    AND (item_code LIKE ?1 COLLATE NOCASE
+                      OR description LIKE ?1 COLLATE NOCASE)
+                  ORDER BY item_code
+                  LIMIT 50"
+        ))?;
         let rows = stmt.query_map([pattern], item_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -859,27 +865,81 @@ impl Db {
             return Err(CoreError::Invalid("item_code is required".into()));
         }
 
-        let existing: Option<i64> = self
+        // A one-off item is never counted, whatever the caller passed: it exists for one
+        // bill and will never be restocked, so tracking it would strand an item at −1
+        // that no purchase is ever going to bring back up.
+        let tracked = new.is_stock_tracked && !new.custom;
+
+        let existing: Option<(i64, Option<f64>)> = self
             .conn
-            .query_row("SELECT id FROM items WHERE item_code = ?1", [&code], |r| r.get(0))
+            .query_row("SELECT id, stock_quantity FROM items WHERE item_code = ?1", [&code], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?;
+
+        // Opting an item into tracking has to leave it holding a number, or it is tracked
+        // and uncountable at once. Zero is the honest starting point — the shop has not
+        // told us what is on the shelf yet, and a purchase or an adjustment is how they
+        // do.
+        //
+        // Turning tracking *off* does not clear the count, and that is the important half.
+        // A quantity only ever moves through `apply_stock_movement`, which writes a
+        // movement explaining it; erasing one here would break that on a toggle, leave the
+        // history saying 12 while the item said nothing, and lose a real count to a
+        // mis-click. The flag decides whether anyone reads the number, not whether it
+        // exists — `Item::tracks_stock` gates every path that does.
+        let existing_qty = existing.as_ref().and_then(|(_, qty)| *qty);
+        let stock_quantity = match (tracked, existing_qty) {
+            (true, None) => Some(0.0),
+            (_, qty) => qty,
+        };
+
+        // Stored as passed, except on a one-off item, which can never be tracked and so can
+        // never fire a reorder point. Everywhere that reads a threshold — `is_low_stock`
+        // and the low-stock query — already requires the item to be tracked, so one left
+        // on an untracked item is inert rather than wrong, and keeping it means turning
+        // tracking off and on again does not lose the setting.
+        let low_stock_threshold = if new.custom { None } else { new.low_stock_threshold };
+
         let tx = self.conn.transaction()?;
 
         let (id, op) = match existing {
-            Some(id) => {
+            Some((id, _)) => {
                 tx.execute(
                     "UPDATE items SET description = ?1, rate = ?2, tax_rate = ?3, uom = ?4,
-                                     custom = ?5
-                      WHERE id = ?6",
-                    params![new.description, new.rate, new.tax_rate, new.uom, new.custom, id],
+                                     custom = ?5, is_stock_tracked = ?6, stock_quantity = ?7,
+                                     low_stock_threshold = ?8
+                      WHERE id = ?9",
+                    params![
+                        new.description,
+                        new.rate,
+                        new.tax_rate,
+                        new.uom,
+                        new.custom,
+                        tracked,
+                        stock_quantity,
+                        low_stock_threshold,
+                        id,
+                    ],
                 )?;
                 (id, SyncOp::Update)
             }
             None => {
                 tx.execute(
-                    "INSERT INTO items (item_code, description, rate, tax_rate, uom, custom)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![code, new.description, new.rate, new.tax_rate, new.uom, new.custom],
+                    "INSERT INTO items (item_code, description, rate, tax_rate, uom, custom,
+                                        is_stock_tracked, stock_quantity, low_stock_threshold)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        code,
+                        new.description,
+                        new.rate,
+                        new.tax_rate,
+                        new.uom,
+                        new.custom,
+                        tracked,
+                        stock_quantity,
+                        low_stock_threshold,
+                    ],
                 )?;
                 (tx.last_insert_rowid(), SyncOp::Insert)
             }
@@ -893,6 +953,9 @@ impl Db {
             tax_rate: new.tax_rate,
             uom: new.uom.clone(),
             custom: new.custom,
+            is_stock_tracked: tracked,
+            stock_quantity,
+            low_stock_threshold,
         };
         enqueue(&tx, "items", item.id, op, &item)?;
         tx.commit()?;
@@ -909,18 +972,56 @@ impl Db {
         let pattern = format!("%{text}%");
         let limit = filter.limit.unwrap_or(1000) as i64;
 
-        let mut stmt = self.conn.prepare(
-            "SELECT id, item_code, description, rate, tax_rate, uom, custom
+        // The low-stock view is the same list with one more condition rather than a
+        // second query: a shop that filters to "what must I reorder" still expects the
+        // search box beside it to work.
+        let low_stock = if filter.low_stock_only {
+            "AND is_stock_tracked = 1
+             AND low_stock_threshold IS NOT NULL
+             AND COALESCE(stock_quantity, 0) <= low_stock_threshold"
+        } else {
+            ""
+        };
+
+        // Worst first when reordering — the empty shelf is the one to act on — and by
+        // code otherwise, where the list is something to look things up in.
+        let order = if filter.low_stock_only {
+            "ORDER BY COALESCE(stock_quantity, 0) - low_stock_threshold, item_code"
+        } else {
+            "ORDER BY item_code"
+        };
+
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS}
                FROM items
               WHERE custom = 0
                 AND (?1 = ''
                   OR item_code LIKE ?2 COLLATE NOCASE
                   OR description LIKE ?2 COLLATE NOCASE)
-              ORDER BY item_code
-              LIMIT ?3",
-        )?;
+                {low_stock}
+              {order}
+              LIMIT ?3"
+        ))?;
         let rows = stmt.query_map(params![text, pattern, limit], item_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// How many tracked items are at or below their reorder point.
+    ///
+    /// Its own query rather than `list_items(low_stock).len()`: this one runs on every
+    /// screen to feed the sidebar badge, and it should not be dragging nine hundred rows
+    /// across to count them.
+    pub fn count_low_stock(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*)
+               FROM items
+              WHERE custom = 0
+                AND is_stock_tracked = 1
+                AND low_stock_threshold IS NOT NULL
+                AND COALESCE(stock_quantity, 0) <= low_stock_threshold",
+            [],
+            |row| row.get(0),
+        )?)
     }
 
     /// How many items the catalogue holds, ignoring any filter.
@@ -963,6 +1064,8 @@ impl Db {
             tax_rate,
             uom: if uom.is_empty() { "NOS".to_string() } else { uom.to_string() },
             custom: true,
+            is_stock_tracked: false,
+            low_stock_threshold: None,
         })
     }
 
@@ -1039,8 +1142,7 @@ impl Db {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, item_code, description, rate, tax_rate, uom, custom
-                 FROM items WHERE id = ?1",
+                &format!("SELECT {ITEM_COLUMNS} FROM items WHERE id = ?1"),
                 [id],
                 item_from_row,
             )
@@ -1182,6 +1284,30 @@ impl Db {
         // again: this is the moment the numbers freeze.
         for ((item_id, line), computed) in priced.iter().zip(&totals.lines) {
             insert_line(&tx, invoice_id, *item_id, line, computed)?;
+
+            // Stock comes off the shelf inside the same transaction that bills it. Not
+            // afterwards, and not best-effort: if the sale is recorded, the stock moved,
+            // and if anything here fails the sale is not recorded either. A counter that
+            // can bill something the stock figure never noticed has a stock figure worth
+            // nothing.
+            //
+            // The quantity is allowed to go negative. That is not a bug being tolerated,
+            // it is the honest reading — it says the shop sold more than it ever logged
+            // receiving, which is a real thing that happens and a number somebody can act
+            // on. Clamping at zero would throw that information away and quietly make the
+            // books agree with themselves.
+            if Self::item_tracks_stock(&tx, *item_id)? {
+                Self::apply_stock_movement(
+                    &tx,
+                    *item_id,
+                    MovementType::Sale,
+                    -line.qty,
+                    Some(invoice_id),
+                    None,
+                    &created_at,
+                    new.created_by_user_id,
+                )?;
+            }
         }
 
         // A payment type that is not "credit" means the money changed hands at the
@@ -1291,6 +1417,24 @@ impl Db {
                 invoice_id
             ],
         )?;
+
+        // A line added to an existing bill sells stock exactly as a line on a new bill
+        // does. This path is easy to forget precisely because it is the rare one, and a
+        // stock figure that is right on the common path and wrong on the rare one is
+        // worse than one that is always wrong: nobody goes looking for the cause.
+        if Self::item_tracks_stock(&tx, item_id)? {
+            let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            Self::apply_stock_movement(
+                &tx,
+                item_id,
+                MovementType::Sale,
+                -billed.qty,
+                Some(invoice_id),
+                None,
+                &created_at,
+                invoice.created_by_user_id,
+            )?;
+        }
 
         // The bill grew, so what is owed on it did too — and the refresh is what queues
         // the changed invoice, so the back office gets one update carrying both the new
@@ -1666,6 +1810,31 @@ impl Db {
                 line_total,
             };
             enqueue(&tx, "credit_note_lines", line.id, SyncOp::Insert, &line)?;
+        }
+
+        // Returned goods go back on the shelf, as part of issuing the note rather than as
+        // a step somebody has to remember afterwards. A credit note is the shop saying
+        // these came back; needing a second manual action to say so again is how stock
+        // drifts upward-wrong on every return nobody got round to.
+        //
+        // Not every credit note is a return — some correct a price — but the quantity
+        // credited is the quantity the customer is no longer being charged for, and this
+        // is the one signal there is. An owner who credited a price error and does not
+        // want the stock back corrects it with an adjustment, which says so in the
+        // history; the alternative is stock that silently never comes back.
+        for (source, qty, _) in &priced {
+            if Self::item_tracks_stock(&tx, source.item_id)? {
+                Self::apply_stock_movement(
+                    &tx,
+                    source.item_id,
+                    MovementType::CreditReturn,
+                    *qty,
+                    Some(credit_note_id),
+                    None,
+                    &credit_note.created_at,
+                    new.created_by_user_id,
+                )?;
+            }
         }
 
         // A credit note reduces what is owed exactly as a payment does — it is not money
@@ -2176,6 +2345,396 @@ impl Db {
         })
     }
 
+    // --------------------------------------------------------------------- stock
+
+    /// The single place a `stock_movements` row is written and `items.stock_quantity`
+    /// moves. Nothing else touches either, ever.
+    ///
+    /// The same discipline as [`Db::refresh_invoice_balance`], for the same reason: a
+    /// running total and the history it is supposed to summarise are two things that can
+    /// disagree, and they will, unless exactly one function is allowed to move them — and
+    /// only together, inside the caller's transaction.
+    ///
+    /// The caller decides *whether* an item moves stock; this decides what happens when
+    /// it does.
+    ///
+    /// The argument list is long because a movement is long: every one of these is part of
+    /// what makes the row explainable later, and bundling them into a struct would only
+    /// move the same list one line up.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_stock_movement(
+        tx: &Transaction<'_>,
+        item_id: i64,
+        movement_type: MovementType,
+        quantity_change: f64,
+        reference_id: Option<i64>,
+        notes: Option<&str>,
+        created_at: &str,
+        created_by_user_id: Option<i64>,
+    ) -> Result<StockMovement> {
+        if !quantity_change.is_finite() {
+            return Err(CoreError::Invalid("a stock movement must be a number".into()));
+        }
+
+        tx.execute(
+            "INSERT INTO stock_movements
+                 (item_id, movement_type, quantity_change, reference_id, notes,
+                  sync_status, created_at, created_by_user_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)",
+            params![
+                item_id,
+                movement_type.as_str(),
+                quantity_change,
+                reference_id,
+                notes,
+                created_at,
+                created_by_user_id,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+
+        // Rounded on the way in. Quantities are not money, but they are floats, and three
+        // sales of 0.1 that leave a shelf holding 0.30000000000000004 will one day sit
+        // just above a reorder point of 0.3 and never warn anybody.
+        tx.execute(
+            "UPDATE items
+                SET stock_quantity = ROUND(COALESCE(stock_quantity, 0) + ?1, 3)
+              WHERE id = ?2",
+            params![quantity_change, item_id],
+        )?;
+
+        let movement = StockMovement {
+            id,
+            item_id,
+            movement_type,
+            quantity_change,
+            reference_id,
+            notes: notes.map(|n| n.to_string()),
+            sync_status: "pending".to_string(),
+            created_at: created_at.to_string(),
+            created_by_user_id,
+        };
+
+        // The movement is queued; the item row is not re-queued for its new quantity.
+        //
+        // Deliberate. The movements are the whole history, so the back office can add
+        // them up and get the same number without being told it separately — and being
+        // told it separately is how the two come to disagree, because a queue applied out
+        // of order would leave a stale total sitting on top of a correct sum. A sale of
+        // four lines also has no business queueing four item updates behind it.
+        enqueue(tx, "stock_movements", id, SyncOp::Insert, &movement)?;
+        Ok(movement)
+    }
+
+    /// Whether billing this item should move stock, read inside the caller's transaction.
+    fn item_tracks_stock(tx: &Transaction<'_>, item_id: i64) -> Result<bool> {
+        let tracked: Option<bool> = tx
+            .query_row(
+                "SELECT is_stock_tracked = 1 AND custom = 0 FROM items WHERE id = ?1",
+                [item_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(tracked.unwrap_or(false))
+    }
+
+    /// What the books say is on the shelf, for items that are counted at all.
+    ///
+    /// `None` for an item nobody counts, which is not the same as `Some(0.0)` and must not
+    /// collapse into it: an untracked item can always be sold, a tracked one at zero
+    /// cannot be sold without a warning.
+    pub fn available_stock(&self, item_id: i64) -> Result<Option<f64>> {
+        let row: Option<(bool, Option<f64>)> = self
+            .conn
+            .query_row(
+                "SELECT is_stock_tracked = 1 AND custom = 0, stock_quantity
+                   FROM items WHERE id = ?1",
+                [item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        Ok(match row {
+            Some((true, qty)) => Some(qty.unwrap_or(0.0)),
+            _ => None,
+        })
+    }
+
+    /// Which of these quantities the shelf cannot cover — advice for the billing screen,
+    /// never permission.
+    ///
+    /// Returns a warning per line that asks for more than is counted. It does not, and
+    /// must not, refuse anything: see [`StockWarning`].
+    pub fn check_stock(&self, requests: &[(i64, f64)]) -> Result<Vec<StockWarning>> {
+        let mut warnings = Vec::new();
+        for (item_id, requested) in requests {
+            let Some(available) = self.available_stock(*item_id)? else {
+                continue;
+            };
+            if *requested > available + QTY_EPSILON {
+                let Some(item) = self.get_item(*item_id)? else {
+                    continue;
+                };
+                warnings.push(StockWarning {
+                    item_id: *item_id,
+                    item_code: item.item_code,
+                    description: item.description,
+                    available,
+                    requested: *requested,
+                });
+            }
+        }
+        Ok(warnings)
+    }
+
+    /// Records a delivery: the purchase, its lines, and the stock it put on the shelf.
+    pub fn record_purchase(&mut self, new: &NewPurchase) -> Result<PurchaseDetail> {
+        let supplier = new.supplier_name.trim().to_string();
+        if supplier.is_empty() {
+            return Err(CoreError::Invalid("a supplier name is required".into()));
+        }
+        if new.lines.is_empty() {
+            return Err(CoreError::Invalid("a purchase needs at least one line".into()));
+        }
+
+        let date = match &new.date {
+            Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                .map_err(|_| CoreError::Invalid(format!("date must be YYYY-MM-DD, got {d}")))?,
+            None => Local::now().date_naive(),
+        };
+
+        // Everything checked before a single row is written, so a bad fourth line does not
+        // leave the first three on the shelf.
+        for line in &new.lines {
+            if !line.quantity.is_finite() || line.quantity <= 0.0 {
+                return Err(CoreError::Invalid(format!(
+                    "quantity must be positive, got {}",
+                    line.quantity
+                )));
+            }
+            if !line.cost_price.is_finite() || line.cost_price < 0.0 {
+                return Err(CoreError::Invalid(format!(
+                    "cost price must be a number, and cannot be negative, got {}",
+                    line.cost_price
+                )));
+            }
+            if self.get_item(line.item_id)?.is_none() {
+                return Err(CoreError::NotFound(format!("item {}", line.item_id)));
+            }
+        }
+
+        let invoice_ref = new.invoice_ref.as_ref().map(|r| r.trim()).filter(|r| !r.is_empty());
+        let total_amount = gst::round_money(
+            new.lines.iter().map(|l| gst::round_money(l.quantity * l.cost_price)).sum(),
+        );
+
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+
+        tx.execute(
+            "INSERT INTO purchases
+                 (supplier_name, date, invoice_ref, total_amount, sync_status, created_at,
+                  created_by_user_id)
+             VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6)",
+            params![
+                supplier,
+                date.to_string(),
+                invoice_ref,
+                total_amount,
+                created_at,
+                new.created_by_user_id,
+            ],
+        )?;
+        let purchase_id = tx.last_insert_rowid();
+
+        let purchase = Purchase {
+            id: purchase_id,
+            supplier_name: supplier,
+            date: date.to_string(),
+            invoice_ref: invoice_ref.map(|r| r.to_string()),
+            total_amount,
+            sync_status: "pending".to_string(),
+            created_at: created_at.clone(),
+            created_by_user_id: new.created_by_user_id,
+        };
+
+        // Parent before children in the queue, as invoices and credit notes do: the worker
+        // sends in order, and a line must not reach the back office first.
+        enqueue(&tx, "purchases", purchase.id, SyncOp::Insert, &purchase)?;
+
+        let mut lines = Vec::with_capacity(new.lines.len());
+        for line in &new.lines {
+            let line_total = gst::round_money(line.quantity * line.cost_price);
+            tx.execute(
+                "INSERT INTO purchase_lines (purchase_id, item_id, quantity, cost_price,
+                                             line_total)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![purchase_id, line.item_id, line.quantity, line.cost_price, line_total],
+            )?;
+            let stored = PurchaseLine {
+                id: tx.last_insert_rowid(),
+                purchase_id,
+                item_id: line.item_id,
+                quantity: line.quantity,
+                cost_price: line.cost_price,
+                line_total,
+            };
+            enqueue(&tx, "purchase_lines", stored.id, SyncOp::Insert, &stored)?;
+
+            // Only what is counted. Receiving an untracked item is a real event with a
+            // real cost, and it is recorded above — it just has no shelf to land on.
+            if Self::item_tracks_stock(&tx, line.item_id)? {
+                Self::apply_stock_movement(
+                    &tx,
+                    line.item_id,
+                    MovementType::Purchase,
+                    line.quantity,
+                    Some(purchase_id),
+                    None,
+                    &created_at,
+                    new.created_by_user_id,
+                )?;
+            }
+
+            lines.push(stored);
+        }
+
+        tx.commit()?;
+        Ok(PurchaseDetail { purchase, lines })
+    }
+
+    /// Corrects a counted quantity — damage, loss, a miscount.
+    ///
+    /// Takes the figure somebody counted, not a delta, and works out the difference
+    /// itself. A storeroom counts 37; making them subtract to find they meant −3 is asking
+    /// for arithmetic that has no reason to be right.
+    ///
+    /// The reason is required and the movement is written like any other, so the one path
+    /// that exists for setting a quantity by hand still leaves the history able to explain
+    /// it. There is deliberately no path that writes `stock_quantity` without this.
+    pub fn adjust_stock(&mut self, new: &NewStockAdjustment) -> Result<StockMovement> {
+        let reason = new.reason.trim().to_string();
+        if reason.is_empty() {
+            return Err(CoreError::Invalid("a reason is required for a stock adjustment".into()));
+        }
+        if !new.counted_quantity.is_finite() || new.counted_quantity < 0.0 {
+            return Err(CoreError::Invalid(
+                "a counted quantity must be a number, and cannot be negative".into(),
+            ));
+        }
+
+        let item = self
+            .get_item(new.item_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("item {}", new.item_id)))?;
+
+        if !item.tracks_stock() {
+            return Err(CoreError::Invalid(format!(
+                "{} is not stock-tracked, so there is no count to correct",
+                item.item_code
+            )));
+        }
+
+        let current = item.stock_quantity.unwrap_or(0.0);
+        let change = round_qty(new.counted_quantity - current);
+        if change.abs() < QTY_EPSILON {
+            return Err(CoreError::Invalid(format!(
+                "{} is already counted at {}",
+                item.item_code, current
+            )));
+        }
+
+        let tx = self.conn.transaction()?;
+        let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let movement = Self::apply_stock_movement(
+            &tx,
+            item.id,
+            MovementType::Adjustment,
+            change,
+            None,
+            Some(&reason),
+            &created_at,
+            new.created_by_user_id,
+        )?;
+        tx.commit()?;
+        Ok(movement)
+    }
+
+    /// Every movement against one item, oldest first, with the running total after each.
+    ///
+    /// The answer to "why does this say 40 when there are 37", which is the only question
+    /// anybody ever asks of a stock figure.
+    pub fn stock_ledger(&self, item_id: i64) -> Result<Vec<StockLedgerEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.id, m.item_id, m.movement_type, m.quantity_change, m.reference_id,
+                    m.notes, m.sync_status, m.created_at, m.created_by_user_id,
+                    CASE m.movement_type
+                        WHEN 'sale'          THEN (SELECT invoice_no FROM invoices
+                                                    WHERE id = m.reference_id)
+                        WHEN 'credit_return' THEN (SELECT credit_note_no FROM credit_notes
+                                                    WHERE id = m.reference_id)
+                        WHEN 'purchase'      THEN (SELECT COALESCE(invoice_ref, supplier_name)
+                                                     FROM purchases WHERE id = m.reference_id)
+                    END
+               FROM stock_movements m
+              WHERE m.item_id = ?1
+              ORDER BY m.id",
+        )?;
+
+        let rows = stmt.query_map([item_id], |row| {
+            let raw: String = row.get(2)?;
+            Ok((
+                StockMovement {
+                    id: row.get(0)?,
+                    item_id: row.get(1)?,
+                    // A row whose type the schema's CHECK constraint allows but this
+                    // build does not know is read as an adjustment rather than dropped:
+                    // losing a movement would silently change the running total.
+                    movement_type: MovementType::parse(&raw).unwrap_or(MovementType::Adjustment),
+                    quantity_change: row.get(3)?,
+                    reference_id: row.get(4)?,
+                    notes: row.get(5)?,
+                    sync_status: row.get(6)?,
+                    created_at: row.get(7)?,
+                    created_by_user_id: row.get(8)?,
+                },
+                row.get::<_, Option<String>>(9)?,
+            ))
+        })?;
+
+        let mut balance = 0.0;
+        let mut entries = Vec::new();
+        for row in rows {
+            let (movement, reference_label) = row?;
+            balance = round_qty(balance + movement.quantity_change);
+            entries.push(StockLedgerEntry { movement, balance, reference_label });
+        }
+        Ok(entries)
+    }
+
+    /// Every purchase, newest first.
+    pub fn list_purchases(&self, limit: Option<u32>) -> Result<Vec<Purchase>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, supplier_name, date, invoice_ref, total_amount, sync_status,
+                    created_at, created_by_user_id
+               FROM purchases
+              ORDER BY date DESC, id DESC
+              LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit.unwrap_or(200) as i64], |row| {
+            Ok(Purchase {
+                id: row.get(0)?,
+                supplier_name: row.get(1)?,
+                date: row.get(2)?,
+                invoice_ref: row.get(3)?,
+                total_amount: row.get(4)?,
+                sync_status: row.get(5)?,
+                created_at: row.get(6)?,
+                created_by_user_id: row.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     // --------------------------------------------------------------- sync queue
 
     /// Queued rows nothing has sent yet, oldest first. Unbounded: used by tests and by
@@ -2583,6 +3142,15 @@ impl Db {
 /// rounding artefact the person on the screen cannot see.
 const QTY_EPSILON: f64 = 1e-9;
 
+/// Quantities to three decimals.
+///
+/// Not [`gst::round_money`]: this is not money, and a shop that sells cable by the metre
+/// needs more than two places. Three is enough for grams and centimetres and few enough
+/// that a running total does not drift into 0.30000000000000004.
+fn round_qty(qty: f64) -> f64 {
+    (qty * 1000.0).round() / 1000.0
+}
+
 /// A place of supply that is deliberately not the home state, used to reproduce an
 /// inter-state split on a credit note without re-reading the customer's current address.
 const INTER_STATE_PLACEHOLDER: &str = "__INTER_STATE__";
@@ -2778,6 +3346,9 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Item> {
         tax_rate: row.get(4)?,
         uom: row.get(5)?,
         custom: row.get::<_, i64>(6)? != 0,
+        is_stock_tracked: row.get::<_, i64>(7)? != 0,
+        stock_quantity: row.get(8)?,
+        low_stock_threshold: row.get(9)?,
     })
 }
 

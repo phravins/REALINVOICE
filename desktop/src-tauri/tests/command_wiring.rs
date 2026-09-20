@@ -13,10 +13,10 @@ use realinvoice_core::{
 use realinvoice_desktop_lib::commands::{
     check_credit_approval_for_test, check_discount_approval_for_test,
     check_expected_totals_for_test as check_expected_totals, check_item_for_test as check_item,
-    describe_wait, describe_window, discount_percent, require_owner_for_test as require_owner,
-    require_session_for_test as require_session, ExpectedTotals, NewCreditNotePayload,
-    NewCustomerPayload, NewInvoicePayload, NewItemPayload, NewLinePayload, NewPaymentPayload,
-    OwnerApproval,
+    check_purchase_for_test as check_purchase, describe_wait, describe_window, discount_percent,
+    require_owner_for_test as require_owner, require_session_for_test as require_session,
+    ExpectedTotals, NewCreditNotePayload, NewCustomerPayload, NewInvoicePayload, NewItemPayload,
+    NewLinePayload, NewPaymentPayload, NewPurchaseLinePayload, NewPurchasePayload, OwnerApproval,
 };
 use realinvoice_desktop_lib::state::{AppState, Session, DB_FILE_NAME};
 
@@ -1043,6 +1043,8 @@ fn item_payload(rate: f64, tax_rate: f64, uom: &str) -> NewItemPayload {
         rate,
         tax_rate,
         uom: uom.into(),
+        is_stock_tracked: false,
+        low_stock_threshold: None,
     }
 }
 
@@ -1958,4 +1960,121 @@ fn only_an_owner_can_set_a_credit_limit() {
         "a cashier can still take payments and read a ledger"
     );
     assert!(require_owner(Some(Session { token: "t".into(), user: cashier })).is_err());
+}
+
+
+/* --------------------------------------------------------------------- stock */
+
+fn purchase_payload(quantity: f64, cost_price: f64) -> NewPurchasePayload {
+    NewPurchasePayload {
+        supplier_name: "Dalmia Distributors".into(),
+        date: Some("2026-09-02".into()),
+        invoice_ref: Some("DD/2026/8841".into()),
+        lines: vec![NewPurchaseLinePayload { item_id: 1, quantity, cost_price }],
+    }
+}
+
+#[test]
+fn a_purchase_payload_is_checked_before_it_reaches_core() {
+    let good = check_purchase(&purchase_payload(200.0, 325.0), Some(7)).expect("valid");
+    assert_eq!(good.supplier_name, "Dalmia Distributors");
+    assert_eq!(good.lines[0].cost_price, 325.0);
+    assert_eq!(good.created_by_user_id, Some(7), "the purchase records who entered it");
+
+    // Each of these is a typo somebody made while standing at the counter, so each comes
+    // back as a sentence rather than as a constraint violation from SQLite.
+    for bad in [
+        NewPurchasePayload { supplier_name: "   ".into(), ..purchase_payload(1.0, 1.0) },
+        NewPurchasePayload { lines: vec![], ..purchase_payload(1.0, 1.0) },
+        purchase_payload(0.0, 325.0),
+        purchase_payload(-5.0, 325.0),
+        purchase_payload(10.0, -1.0),
+        purchase_payload(f64::NAN, 325.0),
+    ] {
+        assert!(check_purchase(&bad, None).is_err(), "should have been refused: {bad:?}");
+    }
+}
+
+#[test]
+fn a_cost_price_is_rounded_to_paise_like_every_other_amount() {
+    let checked = check_purchase(&purchase_payload(3.0, 325.005), None).unwrap();
+    assert_eq!(
+        checked.lines[0].cost_price, 325.01,
+        "a cost carrying a fraction of a paisa would show up later in a purchase total"
+    );
+}
+
+#[test]
+fn the_item_form_can_turn_stock_tracking_on_and_set_a_reorder_point() {
+    let tracked = check_item(&NewItemPayload {
+        item_code: " CEM-OPC-53 ".into(),
+        description: "OPC 53 Grade Cement".into(),
+        rate: 410.0,
+        tax_rate: 28.0,
+        uom: "BAG".into(),
+        is_stock_tracked: true,
+        low_stock_threshold: Some(40.0),
+    })
+    .expect("valid");
+
+    assert!(tracked.is_stock_tracked);
+    assert_eq!(tracked.low_stock_threshold, Some(40.0));
+    assert!(!tracked.custom, "saved from Inventory, so it is a catalogue item");
+
+    // Zero is a real reorder point — "tell me when it is gone" — and must not be confused
+    // with a blank box, which means do not warn at all.
+    let at_zero = check_item(&NewItemPayload {
+        low_stock_threshold: Some(0.0),
+        ..stock_item_payload(true, Some(40.0))
+    })
+    .unwrap();
+    assert_eq!(at_zero.low_stock_threshold, Some(0.0));
+
+    let blank = check_item(&stock_item_payload(true, None)).unwrap();
+    assert_eq!(blank.low_stock_threshold, None);
+}
+
+#[test]
+fn a_negative_reorder_point_is_refused() {
+    assert!(check_item(&stock_item_payload(true, Some(-1.0))).is_err());
+    assert!(check_item(&stock_item_payload(true, Some(f64::NAN))).is_err());
+}
+
+fn stock_item_payload(tracked: bool, threshold: Option<f64>) -> NewItemPayload {
+    NewItemPayload {
+        item_code: "CEM-OPC-53".into(),
+        description: "OPC 53 Grade Cement".into(),
+        rate: 410.0,
+        tax_rate: 28.0,
+        uom: "BAG".into(),
+        is_stock_tracked: tracked,
+        low_stock_threshold: threshold,
+    }
+}
+
+#[test]
+fn only_an_owner_records_a_purchase_or_corrects_a_count() {
+    // Both create stock out of nothing as far as this till is concerned — one commits the
+    // shop to a cost, the other overwrites a counted figure — so neither is a cashier's
+    // to do. Core refuses a blank reason on top of this.
+    let (_dir, state) = console_state();
+    let owner = set_up_owner(&state);
+    let cashier = state
+        .db()
+        .create_user(
+            &NewUser {
+                username: "meena".into(),
+                display_name: "Meena R".into(),
+                role: Role::Cashier,
+            },
+            "counter-password",
+        )
+        .unwrap();
+
+    assert!(require_owner(Some(Session { token: "t".into(), user: owner })).is_ok());
+    assert!(require_owner(Some(Session { token: "t".into(), user: cashier.clone() })).is_err());
+    assert!(
+        require_session(Some(Session { token: "t".into(), user: cashier })).is_ok(),
+        "a cashier still bills, and still sees the stock warning while doing it"
+    );
 }
