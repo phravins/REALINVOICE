@@ -112,54 +112,97 @@
   /**
    * The totals block, on the billing card and on a saved invoice alike.
    *
-   * When anything was discounted the panel shows the whole working — what it would have
-   * cost, what came off, and what tax was then charged on. Collapsing the discount into
-   * the subtotal would leave a cashier unable to answer "why is this not the shelf
-   * price", and would leave an auditor unable to answer it at all.
+   * Collapsed to one line — the grand total and a chevron — because on a screen full of
+   * item rows the grand total is the only figure anyone reads most of the time, and six
+   * lines of breakdown push real data off the bottom. The chevron opens the working.
+   *
+   * When anything was discounted the working shows all of it: what it would have cost,
+   * what came off, and what tax was then charged on. Collapsing the discount into the
+   * subtotal would leave a cashier unable to answer "why is this not the shelf price",
+   * and an auditor unable to answer it at all — so the detail is one click away, never
+   * absent.
    */
+
+  /**
+   * Which totals blocks the operator has opened, by element id.
+   *
+   * Kept outside the element because `renderTotals` rewrites its contents on every
+   * re-quote: state stored in the DOM would snap shut on every keystroke.
+   */
+  var openTotals = {};
+
   function renderTotals(el, t) {
     function row(label, value, style) {
-      var grand = style === "grand";
       var discount = style === "discount";
       var taxable = style === "taxable";
       return (
         '<div class="flex items-baseline justify-between gap-4 ' +
-        (grand
-          ? 'mt-2 border-t border-base-300 pt-3"><dt class="text-base font-semibold">'
-          : taxable
-            ? 'border-t border-base-300 pt-2 mt-1 py-1"><dt class="text-sm font-medium">'
-            : 'py-1"><dt class="text-sm ' +
-              (discount ? "text-error" : "text-base-content/60") + '">') +
+        (taxable
+          ? 'mt-1 border-t border-base-300 py-1 pt-2"><dt class="text-sm font-medium">'
+          : 'py-1"><dt class="text-sm ' +
+            (discount ? "text-error" : "text-base-content/60") + '">') +
         label +
-        "</dt><dd class=" +
-        (grand
-          ? '"font-mono text-2xl font-semibold tabular-nums">'
-          : discount
-            ? '"font-mono text-sm tabular-nums text-error">'
-            : '"font-mono text-sm tabular-nums">') +
-        (discount ? "−" : "") +
+        '</dt><dd class="font-mono text-sm tabular-nums' +
+        (discount ? ' text-error">−' : '">') +
         rupees(value) +
         "</dd></div>"
       );
     }
 
     var discounted = t.discount_amount > 0;
+    var open = !!openTotals[el.id];
 
     // With a discount the first line is what it would have cost; without one there is
     // nothing to distinguish, so it stays the plain "Subtotal" it has always been.
-    var html = row(discounted ? "Subtotal (before discount)" : "Subtotal",
-                   discounted ? t.pre_discount_subtotal : t.subtotal);
+    var detail = row(discounted ? "Subtotal (before discount)" : "Subtotal",
+                     discounted ? t.pre_discount_subtotal : t.subtotal);
     if (discounted) {
-      html += row("Discount", t.discount_amount, "discount");
-      html += row("Taxable Value", t.subtotal, "taxable");
+      detail += row("Discount", t.discount_amount, "discount");
+      detail += row("Taxable Value", t.subtotal, "taxable");
     }
-    if (t.intra_state) {
-      html += row("CGST", t.cgst) + row("SGST", t.sgst);
-    } else {
-      html += row("IGST", t.igst);
-    }
-    el.innerHTML = html + row("Grand Total", t.grand_total, "grand");
+    detail += t.intra_state
+      ? row("CGST", t.cgst) + row("SGST", t.sgst)
+      : row("IGST", t.igst);
+
+    // The summary line doubles as the control. A whole row is an easier target than a
+    // chevron on its own, and it is the obvious thing to press.
+    el.innerHTML =
+      '<button type="button" data-totals-toggle class="flex w-full items-baseline ' +
+      'justify-between gap-4 border-t-2 border-base-content/15 py-2 text-left ' +
+      'transition-colors hover:bg-base-200/60" aria-expanded="' + open + '">' +
+      '<span class="flex items-baseline gap-2 text-base font-semibold">Grand Total' +
+      '<span class="hero-chevron-down size-4 shrink-0 self-center text-base-content/45 ' +
+      'transition-transform' + (open ? " rotate-180" : "") + '" aria-hidden="true"></span>' +
+      (discounted && !open
+        ? '<span class="text-2xs font-normal text-error">' + rupees(t.discount_amount) +
+          " off</span>"
+        : "") +
+      "</span>" +
+      '<span class="font-mono text-2xl font-semibold tabular-nums">' +
+      rupees(t.grand_total) + "</span></button>" +
+      '<div class="pb-1"' + (open ? "" : " hidden") + ">" + detail + "</div>";
   }
+
+  /**
+   * One listener for every totals block on every page, present and future.
+   *
+   * Delegated from the document because these blocks are rewritten constantly and live
+   * on five different screens; a listener per render would leak one per keystroke.
+   */
+  document.addEventListener("click", function (event) {
+    var toggle = event.target.closest("[data-totals-toggle]");
+    if (!toggle) return;
+
+    var block = toggle.parentElement;
+    var panel = toggle.nextElementSibling;
+    if (!panel) return;
+
+    var open = panel.hidden;
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    toggle.querySelector(".hero-chevron-down").classList.toggle("rotate-180", open);
+    if (block && block.id) openTotals[block.id] = open;
+  });
 
   /** A saved invoice's totals, in the shape renderTotals expects. */
   function totalsOf(invoice) {
@@ -285,10 +328,12 @@
       invoice.payment_status === "unpaid"
         ? "bg-warning/15 text-warning"
         : "bg-info/15 text-info";
+    // whitespace-nowrap so "Partially paid" breaks onto its own line rather than
+    // splitting in half inside the pill.
     return (
-      '<span class="ml-1 rounded-field px-1.5 py-0.5 text-2xs font-medium uppercase ' +
-      'tracking-wider ' + tone + '">' + escapeHtml(statusWords(invoice.payment_status)) +
-      "</span>"
+      '<span class="ml-1 whitespace-nowrap rounded-field px-1.5 py-0.5 text-2xs ' +
+      'font-medium uppercase tracking-wider ' + tone + '">' +
+      escapeHtml(statusWords(invoice.payment_status)) + "</span>"
     );
   }
 
@@ -2145,48 +2190,37 @@
 
   /* -------------------------------------------------------------------- users */
 
-  /** The account list, in the same label/value rows the About page uses. */
+  /** The account list: one row per account, the labels carried by the table head. */
   function loadUsers() {
     if (!invoke || !user || user.role !== "owner") return;
 
     invoke("list_users")
       .then(function (users) {
-        // One block of rows per account, separated by space rather than by a card. The
-        // signed-in account is marked in place; there is no heading repeating the name
-        // that the first row already gives.
+        // A row per account rather than a block of label/value pairs per account. Once
+        // the panels came off, repeating "Display Name / Username / Role / Created" for
+        // every account left nothing to say where one person ended and the next began.
         $("user-list").innerHTML = users
-          .map(function (u, index) {
-            function pair(label, valueHtml, first) {
-              var edge = first ? "" : " border-t border-base-300";
-              return (
-                '<dt class="py-3 text-sm text-base-content/60' + edge + '">' + label +
-                '</dt><dd class="py-3 text-sm text-base-content' + edge + '">' +
-                valueHtml + "</dd>"
-              );
-            }
-
+          .map(function (u) {
             var you = u.id === user.id
               ? ' <span class="ml-2 rounded-field border border-base-300 px-2 py-0.5 ' +
                 'align-middle text-2xs font-normal text-base-content/60">you</span>'
               : "";
 
-            // Accounts are separated by space and a rule, not by a panel.
             return (
-              '<dl class="grid grid-cols-[minmax(140px,220px)_1fr]' +
-              (index === 0 ? "" : " mt-6 border-t border-base-300 pt-6") + '">' +
-              pair("Display Name", escapeHtml(u.display_name) + you, true) +
-              pair("Username", escapeHtml(u.username)) +
-              pair("Role", escapeHtml(u.role === "owner" ? "Owner" : "Cashier")) +
-              pair("Created", escapeHtml(dateOnly(u.created_at))) +
-              "</dl>"
+              '<tr class="border-b border-base-200 text-sm [&>td]:py-2.5">' +
+              "<td>" + escapeHtml(u.display_name) + you + "</td>" +
+              '<td class="text-base-content/70">' + escapeHtml(u.username) + "</td>" +
+              "<td>" + escapeHtml(u.role === "owner" ? "Owner" : "Cashier") + "</td>" +
+              '<td class="whitespace-nowrap text-base-content/70">' +
+              escapeHtml(dateOnly(u.created_at)) + "</td></tr>"
             );
           })
           .join("");
       })
       .catch(function (err) {
         $("user-list").innerHTML =
-          '<p class="py-6 text-center text-sm text-error">' + escapeHtml(errText(err)) +
-          "</p>";
+          '<tr><td colspan="4" class="py-6 text-center text-sm text-error">' +
+          escapeHtml(errText(err)) + "</td></tr>";
       });
   }
 
@@ -2589,9 +2623,12 @@
           '<tr class="border-b border-base-300 text-sm last:border-0">' +
           '<td class="py-2 font-mono text-xs text-base-content/60">' +
           escapeHtml(entry.date) + "</td>" +
-          '<td class="py-2"><span class="rounded-field px-1.5 py-0.5 text-2xs ' +
-          'font-medium uppercase tracking-wider ' + (tones[entry.kind] || tones.invoice) +
-          '">' + escapeHtml(labels[entry.kind] || entry.kind) + "</span>" +
+          // Both on one line: an invoice number split across two lines reads as two
+          // different documents.
+          '<td class="whitespace-nowrap py-2 pr-4"><span class="rounded-field px-1.5 py-0.5 ' +
+          'text-2xs font-medium uppercase tracking-wider ' +
+          (tones[entry.kind] || tones.invoice) + '">' +
+          escapeHtml(labels[entry.kind] || entry.kind) + "</span>" +
           '<span class="ml-2 font-mono text-xs">' + escapeHtml(entry.reference) +
           "</span></td>" +
           '<td class="py-2 text-base-content/60">' + escapeHtml(entry.description) + "</td>" +
@@ -3646,7 +3683,7 @@
               .map(function (line) {
                 var source = lineLabel(line.item_id);
                 return (
-                  '<tr class="border-b border-base-300 text-sm last:border-0">' +
+                  '<tr class="border-b border-base-200 text-sm last:border-0">' +
                   '<td class="py-2 font-mono">' + escapeHtml(source.code) + "</td>" +
                   '<td class="py-2">' + escapeHtml(source.description) + "</td>" +
                   '<td class="py-2 text-right font-mono tabular-nums">' + money(line.qty) +
@@ -3660,8 +3697,10 @@
               })
               .join("");
 
+            // No panel: each note is set off by a rule and its own number, the way a
+            // second page of a ledger is, so several of them still read apart.
             return (
-              '<div class="mb-4 rounded-field border border-base-300 p-4 last:mb-0">' +
+              '<div class="mb-5 border-t border-base-content/15 pt-3 last:mb-0">' +
               '<div class="flex flex-wrap items-baseline justify-between gap-3">' +
               '<span class="font-mono text-sm font-medium">' +
               escapeHtml(note.credit_note_no) + "</span>" +
@@ -3682,32 +3721,59 @@
           })
           .join("");
 
-        // The figure that actually matters once corrections exist.
+        // The figure that actually matters once corrections exist. Same collapsible
+        // strip as every other totals block, so "Net after credits" reads where a grand
+        // total reads everywhere else.
         var net = history.net;
-        $("credit-net").innerHTML =
-          netRow("Invoice total", rupees(openDetail.invoice.grand_total), false) +
-          netRow("Credited", "−" + rupees(net.credited_total), false) +
-          netRow("Net after credits", rupees(net.net_total), true);
+        renderSummary($("credit-net"), "Net after credits", net.net_total, [
+          ["Invoice total", rupees(openDetail.invoice.grand_total), false],
+          ["Credited", "−" + rupees(net.credited_total), true],
+        ]);
       })
       .catch(function (err) {
         status("credit_history failed: " + errText(err));
       });
   }
 
-  function netRow(label, value, strong) {
-    return (
-      '<div class="flex items-baseline justify-between gap-4 ' +
-      (strong
-        ? 'mt-2 border-t border-base-300 pt-3"><dt class="text-base font-semibold">'
-        : 'py-1"><dt class="text-sm text-base-content/60">') +
+  /**
+   * A collapsible summary of already-formatted figures.
+   *
+   * [`renderTotals`] is for an invoice's GST breakdown, which knows its own field names.
+   * This is the same strip for anything else that ends in one headline number — the
+   * credit-note net today, a statement total tomorrow — so every page collapses the same
+   * way rather than each growing its own.
+   */
+  function renderSummary(el, label, headline, rows) {
+    var open = !!openTotals[el.id];
+
+    var detail = rows
+      .map(function (entry) {
+        var negative = entry[2];
+        return (
+          '<div class="flex items-baseline justify-between gap-4 py-1">' +
+          '<dt class="text-sm ' +
+          (negative ? "text-error" : "text-base-content/60") + '">' +
+          escapeHtml(entry[0]) +
+          '</dt><dd class="font-mono text-sm tabular-nums' +
+          (negative ? ' text-error">' : '">') +
+          escapeHtml(entry[1]) +
+          "</dd></div>"
+        );
+      })
+      .join("");
+
+    el.innerHTML =
+      '<button type="button" data-totals-toggle class="flex w-full items-baseline ' +
+      'justify-between gap-4 border-t-2 border-base-content/15 py-2 text-left ' +
+      'transition-colors hover:bg-base-200/60" aria-expanded="' + open + '">' +
+      '<span class="flex items-baseline gap-2 text-base font-semibold">' +
       escapeHtml(label) +
-      "</dt><dd class=" +
-      (strong
-        ? '"font-mono text-2xl font-semibold tabular-nums">'
-        : '"font-mono text-sm tabular-nums">') +
-      escapeHtml(value) +
-      "</dd></div>"
-    );
+      '<span class="hero-chevron-down size-4 shrink-0 self-center text-base-content/45 ' +
+      'transition-transform' + (open ? " rotate-180" : "") + '" aria-hidden="true"></span>' +
+      "</span>" +
+      '<span class="font-mono text-2xl font-semibold tabular-nums">' +
+      rupees(headline) + "</span></button>" +
+      '<dl class="pb-1"' + (open ? "" : " hidden") + ">" + detail + "</dl>";
   }
 
   /** Item code and description for a credited line, from the invoice on screen. */
