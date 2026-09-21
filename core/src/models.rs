@@ -750,14 +750,40 @@ pub struct DailyTotal {
 /// What sold, by revenue.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TopItem {
+    pub item_id: i64,
     pub item_code: String,
     pub description: String,
     /// Quantity billed less quantity credited back.
     pub qty: f64,
     /// Revenue net of credits, which is what "what sold" means once returns exist.
+    ///
+    /// Taxable value, not `line_total`: what the shop actually earned on this item after
+    /// its own discount and its share of any bill-level discount, before tax. Tax is the
+    /// government's, not revenue.
     pub revenue: f64,
     pub credited_qty: f64,
     pub credited_revenue: f64,
+    /// What is on the shelf now, for a tracked item. `None` for one nobody counts.
+    ///
+    /// Carried here so "my best seller is nearly out" is one glance rather than two
+    /// screens.
+    #[serde(default)]
+    pub stock_quantity: Option<f64>,
+    #[serde(default)]
+    pub low_stock: bool,
+}
+
+/// How a top-sellers list is ranked.
+///
+/// Both orders are real and they disagree: a cheap thing sold by the sack tops one, an
+/// expensive thing sold twice tops the other. Picking one for the owner would answer a
+/// question they did not ask.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TopItemSort {
+    #[default]
+    Revenue,
+    Quantity,
 }
 
 /// How customers paid.
@@ -1299,4 +1325,166 @@ pub struct QuotationFilter {
     pub text: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+}
+
+/* --------------------------------------------------------------------- reports */
+
+/// One invoice on the daily sales register.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RegisterInvoice {
+    pub id: i64,
+    pub invoice_no: String,
+    pub date: String,
+    pub customer_name: String,
+    /// Before any discount.
+    pub gross_subtotal: f64,
+    pub discount_amount: f64,
+    /// The taxable value: after every discount, before tax.
+    pub taxable_value: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub tax_total: f64,
+    pub grand_total: f64,
+    /// What this invoice has been credited since, in total — including credit notes dated
+    /// outside the range being reported, because the figure means "how much of this bill
+    /// came back", not "how much came back this week".
+    pub credited_total: f64,
+    /// `grand_total - credited_total`.
+    pub net_total: f64,
+    pub payment_type: String,
+    pub payment_status: PaymentStatus,
+    pub amount_paid: f64,
+    pub amount_due: f64,
+}
+
+/// One credit note on the daily sales register, named against the bill it reverses.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RegisterCreditNote {
+    pub id: i64,
+    pub credit_note_no: String,
+    pub date: String,
+    pub customer_name: String,
+    /// The invoice this corrects — shown, because a credit note on its own says nothing.
+    pub original_invoice_no: String,
+    pub reason: String,
+    pub taxable_value: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub tax_total: f64,
+    pub grand_total: f64,
+}
+
+/// The figures at the foot of the register.
+///
+/// `net_sales` and `collected` are deliberately separate and will usually differ. Net
+/// sales is what was billed in the period less what was credited in it; collected is
+/// money that actually arrived in the period, which includes payments against bills from
+/// any earlier day and excludes credit sales made today. Showing one number for both is
+/// the single most misleading thing a sales report can do.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct RegisterTotals {
+    pub invoice_count: i64,
+    pub credit_note_count: i64,
+    /// Every invoice's pre-discount subtotal, summed.
+    pub gross_sales: f64,
+    pub total_discounts: f64,
+    /// Taxable value billed, after discounts, before credit notes.
+    pub taxable_value: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub total_tax: f64,
+    /// Invoice grand totals, before credit notes.
+    pub gross_total: f64,
+    /// Credit notes issued in the period, at their full value.
+    pub credited_total: f64,
+    pub credited_tax: f64,
+    /// `gross_total - credited_total`. The number that means "business done".
+    pub net_sales: f64,
+    /// Money received in the period, from `payments`, whatever it was against.
+    pub collected: f64,
+    /// Of `collected`, how much was against invoices raised *before* this period.
+    pub collected_against_earlier: f64,
+    /// What the invoices raised in this period still owe, as things stand.
+    pub outstanding_created: f64,
+}
+
+/// The whole daily sales register for a period.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SalesRegister {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub invoices: Vec<RegisterInvoice>,
+    pub credit_notes: Vec<RegisterCreditNote>,
+    pub totals: RegisterTotals,
+}
+
+/// GST charged at one rate, on one side of the ledger.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GstRateRow {
+    /// The rate actually charged on those lines, e.g. 18.0.
+    pub tax_rate: f64,
+    pub taxable_value: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub tax_total: f64,
+}
+
+/// One row of the GSTR-1-shaped breakdown: where it was supplied, at what rate.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GstPlaceRow {
+    pub place_of_supply: String,
+    /// `None` for an unregistered buyer, which is most counter sales.
+    pub gstin: Option<String>,
+    pub tax_rate: f64,
+    pub taxable_value: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+}
+
+/// What a period owes, and what came off it.
+///
+/// The number that matters for a return is `net_*`: invoice GST minus credit note GST.
+/// Gross invoice tax alone would overstate the liability of any shop that ever took a
+/// return.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GstSummary {
+    pub from: Option<String>,
+    pub to: Option<String>,
+    /// Tax charged on sales, by rate.
+    pub sales: Vec<GstRateRow>,
+    /// Tax reversed by credit notes, by rate.
+    pub credits: Vec<GstRateRow>,
+    /// Sales less credits, by rate. The filing figure.
+    pub net: Vec<GstRateRow>,
+    pub sales_total: GstRateTotals,
+    pub credits_total: GstRateTotals,
+    pub net_total: GstRateTotals,
+    /// Grouped for handing to an accountant.
+    pub by_place: Vec<GstPlaceRow>,
+}
+
+/// The sum of a set of [`GstRateRow`]s.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GstRateTotals {
+    pub taxable_value: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub tax_total: f64,
+}
+
+/// The card at the top of Reports.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct GlanceToday {
+    pub date: String,
+    pub invoice_count: i64,
+    pub net_sales: f64,
+    pub collected: f64,
+    pub outstanding_created: f64,
+    pub low_stock_count: i64,
 }

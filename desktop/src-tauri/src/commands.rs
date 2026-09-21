@@ -9,14 +9,15 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use realinvoice_core::{
     auth, gst, sync, ConvertQuotation, CreditCheck, CreditNote, CreditNoteDetail, CreditableLine,
     Customer, CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal, DateRange,
-    DemoDataCleared, DiscountType, DiscountedTotals, Invoice, InvoiceDetail, InvoiceFilter,
-    InvoiceLine, InvoiceNet, InvoiceSummary, Item, ItemFilter, ItemPrice, ItemPriceRow,
-    LinePriceChoice, Lockout, LoginOutcome, NewCreditNote, NewCreditNoteLine, NewCustomer,
-    NewInvoice, NewInvoiceLine, NewItem, NewPayment, NewPurchase, NewPurchaseLine, NewQuotation,
-    NewStockAdjustment, NewUser, PaymentMix, PriceChange, PriceList, PricedItem, Purchase,
-    PurchaseDetail, Quotation, QuotationDetail, QuotationFilter, QuotationSummary, QuoteStatus,
-    RecordedPayment, ResolvedRate, Role, SalesSummary, StockLedgerEntry, StockMovement,
-    StockWarning, SyncStatus, TopItem, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
+    DemoDataCleared, DiscountType, DiscountedTotals, GlanceToday, GstSummary, Invoice,
+    InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet, InvoiceSummary, Item, ItemFilter,
+    ItemPrice, ItemPriceRow, LinePriceChoice, Lockout, LoginOutcome, NewCreditNote,
+    NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment, NewPurchase,
+    NewPurchaseLine, NewQuotation, NewStockAdjustment, NewUser, PaymentMix, PriceChange, PriceList,
+    PricedItem, Purchase, PurchaseDetail, Quotation, QuotationDetail, QuotationFilter,
+    QuotationSummary, QuoteStatus, RecordedPayment, ResolvedRate, Role, SalesRegister,
+    SalesSummary, StockLedgerEntry, StockMovement, StockWarning, SyncStatus, TopItem, TopItemSort,
+    User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -1855,4 +1856,121 @@ pub fn convert_quotation(
     let lines = db.invoice_lines(invoice.id).map_err(|e| e.to_string())?;
     let queued_sync_rows = db.pending_sync_rows().map_err(|e| e.to_string())?.len();
     Ok(SavedInvoice { invoice, lines, customer, queued_sync_rows })
+}
+
+// ------------------------------------------------------------------- reports
+
+/// The daily sales register for a period.
+#[tauri::command]
+pub fn sales_register(
+    range: DateRange,
+    state: State<'_, AppState>,
+) -> Result<SalesRegister, String> {
+    require_session(&state)?;
+    state.db().sales_register(&range).map_err(|e| e.to_string())
+}
+
+/// GST charged and reversed in a period, by rate.
+#[tauri::command]
+pub fn gst_summary(range: DateRange, state: State<'_, AppState>) -> Result<GstSummary, String> {
+    require_session(&state)?;
+    state.db().gst_summary(&range).map_err(|e| e.to_string())
+}
+
+/// The top sellers in a period, ranked as asked.
+#[tauri::command]
+pub fn top_items_report(
+    range: DateRange,
+    sort: TopItemSort,
+    limit: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<Vec<TopItem>, String> {
+    require_session(&state)?;
+    state.db().top_items_sorted(&range, limit.unwrap_or(50), sort).map_err(|e| e.to_string())
+}
+
+/// Today in four numbers, for the card at the top of Reports.
+#[tauri::command]
+pub fn glance_today(state: State<'_, AppState>) -> Result<GlanceToday, String> {
+    require_session(&state)?;
+    state.db().glance_today().map_err(|e| e.to_string())
+}
+
+/// Which report to write out.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReportKind {
+    Register,
+    Gst,
+    TopItems,
+}
+
+/// Where an export landed, so the screen can say so.
+#[derive(Debug, Clone, Serialize)]
+pub struct ExportedReport {
+    pub path: String,
+    pub file_name: String,
+    pub bytes: usize,
+}
+
+/// Writes a report to a CSV file beside the database.
+///
+/// No file picker: this console has no dialog plugin, and adding one to ask a question
+/// with one sensible answer would be a dependency and a permission for nothing. Exports
+/// go to an `exports` folder next to the database — a fixed, findable place — and the
+/// screen says the full path so the operator can attach it to an email.
+///
+/// The CSV itself is rendered by core from the same structs the screen rendered, so the
+/// file an accountant opens carries the numbers the owner was looking at.
+#[tauri::command]
+pub fn export_report(
+    kind: ReportKind,
+    range: DateRange,
+    sort: Option<TopItemSort>,
+    state: State<'_, AppState>,
+) -> Result<ExportedReport, String> {
+    require_session(&state)?;
+    let db = state.db();
+
+    let (body, stem) = match kind {
+        ReportKind::Register => {
+            let register = db.sales_register(&range).map_err(|e| e.to_string())?;
+            (realinvoice_core::sales_register_csv(&register), "sales-register")
+        }
+        ReportKind::Gst => {
+            let summary = db.gst_summary(&range).map_err(|e| e.to_string())?;
+            (realinvoice_core::gst_summary_csv(&summary), "gst-summary")
+        }
+        ReportKind::TopItems => {
+            let items = db
+                .top_items_sorted(&range, 500, sort.unwrap_or_default())
+                .map_err(|e| e.to_string())?;
+            (realinvoice_core::top_items_csv(&items, &range.from, &range.to), "top-items")
+        }
+    };
+    drop(db);
+
+    let dir = state
+        .db_path()
+        .parent()
+        .ok_or_else(|| "Cannot work out where to write the export.".to_string())?
+        .join("exports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("Could not create {dir:?}: {e}"))?;
+
+    // Named for what it is and what it covers, so a folder of them is still readable in
+    // six months. The timestamp keeps two exports of the same period from overwriting
+    // each other, which matters when the first one was wrong.
+    let span = match (&range.from, &range.to) {
+        (Some(from), Some(to)) if from == to => from.clone(),
+        (Some(from), Some(to)) => format!("{from}_to_{to}"),
+        (Some(from), None) => format!("from-{from}"),
+        (None, Some(to)) => format!("upto-{to}"),
+        (None, None) => "all-time".to_string(),
+    };
+    let file_name = format!("{stem}_{span}_{}.csv", Local::now().format("%H%M%S"));
+    let path = dir.join(&file_name);
+
+    std::fs::write(&path, body.as_bytes()).map_err(|e| format!("Could not write {path:?}: {e}"))?;
+
+    Ok(ExportedReport { path: path.display().to_string(), file_name, bytes: body.len() })
 }

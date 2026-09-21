@@ -38,6 +38,7 @@ pub mod error;
 pub mod gst;
 pub mod models;
 pub mod numbering;
+pub mod report_csv;
 pub mod schema;
 pub mod seed;
 pub mod sync;
@@ -53,4 +54,5 @@ pub use gst::{
 };
 pub use models::*;
 pub use numbering::{financial_year, format_invoice_no, next_invoice_no};
+pub use report_csv::{gst_summary_csv, sales_register_csv, top_items_csv};
 pub use sync::{SyncBatch, SyncConfig, SyncEnvelopeRow, SyncHandle, SyncStatus};
