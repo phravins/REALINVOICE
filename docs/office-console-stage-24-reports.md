@@ -138,6 +138,20 @@ stage 22, caught the same way, by looking at a screenshot.
 A deduction column showed `−0.00` for IGST on an intra-state shop. A minus sign on zero
 reads as a tiny negative number; it is only drawn now when there is something to take away.
 
+The report tables were redrawn after looking at them on a real window. Ten fixed columns
+summed to more than the pane was wide, so every cell compressed and wrapped —
+`RI-2026-` / `0001`, `Sri Balaji` / `Traders` — which made each row two ragged lines and
+left nothing to tell one row from the next. Now: every cell is `whitespace-nowrap`, long
+names truncate with the full text on hover rather than wrapping, dates read `14 Sep`
+(the year is already in the period filter), each cell carries a right gutter, and the rows
+use the same rule weight and hover the billing and history tables use — these had been
+drawn a shade lighter, a second convention for no reason.
+
+The per-invoice **Total** column came off the screen to make that fit. It is `Gross + Tax`,
+it was the one column here the spec did not ask for, and it is still in the totals block
+and in every CSV — which is unchanged and still carries Grand Total, Taxable Value, the
+per-tax split and full dates.
+
 The register says "Paid" out loud in its Status column. The shared badge stays silent on a
 paid invoice, which is right in History where blank means "the ordinary case" — but in a
 register a blank status cell reads as missing data.
