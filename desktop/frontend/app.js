@@ -2808,7 +2808,7 @@
         };
 
         return (
-          '<tr class="border-b border-base-200 text-sm">' +
+          TR +
           '<td class="py-2"><span class="font-mono">' + escapeHtml(change.item_code) +
           '</span><span class="block text-xs text-base-content/60">' +
           escapeHtml(change.description) + "</span></td>" +
@@ -4095,7 +4095,7 @@
       .map(function (line, index) {
         var total = Math.round(line.quantity * line.cost_price * 100) / 100;
         return (
-          '<tr class="border-b border-base-200 text-sm">' +
+          TR +
           '<td class="py-2 font-mono">' + escapeHtml(line.item.item_code) + "</td>" +
           '<td class="py-2">' + escapeHtml(line.item.description) +
           (line.item.is_stock_tracked
@@ -4339,7 +4339,20 @@
 
   var TH =
     '<tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider ' +
-    'text-base-content/60 [&>th]:py-1.5">';
+    'text-base-content/60 [&>th]:py-1.5 [&>th]:whitespace-nowrap [&>th]:pr-3 ' +
+    '[&>th:last-child]:pr-0">';
+
+  /**
+   * One data row of a report table.
+   *
+   * The same rule weight and hover the billing and history tables use — these had been
+   * drawn a shade lighter, which on a ten-column table left nothing to tell one row from
+   * the next. `whitespace-nowrap` on every cell is the other half: a wrapped cell makes
+   * its row two ragged lines tall, and a column of those reads as one grey block.
+   */
+  var TR =
+    '<tr class="border-b border-base-300 text-sm last:border-0 hover:bg-base-200/60 ' +
+    '[&>td]:whitespace-nowrap [&>td]:py-2.5 [&>td]:pr-3 [&>td:last-child]:pr-0">';
 
   function renderRegister(register) {
     var totals = register.totals;
@@ -4347,25 +4360,29 @@
     var invoiceRows = register.invoices
       .map(function (inv) {
         return (
-          '<tr class="border-b border-base-200 text-sm">' +
-          '<td class="py-2 font-mono">' + escapeHtml(inv.invoice_no) + "</td>" +
-          '<td class="py-2 font-mono text-base-content/60">' + escapeHtml(inv.date) + "</td>" +
-          '<td class="py-2">' + escapeHtml(inv.customer_name) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + money(inv.gross_subtotal) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums' +
+          TR +
+          '<td class="font-mono">' + escapeHtml(inv.invoice_no) + "</td>" +
+          // The year is already stated in the period filter above, so repeating it on
+          // every row costs a column's width to say nothing.
+          '<td class="text-base-content/60">' + escapeHtml(dayLabel(inv.date)) + "</td>" +
+          // Truncated rather than wrapped: a long name should cost an ellipsis, not turn
+          // its whole row into two ragged lines.
+          '<td class="truncate" title="' + escapeHtml(inv.customer_name) + '">' +
+          escapeHtml(inv.customer_name) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + money(inv.gross_subtotal) + "</td>" +
+          '<td class="text-right font-mono tabular-nums' +
           (inv.discount_amount > 0 ? " text-error" : " text-base-content/30") + '">' +
           (inv.discount_amount > 0 ? money(inv.discount_amount) : "—") + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + money(inv.tax_total) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + money(inv.grand_total) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums' +
+          '<td class="text-right font-mono tabular-nums">' + money(inv.tax_total) + "</td>" +
+          '<td class="text-right font-mono tabular-nums' +
           (inv.credited_total > 0 ? " text-error" : " text-base-content/30") + '">' +
           (inv.credited_total > 0 ? "−" + money(inv.credited_total) : "—") + "</td>" +
-          '<td class="py-2 pr-4 text-right font-mono tabular-nums font-medium">' +
+          '<td class="text-right font-mono tabular-nums font-medium">' +
           money(inv.net_total) + "</td>" +
           // The shared badge stays silent on a paid invoice, which is right in History
           // where blank means "the ordinary case". In a register a blank Status cell
           // reads as missing data, so paid is said out loud here.
-          '<td class="py-2">' +
+          "<td>" +
           (inv.payment_status === "paid"
             ? '<span class="text-xs text-base-content/45">Paid</span>'
             : paymentStatusBadge(inv)) +
@@ -4378,15 +4395,19 @@
     var creditRows = register.credit_notes
       .map(function (note) {
         return (
-          '<tr class="border-b border-base-200 text-sm">' +
-          '<td class="py-2 font-mono">' + escapeHtml(note.credit_note_no) + "</td>" +
-          '<td class="py-2 font-mono text-base-content/60">' + escapeHtml(note.date) + "</td>" +
-          '<td class="py-2">' + escapeHtml(note.customer_name) + "</td>" +
-          '<td class="py-2 font-mono text-base-content/60">' +
+          TR +
+          '<td class="font-mono">' + escapeHtml(note.credit_note_no) + "</td>" +
+          '<td class="text-base-content/60">' + escapeHtml(dayLabel(note.date)) + "</td>" +
+          '<td class="truncate" title="' + escapeHtml(note.customer_name) + '">' +
+          escapeHtml(note.customer_name) + "</td>" +
+          '<td class="font-mono text-base-content/60">' +
           escapeHtml(note.original_invoice_no) + "</td>" +
-          '<td class="py-2 text-base-content/60">' + escapeHtml(note.reason) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + money(note.tax_total) + "</td>" +
-          '<td class="py-2 pr-4 text-right font-mono tabular-nums text-error">−' +
+          // The reason is free text and the only cell here that may legitimately be long,
+          // so it truncates with the full text on hover.
+          '<td class="truncate text-base-content/60" title="' + escapeHtml(note.reason) + '">' +
+          escapeHtml(note.reason) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + money(note.tax_total) + "</td>" +
+          '<td class="text-right font-mono tabular-nums text-error">−' +
           money(note.grand_total) + "</td></tr>"
         );
       })
@@ -4396,22 +4417,22 @@
       '<div class="flex flex-col gap-2">' +
       '<h2 class="text-lg font-semibold tracking-tight">Invoices</h2>' +
       (register.invoices.length
-        ? '<table class="w-full text-left"><thead>' + TH +
-          "<th class='w-32'>Invoice #</th><th class='w-28'>Date</th><th>Customer</th>" +
-          "<th class='w-28 text-right'>Gross</th><th class='w-28 text-right'>Discount</th>" +
-          "<th class='w-28 text-right'>Tax</th><th class='w-32 text-right'>Total</th>" +
+        ? '<table class="w-full table-fixed text-left"><thead>' + TH +
+          "<th class='w-28'>Invoice #</th><th class='w-16'>Date</th><th>Customer</th>" +
+          "<th class='w-28 text-right'>Gross</th><th class='w-24 text-right'>Discount</th>" +
+          "<th class='w-24 text-right'>Tax</th>" +
           "<th class='w-28 text-right'>Credited</th>" +
-          "<th class='w-32 pr-4 text-right'>Net</th><th class='w-28'>Status</th>" +
+          "<th class='w-28 text-right'>Net</th><th class='w-28'>Status</th>" +
           "</tr></thead><tbody>" + invoiceRows + "</tbody></table>"
         : '<p class="py-4 text-sm text-base-content/45">Nothing was billed in this period.</p>') +
       "</div>" +
       '<div class="flex flex-col gap-2">' +
       '<h2 class="text-lg font-semibold tracking-tight">Credit notes issued</h2>' +
       (register.credit_notes.length
-        ? '<table class="w-full text-left"><thead>' + TH +
-          "<th class='w-32'>Note #</th><th class='w-28'>Date</th><th class='w-48'>Customer</th>" +
-          "<th class='w-32'>Against</th><th>Reason</th>" +
-          "<th class='w-28 text-right'>Tax</th><th class='w-32 pr-4 text-right'>Amount</th>" +
+        ? '<table class="w-full table-fixed text-left"><thead>' + TH +
+          "<th class='w-28'>Note #</th><th class='w-20'>Date</th><th class='w-44'>Customer</th>" +
+          "<th class='w-28'>Against</th><th>Reason</th>" +
+          "<th class='w-24 text-right'>Tax</th><th class='w-28 text-right'>Amount</th>" +
           "</tr></thead><tbody>" + creditRows + "</tbody></table>"
         : '<p class="py-4 text-sm text-base-content/45">Nothing came back in this period.</p>') +
       "</div>" +
@@ -4457,13 +4478,13 @@
     return rows
       .map(function (r) {
         return (
-          '<tr class="border-b border-base-200 text-sm">' +
-          '<td class="py-2 font-mono">' + money(r.tax_rate) + "%</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + signed(r.taxable_value, negative) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + signed(r.cgst, negative) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + signed(r.sgst, negative) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + signed(r.igst, negative) + "</td>" +
-          '<td class="py-2 pr-4 text-right font-mono tabular-nums font-medium">' +
+          TR +
+          '<td class="font-mono">' + money(r.tax_rate) + "%</td>" +
+          '<td class="text-right font-mono tabular-nums">' + signed(r.taxable_value, negative) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + signed(r.cgst, negative) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + signed(r.sgst, negative) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + signed(r.igst, negative) + "</td>" +
+          '<td class="text-right font-mono tabular-nums font-medium">' +
           signed(r.tax_total, negative) + "</td></tr>"
         );
       })
@@ -4480,19 +4501,20 @@
       '<table class="w-full text-left"><thead>' + TH +
       "<th class='w-28'>Rate</th><th class='text-right'>Taxable value</th>" +
       "<th class='w-32 text-right'>CGST</th><th class='w-32 text-right'>SGST</th>" +
-      "<th class='w-32 text-right'>IGST</th><th class='w-36 pr-4 text-right'>Total tax</th>" +
+      "<th class='w-32 text-right'>IGST</th><th class='w-36 text-right'>Total tax</th>" +
       "</tr></thead><tbody>" + rateRows(rows, negative) +
-      '<tr class="border-t-2 border-base-content/15 text-sm font-semibold">' +
-      '<td class="py-2">Total</td>' +
-      '<td class="py-2 text-right font-mono tabular-nums">' +
+      '<tr class="border-t-2 border-base-content/15 text-sm font-semibold ' +
+      '[&>td]:whitespace-nowrap [&>td]:py-2.5">' +
+      "<td>Total</td>" +
+      '<td class="text-right font-mono tabular-nums">' +
       signed(totals.taxable_value, negative) + "</td>" +
-      '<td class="py-2 text-right font-mono tabular-nums">' +
+      '<td class="text-right font-mono tabular-nums">' +
       signed(totals.cgst, negative) + "</td>" +
-      '<td class="py-2 text-right font-mono tabular-nums">' +
+      '<td class="text-right font-mono tabular-nums">' +
       signed(totals.sgst, negative) + "</td>" +
-      '<td class="py-2 text-right font-mono tabular-nums">' +
+      '<td class="text-right font-mono tabular-nums">' +
       signed(totals.igst, negative) + "</td>" +
-      '<td class="py-2 pr-4 text-right font-mono tabular-nums">' +
+      '<td class="text-right font-mono tabular-nums">' +
       signed(totals.tax_total, negative) + "</td></tr>" +
       "</tbody></table></div>"
     );
@@ -4502,16 +4524,16 @@
     var placeRows = summary.by_place
       .map(function (p) {
         return (
-          '<tr class="border-b border-base-200 text-sm">' +
-          '<td class="py-2 font-mono">' + escapeHtml(p.place_of_supply) + "</td>" +
-          '<td class="py-2 font-mono text-base-content/60">' +
+          TR +
+          '<td class="font-mono">' + escapeHtml(p.place_of_supply) + "</td>" +
+          '<td class="font-mono text-base-content/60">' +
           (p.gstin ? escapeHtml(p.gstin) : '<span class="text-base-content/45">B2C</span>') +
           "</td>" +
-          '<td class="py-2 font-mono">' + money(p.tax_rate) + "%</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + money(p.taxable_value) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + money(p.cgst) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + money(p.sgst) + "</td>" +
-          '<td class="py-2 pr-4 text-right font-mono tabular-nums">' + money(p.igst) + "</td>" +
+          '<td class="font-mono">' + money(p.tax_rate) + "%</td>" +
+          '<td class="text-right font-mono tabular-nums">' + money(p.taxable_value) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + money(p.cgst) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + money(p.sgst) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + money(p.igst) + "</td>" +
           "</tr>"
         );
       })
@@ -4534,7 +4556,7 @@
         ? '<table class="w-full text-left"><thead>' + TH +
           "<th class='w-32'>Place</th><th class='w-56'>GSTIN</th><th class='w-24'>Rate</th>" +
           "<th class='text-right'>Taxable value</th><th class='w-32 text-right'>CGST</th>" +
-          "<th class='w-32 text-right'>SGST</th><th class='w-32 pr-4 text-right'>IGST</th>" +
+          "<th class='w-32 text-right'>SGST</th><th class='w-32 text-right'>IGST</th>" +
           "</tr></thead><tbody>" + placeRows + "</tbody></table>"
         : '<p class="py-4 text-sm text-base-content/45">Nothing was billed in this period.</p>') +
       "</div>"
@@ -4548,18 +4570,19 @@
     var rows = items
       .map(function (item) {
         return (
-          '<tr class="border-b border-base-200 text-sm">' +
-          '<td class="py-2 font-mono">' + escapeHtml(item.item_code) + "</td>" +
-          '<td class="py-2">' + escapeHtml(item.description) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + item.qty + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums' +
+          TR +
+          '<td class="font-mono">' + escapeHtml(item.item_code) + "</td>" +
+          '<td class="truncate" title="' + escapeHtml(item.description) + '">' +
+          escapeHtml(item.description) + "</td>" +
+          '<td class="text-right font-mono tabular-nums">' + item.qty + "</td>" +
+          '<td class="text-right font-mono tabular-nums' +
           (item.credited_qty > 0 ? " text-error" : " text-base-content/30") + '">' +
           (item.credited_qty > 0 ? "−" + item.credited_qty : "—") + "</td>" +
-          '<td class="py-2 pr-4 text-right font-mono tabular-nums font-medium">' +
+          '<td class="text-right font-mono tabular-nums font-medium">' +
           money(item.revenue) + "</td>" +
           // The whole reason stock is on this report: "best seller AND nearly out" in one
           // glance, rather than two screens and a memory.
-          '<td class="py-2 pr-4 text-right">' +
+          '<td class="text-right">' +
           (item.stock_quantity == null
             ? '<span class="text-base-content/30">—</span>'
             : '<span class="font-mono text-sm tabular-nums">' + item.stock_quantity +
@@ -4579,11 +4602,11 @@
       '<h2 class="text-lg font-semibold tracking-tight">Top selling items</h2>' +
       '<p class="text-xs text-base-content/60">Quantity and revenue are both net of ' +
       "returns; revenue is after discounts</p></div>" +
-      '<table class="w-full text-left"><thead>' + TH +
+      '<table class="w-full table-fixed text-left"><thead>' + TH +
       "<th class='w-40'>Item Code</th><th>Description</th>" +
       "<th class='w-28 text-right'>Qty sold</th><th class='w-28 text-right'>Returned</th>" +
-      "<th class='w-36 pr-4 text-right'>Revenue (₹)</th>" +
-      "<th class='w-36 pr-4 text-right'>In stock</th>" +
+      "<th class='w-36 text-right'>Revenue (₹)</th>" +
+      "<th class='w-36 text-right'>In stock</th>" +
       "</tr></thead><tbody>" + rows + "</tbody></table></div>"
     );
   }
