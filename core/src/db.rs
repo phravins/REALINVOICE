@@ -3417,6 +3417,336 @@ impl Db {
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
 
+    // -------------------------------------------------------------------- reports
+
+    /// The daily sales register: what was billed, what came back, and what was collected.
+    ///
+    /// Read-only, and every figure here is one the invoice or the credit note already
+    /// stored. Nothing is recomputed from rates and quantities: those stored figures are
+    /// the authoritative record of what was actually charged, discounts and all, and a
+    /// report that re-derived them would eventually disagree with the paper the customer
+    /// is holding.
+    pub fn sales_register(&self, range: &DateRange) -> Result<SalesRegister> {
+        let (from, to) = (range.from.clone(), range.to.clone());
+
+        let mut stmt = self.conn.prepare(
+            "SELECT v.id, v.invoice_no, v.date, c.name,
+                    v.pre_discount_subtotal, v.discount_amount, v.subtotal,
+                    v.cgst, v.sgst, v.igst, v.grand_total,
+                    COALESCE((SELECT SUM(cn.grand_total) FROM credit_notes cn
+                               WHERE cn.original_invoice_id = v.id), 0),
+                    v.payment_type, v.payment_status, v.amount_paid, v.amount_due
+               FROM invoices v
+               JOIN customers c ON c.id = v.customer_id
+              WHERE (?1 IS NULL OR v.date >= ?1)
+                AND (?2 IS NULL OR v.date <= ?2)
+              ORDER BY v.date, v.id",
+        )?;
+        let invoices = stmt
+            .query_map(params![from, to], |row| {
+                let cgst: f64 = row.get(7)?;
+                let sgst: f64 = row.get(8)?;
+                let igst: f64 = row.get(9)?;
+                let grand_total: f64 = row.get(10)?;
+                let credited_total: f64 = row.get(11)?;
+                let status: String = row.get(13)?;
+                Ok(RegisterInvoice {
+                    id: row.get(0)?,
+                    invoice_no: row.get(1)?,
+                    date: row.get(2)?,
+                    customer_name: row.get(3)?,
+                    gross_subtotal: row.get(4)?,
+                    discount_amount: row.get(5)?,
+                    taxable_value: row.get(6)?,
+                    cgst,
+                    sgst,
+                    igst,
+                    tax_total: gst::round_money(cgst + sgst + igst),
+                    grand_total,
+                    credited_total: gst::round_money(credited_total),
+                    net_total: gst::round_money(grand_total - credited_total),
+                    payment_type: row.get(12)?,
+                    payment_status: PaymentStatus::parse(&status).unwrap_or_default(),
+                    amount_paid: row.get(14)?,
+                    amount_due: row.get(15)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        // Credit notes are listed by the date they were *issued*, not the date of the
+        // invoice they correct. A return in October reduces October — that is the month
+        // somebody has to file, and the register has to agree with the return.
+        let mut stmt = self.conn.prepare(
+            "SELECT cn.id, cn.credit_note_no, cn.date, c.name, v.invoice_no, cn.reason,
+                    cn.subtotal, cn.cgst, cn.sgst, cn.igst, cn.grand_total
+               FROM credit_notes cn
+               JOIN invoices v ON v.id = cn.original_invoice_id
+               JOIN customers c ON c.id = v.customer_id
+              WHERE (?1 IS NULL OR cn.date >= ?1)
+                AND (?2 IS NULL OR cn.date <= ?2)
+              ORDER BY cn.date, cn.id",
+        )?;
+        let credit_notes = stmt
+            .query_map(params![from, to], |row| {
+                let cgst: f64 = row.get(7)?;
+                let sgst: f64 = row.get(8)?;
+                let igst: f64 = row.get(9)?;
+                Ok(RegisterCreditNote {
+                    id: row.get(0)?,
+                    credit_note_no: row.get(1)?,
+                    date: row.get(2)?,
+                    customer_name: row.get(3)?,
+                    original_invoice_no: row.get(4)?,
+                    reason: row.get(5)?,
+                    taxable_value: row.get(6)?,
+                    cgst,
+                    sgst,
+                    igst,
+                    tax_total: gst::round_money(cgst + sgst + igst),
+                    grand_total: row.get(10)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+
+        // Money that actually arrived in the period, from `payments` — which is a
+        // different question from what was billed in it, and deliberately answered
+        // separately. A payment today against last week's bill is cash in hand today and
+        // is not today's sales.
+        let (collected, collected_against_earlier): (f64, f64) = self.conn.query_row(
+            "SELECT COALESCE(SUM(p.amount), 0),
+                    COALESCE(SUM(CASE
+                        WHEN p.invoice_id IS NOT NULL
+                         AND (?1 IS NOT NULL AND (SELECT v.date FROM invoices v
+                                                   WHERE v.id = p.invoice_id) < ?1)
+                        THEN p.amount ELSE 0 END), 0)
+               FROM payments p
+              WHERE (?1 IS NULL OR p.date >= ?1)
+                AND (?2 IS NULL OR p.date <= ?2)",
+            params![from, to],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+
+        let mut totals = RegisterTotals {
+            invoice_count: invoices.len() as i64,
+            credit_note_count: credit_notes.len() as i64,
+            collected: gst::round_money(collected),
+            collected_against_earlier: gst::round_money(collected_against_earlier),
+            ..RegisterTotals::default()
+        };
+
+        for invoice in &invoices {
+            totals.gross_sales += invoice.gross_subtotal;
+            totals.total_discounts += invoice.discount_amount;
+            totals.taxable_value += invoice.taxable_value;
+            totals.cgst += invoice.cgst;
+            totals.sgst += invoice.sgst;
+            totals.igst += invoice.igst;
+            totals.gross_total += invoice.grand_total;
+            totals.outstanding_created += invoice.amount_due;
+        }
+        for note in &credit_notes {
+            totals.credited_total += note.grand_total;
+            totals.credited_tax += note.tax_total;
+        }
+
+        totals.gross_sales = gst::round_money(totals.gross_sales);
+        totals.total_discounts = gst::round_money(totals.total_discounts);
+        totals.taxable_value = gst::round_money(totals.taxable_value);
+        totals.cgst = gst::round_money(totals.cgst);
+        totals.sgst = gst::round_money(totals.sgst);
+        totals.igst = gst::round_money(totals.igst);
+        totals.total_tax = gst::round_money(totals.cgst + totals.sgst + totals.igst);
+        totals.gross_total = gst::round_money(totals.gross_total);
+        totals.credited_total = gst::round_money(totals.credited_total);
+        totals.credited_tax = gst::round_money(totals.credited_tax);
+        totals.outstanding_created = gst::round_money(totals.outstanding_created);
+        // The one figure that means "business done": billed in the period, less credited
+        // in it.
+        totals.net_sales = gst::round_money(totals.gross_total - totals.credited_total);
+
+        Ok(SalesRegister {
+            from: range.from.clone(),
+            to: range.to.clone(),
+            invoices,
+            credit_notes,
+            totals,
+        })
+    }
+
+    /// GST charged and GST reversed in a period, grouped by the rate on each line.
+    ///
+    /// Grouped by `tax_rate` as recorded on the line rather than by any business-wide
+    /// setting: a shop sells 5% cement beside 28% paint, and a report that assumed one
+    /// rate would be wrong for every shop that has two.
+    ///
+    /// The per-rate CGST/SGST/IGST are apportioned from each line's stored taxable value
+    /// at its own rate, which is how the invoice computed them in the first place. The
+    /// split between CGST/SGST and IGST is read from the *document*, not recomputed from
+    /// the customer's current state: if a customer's place of supply is edited after a
+    /// sale, the return still has to show the tax that was actually charged.
+    pub fn gst_summary(&self, range: &DateRange) -> Result<GstSummary> {
+        let sales = self.gst_rate_rows(range, GstSide::Sales)?;
+        let credits = self.gst_rate_rows(range, GstSide::Credits)?;
+
+        // Net, by rate. A rate that appears on only one side still appears here, because
+        // a period with nothing but returns at 12% still has a 12% figure to file.
+        let mut rates: Vec<f64> = sales.iter().chain(credits.iter()).map(|r| r.tax_rate).collect();
+        rates.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        rates.dedup_by(|a, b| (*a - *b).abs() < 1e-9);
+
+        let find = |rows: &[GstRateRow], rate: f64| -> GstRateRow {
+            rows.iter().find(|r| (r.tax_rate - rate).abs() < 1e-9).cloned().unwrap_or(GstRateRow {
+                tax_rate: rate,
+                taxable_value: 0.0,
+                cgst: 0.0,
+                sgst: 0.0,
+                igst: 0.0,
+                tax_total: 0.0,
+            })
+        };
+
+        let net: Vec<GstRateRow> = rates
+            .iter()
+            .map(|&rate| {
+                let sold = find(&sales, rate);
+                let back = find(&credits, rate);
+                GstRateRow {
+                    tax_rate: rate,
+                    taxable_value: gst::round_money(sold.taxable_value - back.taxable_value),
+                    cgst: gst::round_money(sold.cgst - back.cgst),
+                    sgst: gst::round_money(sold.sgst - back.sgst),
+                    igst: gst::round_money(sold.igst - back.igst),
+                    tax_total: gst::round_money(sold.tax_total - back.tax_total),
+                }
+            })
+            .collect();
+
+        Ok(GstSummary {
+            from: range.from.clone(),
+            to: range.to.clone(),
+            sales_total: total_rate_rows(&sales),
+            credits_total: total_rate_rows(&credits),
+            net_total: total_rate_rows(&net),
+            by_place: self.gst_by_place(range)?,
+            sales,
+            credits,
+            net,
+        })
+    }
+
+    /// One side of [`Db::gst_summary`], by rate.
+    fn gst_rate_rows(&self, range: &DateRange, side: GstSide) -> Result<Vec<GstRateRow>> {
+        let (from, to) = (range.from.clone(), range.to.clone());
+
+        // Two shapes, one query text, because the columns line up: an invoice line's
+        // taxable value is `taxable_value`, a credit note line's is its `line_total`,
+        // which is already net of the discount the original line carried.
+        let sql = match side {
+            GstSide::Sales => {
+                "SELECT l.tax_rate,
+                        SUM(l.taxable_value),
+                        SUM(CASE WHEN v.igst > 0 THEN 0 ELSE l.taxable_value * l.tax_rate / 200.0 END),
+                        SUM(CASE WHEN v.igst > 0 THEN l.taxable_value * l.tax_rate / 100.0 ELSE 0 END)
+                   FROM invoice_lines l
+                   JOIN invoices v ON v.id = l.invoice_id
+                  WHERE (?1 IS NULL OR v.date >= ?1)
+                    AND (?2 IS NULL OR v.date <= ?2)
+                  GROUP BY l.tax_rate
+                  ORDER BY l.tax_rate"
+            }
+            GstSide::Credits => {
+                "SELECT cl.tax_rate,
+                        SUM(cl.line_total),
+                        SUM(CASE WHEN cn.igst > 0 THEN 0 ELSE cl.line_total * cl.tax_rate / 200.0 END),
+                        SUM(CASE WHEN cn.igst > 0 THEN cl.line_total * cl.tax_rate / 100.0 ELSE 0 END)
+                   FROM credit_note_lines cl
+                   JOIN credit_notes cn ON cn.id = cl.credit_note_id
+                  WHERE (?1 IS NULL OR cn.date >= ?1)
+                    AND (?2 IS NULL OR cn.date <= ?2)
+                  GROUP BY cl.tax_rate
+                  ORDER BY cl.tax_rate"
+            }
+        };
+
+        let mut stmt = self.conn.prepare(sql)?;
+        let rows = stmt.query_map(params![from, to], |row| {
+            let taxable_value: f64 = row.get(1)?;
+            // Half each for an intra-state sale, which is what the CASE above produced.
+            let half: f64 = row.get(2)?;
+            let igst: f64 = row.get(3)?;
+            let cgst = gst::round_money(half);
+            let sgst = cgst;
+            let igst = gst::round_money(igst);
+            Ok(GstRateRow {
+                tax_rate: row.get(0)?,
+                taxable_value: gst::round_money(taxable_value),
+                cgst,
+                sgst,
+                igst,
+                tax_total: gst::round_money(cgst + sgst + igst),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Sales grouped by where they were supplied and at what rate — the shape an
+    /// accountant needs for GSTR-1.
+    ///
+    /// The GSTIN is the one recorded on the customer, and `None` for an unregistered
+    /// buyer, which is most counter sales. Credit notes are not folded in here: GSTR-1
+    /// reports them separately, and merging them would produce a table that matches no
+    /// section of the return.
+    fn gst_by_place(&self, range: &DateRange) -> Result<Vec<GstPlaceRow>> {
+        let (from, to) = (range.from.clone(), range.to.clone());
+        let mut stmt = self.conn.prepare(
+            "SELECT c.place_of_supply,
+                    c.gstin,
+                    l.tax_rate,
+                    SUM(l.taxable_value),
+                    SUM(CASE WHEN v.igst > 0 THEN 0 ELSE l.taxable_value * l.tax_rate / 200.0 END),
+                    SUM(CASE WHEN v.igst > 0 THEN l.taxable_value * l.tax_rate / 100.0 ELSE 0 END)
+               FROM invoice_lines l
+               JOIN invoices v ON v.id = l.invoice_id
+               JOIN customers c ON c.id = v.customer_id
+              WHERE (?1 IS NULL OR v.date >= ?1)
+                AND (?2 IS NULL OR v.date <= ?2)
+              GROUP BY c.place_of_supply, c.gstin, l.tax_rate
+              ORDER BY c.place_of_supply, c.gstin, l.tax_rate",
+        )?;
+        let rows = stmt.query_map(params![from, to], |row| {
+            let half: f64 = row.get(4)?;
+            let cgst = gst::round_money(half);
+            Ok(GstPlaceRow {
+                place_of_supply: row.get(0)?,
+                gstin: row.get(1)?,
+                tax_rate: row.get(2)?,
+                taxable_value: gst::round_money(row.get(3)?),
+                cgst,
+                sgst: cgst,
+                igst: gst::round_money(row.get(5)?),
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The card at the top of Reports: today, in four numbers.
+    pub fn glance_today(&self) -> Result<GlanceToday> {
+        let today = Local::now().date_naive().to_string();
+        let range = DateRange { from: Some(today.clone()), to: Some(today.clone()) };
+        // The same function the register uses, so the card and the report beneath it can
+        // never disagree about what today came to.
+        let register = self.sales_register(&range)?;
+
+        Ok(GlanceToday {
+            date: today,
+            invoice_count: register.totals.invoice_count,
+            net_sales: register.totals.net_sales,
+            collected: register.totals.collected,
+            outstanding_created: register.totals.outstanding_created,
+            low_stock_count: self.count_low_stock()?,
+        })
+    }
+
     // --------------------------------------------------------------- sync queue
 
     /// Queued rows nothing has sent yet, oldest first. Unbounded: used by tests and by
@@ -3740,21 +4070,54 @@ impl Db {
 
     /// What sold, by revenue, best first.
     pub fn top_items(&self, range: &DateRange, limit: i64) -> Result<Vec<TopItem>> {
+        self.top_items_sorted(range, limit, TopItemSort::Revenue)
+    }
+
+    /// [`Db::top_items`], ranked the way the caller asked.
+    ///
+    /// Two things about the arithmetic here are easy to get wrong and both were:
+    ///
+    /// **Revenue is `taxable_value`, not `line_total`.** `line_total` is `qty * rate`
+    /// before any discount, so ranking on it credits an item with money the shop chose
+    /// not to charge. `taxable_value` is what was actually earned on the line after its
+    /// own discount and its share of the bill's.
+    ///
+    /// **Both sides of the subtraction must be on the same basis.** A credit note line's
+    /// `line_total` is already `qty * effective_rate`, where the effective rate is the
+    /// discounted one — so subtracting it from an undiscounted invoice figure compared
+    /// two different things and quietly overstated every discounted item.
+    pub fn top_items_sorted(
+        &self,
+        range: &DateRange,
+        limit: i64,
+        sort: TopItemSort,
+    ) -> Result<Vec<TopItem>> {
         let (from, to) = (range.from.clone(), range.to.clone());
-        // Ranked on revenue *after* credits. An item sold ten times and returned nine is
-        // not this shop's best seller, and a list that said so would be worse than no
-        // list.
-        let mut stmt = self.conn.prepare(
-            "SELECT i.item_code,
+        // Ranked *after* credits. An item sold ten times and returned nine is not this
+        // shop's best seller, and a list that said so would be worse than no list.
+        let order = match sort {
+            TopItemSort::Revenue => "net_revenue DESC, net_qty DESC",
+            TopItemSort::Quantity => "net_qty DESC, net_revenue DESC",
+        };
+
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT i.id,
+                    i.item_code,
                     i.description,
                     COALESCE(s.qty, 0) - COALESCE(r.qty, 0) AS net_qty,
                     COALESCE(s.revenue, 0) - COALESCE(r.revenue, 0) AS net_revenue,
                     COALESCE(r.qty, 0),
-                    COALESCE(r.revenue, 0)
+                    COALESCE(r.revenue, 0),
+                    CASE WHEN i.is_stock_tracked = 1 AND i.custom = 0
+                         THEN COALESCE(i.stock_quantity, 0) END,
+                    CASE WHEN i.is_stock_tracked = 1 AND i.custom = 0
+                          AND i.low_stock_threshold IS NOT NULL
+                          AND COALESCE(i.stock_quantity, 0) <= i.low_stock_threshold
+                         THEN 1 ELSE 0 END
                FROM items i
                LEFT JOIN (SELECT l.item_id,
                                  SUM(l.qty) AS qty,
-                                 SUM(l.line_total) AS revenue
+                                 SUM(l.taxable_value) AS revenue
                             FROM invoice_lines l
                             JOIN invoices v ON v.id = l.invoice_id
                            WHERE (?1 IS NULL OR v.date >= ?1)
@@ -3769,17 +4132,20 @@ impl Db {
                              AND (?2 IS NULL OR cn.date <= ?2)
                            GROUP BY cl.item_id) r ON r.item_id = i.id
               WHERE s.item_id IS NOT NULL OR r.item_id IS NOT NULL
-              ORDER BY net_revenue DESC
-              LIMIT ?3",
-        )?;
+              ORDER BY {order}
+              LIMIT ?3"
+        ))?;
         let rows = stmt.query_map(params![from, to, limit], |row| {
             Ok(TopItem {
-                item_code: row.get(0)?,
-                description: row.get(1)?,
-                qty: row.get(2)?,
-                revenue: row.get(3)?,
-                credited_qty: row.get(4)?,
-                credited_revenue: row.get(5)?,
+                item_id: row.get(0)?,
+                item_code: row.get(1)?,
+                description: row.get(2)?,
+                qty: round_qty(row.get(3)?),
+                revenue: gst::round_money(row.get(4)?),
+                credited_qty: round_qty(row.get(5)?),
+                credited_revenue: gst::round_money(row.get(6)?),
+                stock_quantity: row.get(7)?,
+                low_stock: row.get::<_, i64>(8)? != 0,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
@@ -4227,4 +4593,28 @@ fn quotation_line_from_row(row: &Row<'_>) -> rusqlite::Result<QuotationLine> {
         invoice_discount_share: row.get(10)?,
         taxable_value: row.get(11)?,
     })
+}
+
+/// Which side of the GST summary a query is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GstSide {
+    Sales,
+    Credits,
+}
+
+/// Adds up a set of per-rate rows.
+fn total_rate_rows(rows: &[GstRateRow]) -> GstRateTotals {
+    let mut totals = GstRateTotals::default();
+    for row in rows {
+        totals.taxable_value += row.taxable_value;
+        totals.cgst += row.cgst;
+        totals.sgst += row.sgst;
+        totals.igst += row.igst;
+    }
+    totals.taxable_value = gst::round_money(totals.taxable_value);
+    totals.cgst = gst::round_money(totals.cgst);
+    totals.sgst = gst::round_money(totals.sgst);
+    totals.igst = gst::round_money(totals.igst);
+    totals.tax_total = gst::round_money(totals.cgst + totals.sgst + totals.igst);
+    totals
 }

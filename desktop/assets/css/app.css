@@ -258,6 +258,23 @@ a.btn:focus-visible {
   font-weight: 500;
 }
 
+/* The Reports tabs. A selected tab is stated once, in CSS, rather than by each click
+   handler remembering to add and remove four classes. */
+.report-tab {
+  color: color-mix(in oklch, var(--color-base-content) 60%, transparent);
+}
+
+.report-tab:hover {
+  background-color: var(--color-base-200);
+  color: var(--color-base-content);
+}
+
+.report-tab[aria-selected="true"] {
+  background-color: var(--color-base-200);
+  color: var(--color-base-content);
+  font-weight: 500;
+}
+
 /* A command in flight. Same treatment the web app gives a LiveView round trip. */
 .is-busy {
   opacity: 0.7;

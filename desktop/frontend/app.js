@@ -384,6 +384,10 @@
       $("purchase-form").hidden = true;
       loadCatalogue();
       status("The catalogue the billing screen prices from.");
+    } else if (name === "reports") {
+      loadGlance();
+      loadReport();
+      status("Net of credit notes, every figure.");
     } else if (name === "quotations") {
       loadQuotations();
       status("What a sale would come to, before it is one.");
@@ -4230,6 +4234,437 @@
       .catch(function (err) {
         button.disabled = false;
         setMsg("pu-msg", errText(err), true);
+      });
+  });
+
+  /* -------------------------------------------------------------------- reports */
+
+  /** Which of the three reports is showing. */
+  var openReport = "register";
+
+  /**
+   * The period the reports are for.
+   *
+   * Shares the financial-year rule with Analytics rather than inventing a second one: a
+   * shop that reads "this financial year" in two places should get the same span both
+   * times.
+   */
+  function reportRange() {
+    var choice = $("rp-range").value;
+    var now = new Date();
+
+    if (choice === "custom") {
+      return { from: $("rp-from").value || null, to: $("rp-to").value || null };
+    }
+    if (choice === "today") return { from: iso(now), to: iso(now) };
+    if (choice === "week") {
+      var monday = new Date(now);
+      monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
+      return { from: iso(monday), to: iso(now) };
+    }
+    if (choice === "month") {
+      return { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now) };
+    }
+    var startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+    return { from: iso(new Date(startYear, 3, 1)), to: iso(now) };
+  }
+
+  /** One figure on the glance card. */
+  function glanceCard(label, value, note, tone) {
+    return (
+      '<div class="flex flex-col gap-1 border-t-2 border-base-content/15 pt-2">' +
+      '<span class="text-2xs font-medium uppercase tracking-wider text-base-content/45">' +
+      escapeHtml(label) + "</span>" +
+      '<span class="font-mono text-2xl font-semibold tabular-nums ' + (tone || "") + '">' +
+      value + "</span>" +
+      (note
+        ? '<span class="text-xs text-base-content/60">' + escapeHtml(note) + "</span>"
+        : "") +
+      "</div>"
+    );
+  }
+
+  function loadGlance() {
+    if (!invoke || !user) return;
+    invoke("glance_today")
+      .then(function (glance) {
+        $("glance-cards").innerHTML =
+          glanceCard(
+            "Net sales today",
+            rupees(glance.net_sales),
+            glance.invoice_count === 1 ? "1 invoice" : glance.invoice_count + " invoices"
+          ) +
+          glanceCard(
+            "Collected today",
+            rupees(glance.collected),
+            "money received, any invoice"
+          ) +
+          glanceCard(
+            "Outstanding created",
+            rupees(glance.outstanding_created),
+            "still owed on today's bills",
+            // `text-warning` and not `text-warning-content`: the latter is the colour for
+            // text *on* solid amber — near-white in the light theme — so on the page
+            // background the figure disappears. The same trap the stock badges hit.
+            glance.outstanding_created > 0 ? "text-warning" : ""
+          ) +
+          (glance.low_stock_count
+            ? glanceCard(
+                "Low stock",
+                glance.low_stock_count,
+                glance.low_stock_count === 1 ? "item to reorder" : "items to reorder",
+                "text-warning"
+              )
+            : "");
+      })
+      .catch(function (err) {
+        $("glance-cards").innerHTML = "";
+        status("glance_today failed: " + errText(err));
+      });
+  }
+
+  /** A totals line in a report footer. */
+  function totalRow(label, value, note, strong) {
+    return (
+      '<div class="flex items-baseline justify-between gap-4 py-1.5' +
+      (strong ? " border-t-2 border-base-content/15 text-base font-semibold" : "") +
+      '"><span>' + escapeHtml(label) +
+      (note
+        ? '<span class="ml-2 text-xs font-normal text-base-content/45">' +
+          escapeHtml(note) + "</span>"
+        : "") +
+      '</span><span class="font-mono tabular-nums">' + value + "</span></div>"
+    );
+  }
+
+  var TH =
+    '<tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider ' +
+    'text-base-content/60 [&>th]:py-1.5">';
+
+  function renderRegister(register) {
+    var totals = register.totals;
+
+    var invoiceRows = register.invoices
+      .map(function (inv) {
+        return (
+          '<tr class="border-b border-base-200 text-sm">' +
+          '<td class="py-2 font-mono">' + escapeHtml(inv.invoice_no) + "</td>" +
+          '<td class="py-2 font-mono text-base-content/60">' + escapeHtml(inv.date) + "</td>" +
+          '<td class="py-2">' + escapeHtml(inv.customer_name) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + money(inv.gross_subtotal) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums' +
+          (inv.discount_amount > 0 ? " text-error" : " text-base-content/30") + '">' +
+          (inv.discount_amount > 0 ? money(inv.discount_amount) : "—") + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + money(inv.tax_total) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + money(inv.grand_total) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums' +
+          (inv.credited_total > 0 ? " text-error" : " text-base-content/30") + '">' +
+          (inv.credited_total > 0 ? "−" + money(inv.credited_total) : "—") + "</td>" +
+          '<td class="py-2 pr-4 text-right font-mono tabular-nums font-medium">' +
+          money(inv.net_total) + "</td>" +
+          // The shared badge stays silent on a paid invoice, which is right in History
+          // where blank means "the ordinary case". In a register a blank Status cell
+          // reads as missing data, so paid is said out loud here.
+          '<td class="py-2">' +
+          (inv.payment_status === "paid"
+            ? '<span class="text-xs text-base-content/45">Paid</span>'
+            : paymentStatusBadge(inv)) +
+          "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    var creditRows = register.credit_notes
+      .map(function (note) {
+        return (
+          '<tr class="border-b border-base-200 text-sm">' +
+          '<td class="py-2 font-mono">' + escapeHtml(note.credit_note_no) + "</td>" +
+          '<td class="py-2 font-mono text-base-content/60">' + escapeHtml(note.date) + "</td>" +
+          '<td class="py-2">' + escapeHtml(note.customer_name) + "</td>" +
+          '<td class="py-2 font-mono text-base-content/60">' +
+          escapeHtml(note.original_invoice_no) + "</td>" +
+          '<td class="py-2 text-base-content/60">' + escapeHtml(note.reason) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + money(note.tax_total) + "</td>" +
+          '<td class="py-2 pr-4 text-right font-mono tabular-nums text-error">−' +
+          money(note.grand_total) + "</td></tr>"
+        );
+      })
+      .join("");
+
+    return (
+      '<div class="flex flex-col gap-2">' +
+      '<h2 class="text-lg font-semibold tracking-tight">Invoices</h2>' +
+      (register.invoices.length
+        ? '<table class="w-full text-left"><thead>' + TH +
+          "<th class='w-32'>Invoice #</th><th class='w-28'>Date</th><th>Customer</th>" +
+          "<th class='w-28 text-right'>Gross</th><th class='w-28 text-right'>Discount</th>" +
+          "<th class='w-28 text-right'>Tax</th><th class='w-32 text-right'>Total</th>" +
+          "<th class='w-28 text-right'>Credited</th>" +
+          "<th class='w-32 pr-4 text-right'>Net</th><th class='w-28'>Status</th>" +
+          "</tr></thead><tbody>" + invoiceRows + "</tbody></table>"
+        : '<p class="py-4 text-sm text-base-content/45">Nothing was billed in this period.</p>') +
+      "</div>" +
+      '<div class="flex flex-col gap-2">' +
+      '<h2 class="text-lg font-semibold tracking-tight">Credit notes issued</h2>' +
+      (register.credit_notes.length
+        ? '<table class="w-full text-left"><thead>' + TH +
+          "<th class='w-32'>Note #</th><th class='w-28'>Date</th><th class='w-48'>Customer</th>" +
+          "<th class='w-32'>Against</th><th>Reason</th>" +
+          "<th class='w-28 text-right'>Tax</th><th class='w-32 pr-4 text-right'>Amount</th>" +
+          "</tr></thead><tbody>" + creditRows + "</tbody></table>"
+        : '<p class="py-4 text-sm text-base-content/45">Nothing came back in this period.</p>') +
+      "</div>" +
+      '<div class="flex w-full max-w-lg flex-col self-end">' +
+      totalRow("Gross sales", rupees(totals.gross_sales), "before discounts") +
+      totalRow("Less discounts", "−" + rupees(totals.total_discounts)) +
+      totalRow("Taxable value", rupees(totals.taxable_value)) +
+      totalRow("Tax charged", rupees(totals.total_tax), "CGST + SGST + IGST") +
+      totalRow("Invoiced total", rupees(totals.gross_total)) +
+      totalRow("Less credit notes", "−" + rupees(totals.credited_total)) +
+      totalRow("Net sales", rupees(totals.net_sales), null, true) +
+      // Deliberately separated from net sales by its own rule and its own note: these
+      // two are the pair most often misread as one number.
+      totalRow(
+        "Collected",
+        rupees(totals.collected),
+        totals.collected_against_earlier > 0
+          ? "incl. " + rupees(totals.collected_against_earlier) + " against earlier bills"
+          : "money received in this period",
+        true
+      ) +
+      totalRow("Outstanding created", rupees(totals.outstanding_created),
+               "still owed on this period's bills") +
+      "</div>"
+    );
+  }
+
+  /**
+   * An amount in a block that is shown as a deduction.
+   *
+   * The minus is only put on a figure that has something to take away: "−0.00" reads as a
+   * tiny negative number rather than as nothing, and a column of them on an intra-state
+   * shop's IGST is noise.
+   */
+  function signed(value, negative) {
+    return (negative && Math.abs(value) >= 0.005 ? "−" : "") + money(value);
+  }
+
+  function rateRows(rows, negative) {
+    if (!rows.length) {
+      return '<tr><td colspan="6" class="py-3 text-sm text-base-content/45">Nothing at any rate.</td></tr>';
+    }
+    return rows
+      .map(function (r) {
+        return (
+          '<tr class="border-b border-base-200 text-sm">' +
+          '<td class="py-2 font-mono">' + money(r.tax_rate) + "%</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + signed(r.taxable_value, negative) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + signed(r.cgst, negative) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + signed(r.sgst, negative) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + signed(r.igst, negative) + "</td>" +
+          '<td class="py-2 pr-4 text-right font-mono tabular-nums font-medium">' +
+          signed(r.tax_total, negative) + "</td></tr>"
+        );
+      })
+      .join("");
+  }
+
+  function rateBlock(title, note, rows, totals, negative) {
+    return (
+      '<div class="flex flex-col gap-2">' +
+      '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
+      '<h2 class="text-lg font-semibold tracking-tight">' + escapeHtml(title) + "</h2>" +
+      (note ? '<p class="text-xs text-base-content/60">' + escapeHtml(note) + "</p>" : "") +
+      "</div>" +
+      '<table class="w-full text-left"><thead>' + TH +
+      "<th class='w-28'>Rate</th><th class='text-right'>Taxable value</th>" +
+      "<th class='w-32 text-right'>CGST</th><th class='w-32 text-right'>SGST</th>" +
+      "<th class='w-32 text-right'>IGST</th><th class='w-36 pr-4 text-right'>Total tax</th>" +
+      "</tr></thead><tbody>" + rateRows(rows, negative) +
+      '<tr class="border-t-2 border-base-content/15 text-sm font-semibold">' +
+      '<td class="py-2">Total</td>' +
+      '<td class="py-2 text-right font-mono tabular-nums">' +
+      signed(totals.taxable_value, negative) + "</td>" +
+      '<td class="py-2 text-right font-mono tabular-nums">' +
+      signed(totals.cgst, negative) + "</td>" +
+      '<td class="py-2 text-right font-mono tabular-nums">' +
+      signed(totals.sgst, negative) + "</td>" +
+      '<td class="py-2 text-right font-mono tabular-nums">' +
+      signed(totals.igst, negative) + "</td>" +
+      '<td class="py-2 pr-4 text-right font-mono tabular-nums">' +
+      signed(totals.tax_total, negative) + "</td></tr>" +
+      "</tbody></table></div>"
+    );
+  }
+
+  function renderGst(summary) {
+    var placeRows = summary.by_place
+      .map(function (p) {
+        return (
+          '<tr class="border-b border-base-200 text-sm">' +
+          '<td class="py-2 font-mono">' + escapeHtml(p.place_of_supply) + "</td>" +
+          '<td class="py-2 font-mono text-base-content/60">' +
+          (p.gstin ? escapeHtml(p.gstin) : '<span class="text-base-content/45">B2C</span>') +
+          "</td>" +
+          '<td class="py-2 font-mono">' + money(p.tax_rate) + "%</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + money(p.taxable_value) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + money(p.cgst) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + money(p.sgst) + "</td>" +
+          '<td class="py-2 pr-4 text-right font-mono tabular-nums">' + money(p.igst) + "</td>" +
+          "</tr>"
+        );
+      })
+      .join("");
+
+    return (
+      rateBlock("Sales", "Tax charged on what was billed", summary.sales,
+                summary.sales_total, false) +
+      rateBlock("Credit notes issued", "Tax reversed by returns and corrections",
+                summary.credits, summary.credits_total, true) +
+      rateBlock("Net — the figure to file",
+                "Sales less credit notes. Gross invoice tax alone would overstate this.",
+                summary.net, summary.net_total, false) +
+      '<div class="flex flex-col gap-2">' +
+      '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
+      '<h2 class="text-lg font-semibold tracking-tight">By place of supply</h2>' +
+      '<p class="text-xs text-base-content/60">Sales only — GSTR-1 reports credit notes ' +
+      "separately</p></div>" +
+      (summary.by_place.length
+        ? '<table class="w-full text-left"><thead>' + TH +
+          "<th class='w-32'>Place</th><th class='w-56'>GSTIN</th><th class='w-24'>Rate</th>" +
+          "<th class='text-right'>Taxable value</th><th class='w-32 text-right'>CGST</th>" +
+          "<th class='w-32 text-right'>SGST</th><th class='w-32 pr-4 text-right'>IGST</th>" +
+          "</tr></thead><tbody>" + placeRows + "</tbody></table>"
+        : '<p class="py-4 text-sm text-base-content/45">Nothing was billed in this period.</p>') +
+      "</div>"
+    );
+  }
+
+  function renderTopItems(items) {
+    if (!items.length) {
+      return '<p class="py-6 text-sm text-base-content/45">Nothing sold in this period.</p>';
+    }
+    var rows = items
+      .map(function (item) {
+        return (
+          '<tr class="border-b border-base-200 text-sm">' +
+          '<td class="py-2 font-mono">' + escapeHtml(item.item_code) + "</td>" +
+          '<td class="py-2">' + escapeHtml(item.description) + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums">' + item.qty + "</td>" +
+          '<td class="py-2 text-right font-mono tabular-nums' +
+          (item.credited_qty > 0 ? " text-error" : " text-base-content/30") + '">' +
+          (item.credited_qty > 0 ? "−" + item.credited_qty : "—") + "</td>" +
+          '<td class="py-2 pr-4 text-right font-mono tabular-nums font-medium">' +
+          money(item.revenue) + "</td>" +
+          // The whole reason stock is on this report: "best seller AND nearly out" in one
+          // glance, rather than two screens and a memory.
+          '<td class="py-2 pr-4 text-right">' +
+          (item.stock_quantity == null
+            ? '<span class="text-base-content/30">—</span>'
+            : '<span class="font-mono text-sm tabular-nums">' + item.stock_quantity +
+              "</span>" +
+              (item.low_stock
+                ? '<span class="ml-2 rounded-field bg-warning px-1.5 py-0.5 align-middle ' +
+                  'text-2xs font-semibold uppercase tracking-wider text-warning-content">Low</span>'
+                : "")) +
+          "</td></tr>"
+        );
+      })
+      .join("");
+
+    return (
+      '<div class="flex flex-col gap-2">' +
+      '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
+      '<h2 class="text-lg font-semibold tracking-tight">Top selling items</h2>' +
+      '<p class="text-xs text-base-content/60">Quantity and revenue are both net of ' +
+      "returns; revenue is after discounts</p></div>" +
+      '<table class="w-full text-left"><thead>' + TH +
+      "<th class='w-40'>Item Code</th><th>Description</th>" +
+      "<th class='w-28 text-right'>Qty sold</th><th class='w-28 text-right'>Returned</th>" +
+      "<th class='w-36 pr-4 text-right'>Revenue (₹)</th>" +
+      "<th class='w-36 pr-4 text-right'>In stock</th>" +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>"
+    );
+  }
+
+  function loadReport() {
+    if (!invoke || !user) return;
+
+    var custom = $("rp-range").value === "custom";
+    $("rp-from-box").hidden = !custom;
+    $("rp-to-box").hidden = !custom;
+    $("rp-sort-box").hidden = openReport !== "items";
+    setMsg("rp-msg", "", false);
+
+    var range = reportRange();
+    var call;
+    if (openReport === "register") {
+      call = invoke("sales_register", { range: range }).then(renderRegister);
+    } else if (openReport === "gst") {
+      call = invoke("gst_summary", { range: range }).then(renderGst);
+    } else {
+      call = invoke("top_items_report", {
+        range: range,
+        sort: $("rp-sort").value,
+        limit: 50,
+      }).then(renderTopItems);
+    }
+
+    call
+      .then(function (html) {
+        $("rp-body").innerHTML = html;
+      })
+      .catch(function (err) {
+        $("rp-body").innerHTML = "";
+        setMsg("rp-msg", errText(err), true);
+      });
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll("[data-report]"), function (tab) {
+    tab.addEventListener("click", function () {
+      openReport = tab.dataset.report;
+      Array.prototype.forEach.call(
+        document.querySelectorAll("[data-report]"),
+        function (other) {
+          other.setAttribute("aria-selected", String(other === tab));
+        }
+      );
+      loadReport();
+    });
+  });
+
+  $("rp-range").addEventListener("change", loadReport);
+  $("rp-from").addEventListener("change", loadReport);
+  $("rp-to").addEventListener("change", loadReport);
+  $("rp-sort").addEventListener("change", loadReport);
+
+  $("rp-export").addEventListener("click", function () {
+    if (!invoke) return bridgeMissing("export_report");
+
+    var kind = openReport === "register" ? "register"
+             : openReport === "gst" ? "gst"
+             : "top_items";
+
+    var button = $("rp-export");
+    button.disabled = true;
+    setMsg("rp-msg", "Writing…", false);
+
+    invoke("export_report", {
+      kind: kind,
+      range: reportRange(),
+      sort: openReport === "items" ? $("rp-sort").value : null,
+    })
+      .then(function (written) {
+        button.disabled = false;
+        // The full path, because there is no file picker: the operator has to be able to
+        // find it to attach it to an email.
+        setMsg("rp-msg", "Saved " + written.file_name + " to " + written.path, false);
+        status("Exported " + written.file_name + ".");
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("rp-msg", errText(err), true);
       });
   });
 

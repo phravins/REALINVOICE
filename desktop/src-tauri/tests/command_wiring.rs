@@ -2136,9 +2136,7 @@ fn a_blank_expiry_means_no_expiry_rather_than_an_unparseable_date() {
 
 #[test]
 fn a_quotation_may_arrive_with_no_customer() {
-    let new = NewQuotation::from(NewQuotationPayload {
-        customer_id: None,
-        ..quotation_payload(None)
-    });
+    let new =
+        NewQuotation::from(NewQuotationPayload { customer_id: None, ..quotation_payload(None) });
     assert_eq!(new.customer_id, None, "a walk-in can be quoted before being named");
 }

@@ -164,6 +164,11 @@
           <span class="truncate">Analytics</span>
         </button>
         <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+                role="tab" data-pane="reports" aria-selected="false">
+          <span class="hero-chart-bar size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="truncate">Reports</span>
+        </button>
+        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
                 role="tab" data-pane="sync" aria-selected="false">
           <span class="hero-arrow-path size-4.5 shrink-0" aria-hidden="true"></span>
           <span class="truncate">Sync</span>
@@ -749,6 +754,64 @@
             </div>
           </div>
           <p class="text-xs text-base-content/45" id="quotes-count"></p>
+        </div>
+      </section>
+
+      <section class="pane" id="pane-reports" role="tabpanel">
+        <div class="flex flex-1 flex-col gap-4">
+          <header>
+            <h1 class="text-xl font-semibold tracking-tight">Reports</h1>
+            <p class="mt-1 max-w-prose text-sm text-base-content/60">Every figure here is
+              net of credit notes, and every one of them was computed by the same code
+              that priced the bills. Nothing on this screen is added up in the browser.</p>
+          </header>
+
+          <!-- Today, before drilling into anything. Read from the same function the
+               register uses, so the card and the report beneath it cannot disagree. -->
+          <div class="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-4"
+               id="glance-cards"></div>
+
+          <div class="flex flex-wrap items-end gap-3">
+            <div class="flex flex-wrap items-center gap-1" role="tablist"
+                 aria-label="Report">
+              <button type="button" data-report="register" aria-selected="true"
+                      class="report-tab inline-flex h-9 shrink-0 items-center gap-2 rounded-field px-3 text-sm transition-colors">Sales Register</button>
+              <button type="button" data-report="gst" aria-selected="false"
+                      class="report-tab inline-flex h-9 shrink-0 items-center gap-2 rounded-field px-3 text-sm transition-colors">GST Summary</button>
+              <button type="button" data-report="items" aria-selected="false"
+                      class="report-tab inline-flex h-9 shrink-0 items-center gap-2 rounded-field px-3 text-sm transition-colors">Top Items</button>
+            </div>
+            <span class="flex-1"></span>
+            <label class="flex flex-col gap-1 text-xs text-base-content/60 w-40">Period
+              <select id="rp-range" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
+                <option value="today" selected>Today</option>
+                <option value="week">This week</option>
+                <option value="month">This month</option>
+                <option value="year">This financial year</option>
+                <option value="custom">Custom…</option>
+              </select>
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-base-content/60 w-40" id="rp-from-box" hidden>From
+              <input id="rp-from" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-base-content/60 w-40" id="rp-to-box" hidden>To
+              <input id="rp-to" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+            </label>
+            <label class="flex flex-col gap-1 text-xs text-base-content/60 w-36" id="rp-sort-box" hidden>Rank by
+              <select id="rp-sort" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
+                <option value="revenue" selected>Revenue</option>
+                <option value="quantity">Quantity</option>
+              </select>
+            </label>
+            <button type="button" id="rp-export"
+                    class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content/60 transition-colors hover:bg-base-200 hover:text-base-content">
+              <span class="hero-document-text size-4" aria-hidden="true"></span> Export CSV
+            </button>
+          </div>
+
+          <p class="text-xs text-base-content/60" id="rp-msg" aria-live="polite"></p>
+
+          <div class="flex flex-1 flex-col gap-6 overflow-x-auto" id="rp-body"></div>
         </div>
       </section>
 
