@@ -22,6 +22,24 @@ const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst
      invoice_discount_value, invoice_discount_amount,
      amount_paid, amount_due, payment_status";
 
+/// Every column of `items`, in the order [`item_from_row`] reads them. Same reason
+/// [`INVOICE_COLUMNS`] exists: the stock columns were added to four queries at once, and
+/// the fifth one somebody writes next year has to get them for free.
+const ITEM_COLUMNS: &str = "id, item_code, description, rate, tax_rate, uom, custom,
+     is_stock_tracked, stock_quantity, low_stock_threshold";
+
+/// Every column of `quotations`, aliased `q.` so one const serves both the single read
+/// and the list query that joins the customer on.
+const QUOTATION_COLUMNS: &str = "q.id, q.quote_no, q.date, q.valid_until, q.customer_id,
+     q.status, q.pre_discount_subtotal, q.discount_amount, q.invoice_discount_type,
+     q.invoice_discount_value, q.invoice_discount_amount, q.subtotal, q.cgst, q.sgst,
+     q.igst, q.grand_total, q.converted_invoice_id, q.notes, q.sync_status,
+     q.created_at, q.updated_at, q.created_by_user_id";
+
+/// How many columns [`QUOTATION_COLUMNS`] names, so the list query knows where the joined
+/// customer name lands.
+const QUOTATION_COLUMN_COUNT: usize = 22;
+
 /// The payment type that means "not paid yet".
 ///
 /// Everything else on the selector — cash, UPI, card — means the money arrived at the
@@ -41,7 +59,7 @@ use crate::gst::{
     MONEY_EPSILON,
 };
 use crate::models::*;
-use crate::numbering::{financial_year, next_credit_note_no, next_invoice_no};
+use crate::numbering::{financial_year, next_credit_note_no, next_invoice_no, next_quote_no};
 use crate::schema::run_migrations;
 
 /// A connection to one RealInvoice SQLite file, with migrations already applied.
@@ -820,15 +838,15 @@ impl Db {
     /// lists the catalogue so the UI can show something before the operator types.
     pub fn search_item(&self, query: &str) -> Result<Vec<Item>> {
         let pattern = format!("%{}%", query.trim());
-        let mut stmt = self.conn.prepare(
-            "SELECT id, item_code, description, rate, tax_rate, uom, custom
-               FROM items
-              WHERE custom = 0
-                AND (item_code LIKE ?1 COLLATE NOCASE
-                  OR description LIKE ?1 COLLATE NOCASE)
-              ORDER BY item_code
-              LIMIT 50",
-        )?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS}
+                   FROM items
+                  WHERE custom = 0
+                    AND (item_code LIKE ?1 COLLATE NOCASE
+                      OR description LIKE ?1 COLLATE NOCASE)
+                  ORDER BY item_code
+                  LIMIT 50"
+        ))?;
         let rows = stmt.query_map([pattern], item_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
@@ -859,27 +877,81 @@ impl Db {
             return Err(CoreError::Invalid("item_code is required".into()));
         }
 
-        let existing: Option<i64> = self
+        // A one-off item is never counted, whatever the caller passed: it exists for one
+        // bill and will never be restocked, so tracking it would strand an item at −1
+        // that no purchase is ever going to bring back up.
+        let tracked = new.is_stock_tracked && !new.custom;
+
+        let existing: Option<(i64, Option<f64>)> = self
             .conn
-            .query_row("SELECT id FROM items WHERE item_code = ?1", [&code], |r| r.get(0))
+            .query_row("SELECT id, stock_quantity FROM items WHERE item_code = ?1", [&code], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
             .optional()?;
+
+        // Opting an item into tracking has to leave it holding a number, or it is tracked
+        // and uncountable at once. Zero is the honest starting point — the shop has not
+        // told us what is on the shelf yet, and a purchase or an adjustment is how they
+        // do.
+        //
+        // Turning tracking *off* does not clear the count, and that is the important half.
+        // A quantity only ever moves through `apply_stock_movement`, which writes a
+        // movement explaining it; erasing one here would break that on a toggle, leave the
+        // history saying 12 while the item said nothing, and lose a real count to a
+        // mis-click. The flag decides whether anyone reads the number, not whether it
+        // exists — `Item::tracks_stock` gates every path that does.
+        let existing_qty = existing.as_ref().and_then(|(_, qty)| *qty);
+        let stock_quantity = match (tracked, existing_qty) {
+            (true, None) => Some(0.0),
+            (_, qty) => qty,
+        };
+
+        // Stored as passed, except on a one-off item, which can never be tracked and so can
+        // never fire a reorder point. Everywhere that reads a threshold — `is_low_stock`
+        // and the low-stock query — already requires the item to be tracked, so one left
+        // on an untracked item is inert rather than wrong, and keeping it means turning
+        // tracking off and on again does not lose the setting.
+        let low_stock_threshold = if new.custom { None } else { new.low_stock_threshold };
+
         let tx = self.conn.transaction()?;
 
         let (id, op) = match existing {
-            Some(id) => {
+            Some((id, _)) => {
                 tx.execute(
                     "UPDATE items SET description = ?1, rate = ?2, tax_rate = ?3, uom = ?4,
-                                     custom = ?5
-                      WHERE id = ?6",
-                    params![new.description, new.rate, new.tax_rate, new.uom, new.custom, id],
+                                     custom = ?5, is_stock_tracked = ?6, stock_quantity = ?7,
+                                     low_stock_threshold = ?8
+                      WHERE id = ?9",
+                    params![
+                        new.description,
+                        new.rate,
+                        new.tax_rate,
+                        new.uom,
+                        new.custom,
+                        tracked,
+                        stock_quantity,
+                        low_stock_threshold,
+                        id,
+                    ],
                 )?;
                 (id, SyncOp::Update)
             }
             None => {
                 tx.execute(
-                    "INSERT INTO items (item_code, description, rate, tax_rate, uom, custom)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![code, new.description, new.rate, new.tax_rate, new.uom, new.custom],
+                    "INSERT INTO items (item_code, description, rate, tax_rate, uom, custom,
+                                        is_stock_tracked, stock_quantity, low_stock_threshold)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                    params![
+                        code,
+                        new.description,
+                        new.rate,
+                        new.tax_rate,
+                        new.uom,
+                        new.custom,
+                        tracked,
+                        stock_quantity,
+                        low_stock_threshold,
+                    ],
                 )?;
                 (tx.last_insert_rowid(), SyncOp::Insert)
             }
@@ -893,6 +965,9 @@ impl Db {
             tax_rate: new.tax_rate,
             uom: new.uom.clone(),
             custom: new.custom,
+            is_stock_tracked: tracked,
+            stock_quantity,
+            low_stock_threshold,
         };
         enqueue(&tx, "items", item.id, op, &item)?;
         tx.commit()?;
@@ -909,18 +984,56 @@ impl Db {
         let pattern = format!("%{text}%");
         let limit = filter.limit.unwrap_or(1000) as i64;
 
-        let mut stmt = self.conn.prepare(
-            "SELECT id, item_code, description, rate, tax_rate, uom, custom
+        // The low-stock view is the same list with one more condition rather than a
+        // second query: a shop that filters to "what must I reorder" still expects the
+        // search box beside it to work.
+        let low_stock = if filter.low_stock_only {
+            "AND is_stock_tracked = 1
+             AND low_stock_threshold IS NOT NULL
+             AND COALESCE(stock_quantity, 0) <= low_stock_threshold"
+        } else {
+            ""
+        };
+
+        // Worst first when reordering — the empty shelf is the one to act on — and by
+        // code otherwise, where the list is something to look things up in.
+        let order = if filter.low_stock_only {
+            "ORDER BY COALESCE(stock_quantity, 0) - low_stock_threshold, item_code"
+        } else {
+            "ORDER BY item_code"
+        };
+
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {ITEM_COLUMNS}
                FROM items
               WHERE custom = 0
                 AND (?1 = ''
                   OR item_code LIKE ?2 COLLATE NOCASE
                   OR description LIKE ?2 COLLATE NOCASE)
-              ORDER BY item_code
-              LIMIT ?3",
-        )?;
+                {low_stock}
+              {order}
+              LIMIT ?3"
+        ))?;
         let rows = stmt.query_map(params![text, pattern, limit], item_from_row)?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// How many tracked items are at or below their reorder point.
+    ///
+    /// Its own query rather than `list_items(low_stock).len()`: this one runs on every
+    /// screen to feed the sidebar badge, and it should not be dragging nine hundred rows
+    /// across to count them.
+    pub fn count_low_stock(&self) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*)
+               FROM items
+              WHERE custom = 0
+                AND is_stock_tracked = 1
+                AND low_stock_threshold IS NOT NULL
+                AND COALESCE(stock_quantity, 0) <= low_stock_threshold",
+            [],
+            |row| row.get(0),
+        )?)
     }
 
     /// How many items the catalogue holds, ignoring any filter.
@@ -963,6 +1076,8 @@ impl Db {
             tax_rate,
             uom: if uom.is_empty() { "NOS".to_string() } else { uom.to_string() },
             custom: true,
+            is_stock_tracked: false,
+            low_stock_threshold: None,
         })
     }
 
@@ -1039,8 +1154,7 @@ impl Db {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, item_code, description, rate, tax_rate, uom, custom
-                 FROM items WHERE id = ?1",
+                &format!("SELECT {ITEM_COLUMNS} FROM items WHERE id = ?1"),
                 [id],
                 item_from_row,
             )
@@ -1096,9 +1210,43 @@ impl Db {
         // the same lock that inserts it. Allocating before the transaction would let two
         // consoles billing at the same moment read the same highest number and collide.
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let invoice = Self::insert_invoice(
+            &tx,
+            &customer,
+            date,
+            &priced,
+            &totals,
+            new.invoice_discount_type,
+            new.invoice_discount_value,
+            &new.payment_type,
+            new.created_by_user_id,
+        )?;
+        tx.commit()?;
+        Ok(invoice)
+    }
 
+    /// The write half of [`Db::create_invoice`]: number it, insert it, write its lines,
+    /// move stock, record the payment, queue all of it.
+    ///
+    /// Split out so converting a quotation can call **this exact function** inside a
+    /// transaction that also closes the quotation. A conversion that ran `create_invoice`
+    /// and then updated the quote separately would have a window — however small — where
+    /// the invoice exists and the quote is still open, which is a quote that can be
+    /// converted twice.
+    #[allow(clippy::too_many_arguments)]
+    fn insert_invoice(
+        tx: &Transaction<'_>,
+        customer: &Customer,
+        date: NaiveDate,
+        priced: &[(i64, DiscountedLine)],
+        totals: &DiscountedTotals,
+        invoice_discount_type: DiscountType,
+        invoice_discount_value: f64,
+        payment_type: &str,
+        created_by_user_id: Option<i64>,
+    ) -> Result<Invoice> {
         let fy = financial_year(date);
-        let invoice_no = next_invoice_no(fy, highest_invoice_no(&tx, fy)?.as_deref())?;
+        let invoice_no = next_invoice_no(fy, highest_invoice_no(tx, fy)?.as_deref())?;
 
         // Stamped here rather than left to the column default, which is UTC: `date` is
         // the counter's local day, and a time from a different clock beside it misleads.
@@ -1109,7 +1257,7 @@ impl Db {
         // payment below, so the answer is already known — and writing the row complete
         // keeps it to a single `sync_queue` entry instead of an insert chased by an
         // update that corrects it.
-        let settled = !is_credit_sale(&new.payment_type);
+        let settled = !is_credit_sale(payment_type);
         let amount_paid = if settled { totals.grand_total } else { 0.0 };
         let amount_due = gst::round_money(totals.grand_total - amount_paid);
         let payment_status =
@@ -1130,20 +1278,20 @@ impl Db {
                 customer.id,
                 totals.pre_discount_subtotal,
                 totals.discount_amount,
-                new.invoice_discount_type.as_str(),
-                new.invoice_discount_value,
+                invoice_discount_type.as_str(),
+                invoice_discount_value,
                 totals.invoice_discount_amount,
                 totals.subtotal,
                 totals.cgst,
                 totals.sgst,
                 totals.igst,
                 totals.grand_total,
-                new.payment_type,
+                payment_type,
                 amount_paid,
                 amount_due,
                 payment_status.as_str(),
                 created_at,
-                new.created_by_user_id,
+                created_by_user_id,
             ],
         )?;
         let invoice_id = tx.last_insert_rowid();
@@ -1155,33 +1303,57 @@ impl Db {
             customer_id: customer.id,
             pre_discount_subtotal: totals.pre_discount_subtotal,
             discount_amount: totals.discount_amount,
-            invoice_discount_type: new.invoice_discount_type,
-            invoice_discount_value: new.invoice_discount_value,
+            invoice_discount_type,
+            invoice_discount_value,
             invoice_discount_amount: totals.invoice_discount_amount,
             subtotal: totals.subtotal,
             cgst: totals.cgst,
             sgst: totals.sgst,
             igst: totals.igst,
             grand_total: totals.grand_total,
-            payment_type: new.payment_type.clone(),
+            payment_type: payment_type.to_string(),
             amount_paid,
             amount_due,
             payment_status,
             sync_status: "pending".to_string(),
             created_at: created_at.clone(),
-            created_by_user_id: new.created_by_user_id,
+            created_by_user_id,
         };
 
         // Queued before its lines, not after. The sync worker sends in queue order, so a
         // line that travels ahead of the invoice it belongs to would arrive at the back
         // office referencing an invoice that is not there yet. Both still land in this one
         // transaction, so nothing about the local write changes.
-        enqueue(&tx, "invoices", invoice.id, SyncOp::Insert, &invoice)?;
+        enqueue(tx, "invoices", invoice.id, SyncOp::Insert, &invoice)?;
 
         // The per-line working is written exactly as computed above and never derived
         // again: this is the moment the numbers freeze.
         for ((item_id, line), computed) in priced.iter().zip(&totals.lines) {
-            insert_line(&tx, invoice_id, *item_id, line, computed)?;
+            insert_line(tx, invoice_id, *item_id, line, computed)?;
+
+            // Stock comes off the shelf inside the same transaction that bills it. Not
+            // afterwards, and not best-effort: if the sale is recorded, the stock moved,
+            // and if anything here fails the sale is not recorded either. A counter that
+            // can bill something the stock figure never noticed has a stock figure worth
+            // nothing.
+            //
+            // The quantity is allowed to go negative. That is not a bug being tolerated,
+            // it is the honest reading — it says the shop sold more than it ever logged
+            // receiving, which is a real thing that happens and a number somebody can act
+            // on. Clamping at zero would throw that information away and quietly make the
+            // books agree with themselves.
+            if Self::item_tracks_stock(tx, *item_id)? {
+                Self::apply_stock_movement(
+                    tx,
+                    *item_id,
+                    MovementType::Sale,
+                    -line.qty,
+                    Some(invoice_id),
+                    None,
+                    &created_at,
+                    created_by_user_id,
+                )?;
+            }
         }
 
         // A payment type that is not "credit" means the money changed hands at the
@@ -1192,19 +1364,18 @@ impl Db {
         // was nothing to receive, and nothing is owed either.
         if settled && totals.grand_total > MONEY_EPSILON {
             insert_payment(
-                &tx,
+                tx,
                 customer.id,
                 Some(invoice_id),
                 totals.grand_total,
-                &new.payment_type,
+                payment_type,
                 &date.to_string(),
                 None,
                 &created_at,
-                new.created_by_user_id,
+                created_by_user_id,
             )?;
         }
 
-        tx.commit()?;
         Ok(invoice)
     }
 
@@ -1291,6 +1462,24 @@ impl Db {
                 invoice_id
             ],
         )?;
+
+        // A line added to an existing bill sells stock exactly as a line on a new bill
+        // does. This path is easy to forget precisely because it is the rare one, and a
+        // stock figure that is right on the common path and wrong on the rare one is
+        // worse than one that is always wrong: nobody goes looking for the cause.
+        if Self::item_tracks_stock(&tx, item_id)? {
+            let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            Self::apply_stock_movement(
+                &tx,
+                item_id,
+                MovementType::Sale,
+                -billed.qty,
+                Some(invoice_id),
+                None,
+                &created_at,
+                invoice.created_by_user_id,
+            )?;
+        }
 
         // The bill grew, so what is owed on it did too — and the refresh is what queues
         // the changed invoice, so the back office gets one update carrying both the new
@@ -1666,6 +1855,31 @@ impl Db {
                 line_total,
             };
             enqueue(&tx, "credit_note_lines", line.id, SyncOp::Insert, &line)?;
+        }
+
+        // Returned goods go back on the shelf, as part of issuing the note rather than as
+        // a step somebody has to remember afterwards. A credit note is the shop saying
+        // these came back; needing a second manual action to say so again is how stock
+        // drifts upward-wrong on every return nobody got round to.
+        //
+        // Not every credit note is a return — some correct a price — but the quantity
+        // credited is the quantity the customer is no longer being charged for, and this
+        // is the one signal there is. An owner who credited a price error and does not
+        // want the stock back corrects it with an adjustment, which says so in the
+        // history; the alternative is stock that silently never comes back.
+        for (source, qty, _) in &priced {
+            if Self::item_tracks_stock(&tx, source.item_id)? {
+                Self::apply_stock_movement(
+                    &tx,
+                    source.item_id,
+                    MovementType::CreditReturn,
+                    *qty,
+                    Some(credit_note_id),
+                    None,
+                    &credit_note.created_at,
+                    new.created_by_user_id,
+                )?;
+            }
         }
 
         // A credit note reduces what is owed exactly as a payment does — it is not money
@@ -2176,6 +2390,1033 @@ impl Db {
         })
     }
 
+    // ---------------------------------------------------------------- quotations
+
+    /// Prices a document the way an invoice is priced, with or without a customer.
+    ///
+    /// The one place that resolves "which price list, which state" and runs the discount
+    /// and GST pipeline. [`Db::create_invoice`] and the quotation writers both go through
+    /// it, so a quote's arithmetic is not merely *intended* to match a bill's — it is the
+    /// same code, and cannot drift.
+    fn price_document(
+        &self,
+        customer: Option<&Customer>,
+        fallback_place_of_supply: &str,
+        lines: &[NewInvoiceLine],
+        invoice_discount_type: DiscountType,
+        invoice_discount_value: f64,
+    ) -> Result<(Vec<(i64, DiscountedLine)>, DiscountedTotals)> {
+        // Decided from the stored customer, never from anything the caller sent: a screen
+        // that thinks this buyer is on Retail cannot talk the database into Retail.
+        let price_list_id = match customer {
+            Some(c) => self.price_list_for_customer(c.id)?.id,
+            None => self.default_price_list()?.id,
+        };
+        let place_of_supply = match customer {
+            Some(c) => c.place_of_supply.as_str(),
+            None => fallback_place_of_supply,
+        };
+
+        let mut priced = Vec::with_capacity(lines.len());
+        for line in lines {
+            priced.push(self.price_line(line, price_list_id)?);
+        }
+
+        let discounted: Vec<DiscountedLine> = priced.iter().map(|(_, l)| *l).collect();
+        let totals = gst::compute_discounted_totals(
+            &discounted,
+            invoice_discount_type,
+            invoice_discount_value,
+            &self.home_state,
+            place_of_supply,
+        )?;
+        Ok((priced, totals))
+    }
+
+    /// Saves a new quotation in `draft`.
+    ///
+    /// Nothing here moves stock and nothing here touches the customer's balance. A quote
+    /// is an offer: it does not reserve goods and does not put anybody in debt. Both of
+    /// those begin at [`Db::convert_quotation`], and only there.
+    pub fn create_quotation(&mut self, new: &NewQuotation) -> Result<QuotationDetail> {
+        let (customer, date, valid_until, priced, totals) = self.prepare_quotation(new)?;
+
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let fy = financial_year(date);
+        let quote_no = next_quote_no(fy, highest_quote_no(&tx, fy)?.as_deref())?;
+        let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+
+        tx.execute(
+            "INSERT INTO quotations
+                 (quote_no, date, valid_until, customer_id, status,
+                  pre_discount_subtotal, discount_amount, invoice_discount_type,
+                  invoice_discount_value, invoice_discount_amount, subtotal,
+                  cgst, sgst, igst, grand_total, notes, sync_status, created_at,
+                  updated_at, created_by_user_id)
+             VALUES (?1, ?2, ?3, ?4, 'draft', ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13,
+                     ?14, ?15, 'pending', ?16, ?16, ?17)",
+            params![
+                quote_no,
+                date.to_string(),
+                valid_until.map(|d| d.to_string()),
+                customer.as_ref().map(|c| c.id),
+                totals.pre_discount_subtotal,
+                totals.discount_amount,
+                new.invoice_discount_type.as_str(),
+                new.invoice_discount_value,
+                totals.invoice_discount_amount,
+                totals.subtotal,
+                totals.cgst,
+                totals.sgst,
+                totals.igst,
+                totals.grand_total,
+                new.notes.as_ref().map(|n| n.trim()).filter(|n| !n.is_empty()),
+                now,
+                new.created_by_user_id,
+            ],
+        )?;
+        let quotation_id = tx.last_insert_rowid();
+
+        Self::write_quotation_lines(&tx, quotation_id, &priced, &totals)?;
+        let detail = Self::read_quotation(&tx, quotation_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("quotation {quotation_id}")))?;
+        enqueue(&tx, "quotations", quotation_id, SyncOp::Insert, &detail.quotation)?;
+
+        tx.commit()?;
+        self.attach_customer(detail)
+    }
+
+    /// Rewrites a draft quotation in place.
+    ///
+    /// Only a draft. Once a quote has been sent the customer is holding a piece of paper,
+    /// and editing the row behind it would leave the two disagreeing with nothing to say
+    /// which is real. A converted, rejected or expired quote is finished.
+    ///
+    /// The lines are replaced wholesale rather than diffed: a quote is a small document
+    /// that is rewritten, not a ledger that is appended to, and matching up rows to work
+    /// out which changed would be effort spent inventing a history nobody asked for.
+    pub fn update_quotation(&mut self, id: i64, new: &NewQuotation) -> Result<QuotationDetail> {
+        let existing = self
+            .get_quotation(id)?
+            .ok_or_else(|| CoreError::NotFound(format!("quotation {id}")))?;
+
+        if !existing.quotation.status.is_editable() {
+            return Err(CoreError::Invalid(format!(
+                "{} is {} and can no longer be edited",
+                existing.quotation.quote_no,
+                existing.quotation.status.as_str()
+            )));
+        }
+
+        let (customer, date, valid_until, priced, totals) = self.prepare_quotation(new)?;
+
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+
+        tx.execute(
+            "UPDATE quotations
+                SET date = ?1, valid_until = ?2, customer_id = ?3,
+                    pre_discount_subtotal = ?4, discount_amount = ?5,
+                    invoice_discount_type = ?6, invoice_discount_value = ?7,
+                    invoice_discount_amount = ?8, subtotal = ?9, cgst = ?10, sgst = ?11,
+                    igst = ?12, grand_total = ?13, notes = ?14, updated_at = ?15,
+                    sync_status = 'pending'
+              WHERE id = ?16",
+            params![
+                date.to_string(),
+                valid_until.map(|d| d.to_string()),
+                customer.as_ref().map(|c| c.id),
+                totals.pre_discount_subtotal,
+                totals.discount_amount,
+                new.invoice_discount_type.as_str(),
+                new.invoice_discount_value,
+                totals.invoice_discount_amount,
+                totals.subtotal,
+                totals.cgst,
+                totals.sgst,
+                totals.igst,
+                totals.grand_total,
+                new.notes.as_ref().map(|n| n.trim()).filter(|n| !n.is_empty()),
+                now,
+                id,
+            ],
+        )?;
+
+        // The status is settled from the dates on every write, both ways: a lapsed quote
+        // given a live date is open again, and an open one re-dated into the past is
+        // expired immediately rather than waiting for a sweep to notice. Deriving it here
+        // means there is no way to extend an offer and forget to reopen it, no way to
+        // reopen one without extending it, and no window in which a stored status
+        // disagrees with the dates beside it. The sweep then has one job: the passage of
+        // time.
+        let lapsed = valid_until.is_some_and(|until| until < Local::now().date_naive());
+        let settled = if lapsed { QuoteStatus::Expired } else { QuoteStatus::Draft };
+        if existing.quotation.status != settled {
+            Self::write_quotation_status(&tx, id, settled, None)?;
+        }
+
+        tx.execute("DELETE FROM quotation_lines WHERE quotation_id = ?1", [id])?;
+        Self::write_quotation_lines(&tx, id, &priced, &totals)?;
+
+        let detail = Self::read_quotation(&tx, id)?
+            .ok_or_else(|| CoreError::NotFound(format!("quotation {id}")))?;
+        enqueue(&tx, "quotations", id, SyncOp::Update, &detail.quotation)?;
+
+        tx.commit()?;
+        self.attach_customer(detail)
+    }
+
+    /// The checks and pricing both writers share, done before any transaction opens.
+    #[allow(clippy::type_complexity)]
+    fn prepare_quotation(
+        &self,
+        new: &NewQuotation,
+    ) -> Result<(
+        Option<Customer>,
+        NaiveDate,
+        Option<NaiveDate>,
+        Vec<(i64, DiscountedLine)>,
+        DiscountedTotals,
+    )> {
+        let customer = match new.customer_id {
+            Some(id) => Some(
+                self.get_customer(id)?
+                    .ok_or_else(|| CoreError::NotFound(format!("customer {id}")))?,
+            ),
+            None => None,
+        };
+
+        let date = parse_date(new.date.as_deref())?.unwrap_or_else(|| Local::now().date_naive());
+        let valid_until = parse_date(new.valid_until.as_deref())?;
+
+        // An offer that expired before it was written is a typo, and the person who made
+        // it is at the counter.
+        if let Some(until) = valid_until {
+            if until < date {
+                return Err(CoreError::Invalid(
+                    "the valid-until date cannot be before the quotation date".into(),
+                ));
+            }
+        }
+
+        if new.lines.is_empty() {
+            return Err(CoreError::Invalid("a quotation needs at least one line".into()));
+        }
+        for line in &new.lines {
+            if !line.qty.is_finite() || line.qty <= 0.0 {
+                return Err(CoreError::Invalid(format!("qty must be positive, got {}", line.qty)));
+            }
+        }
+
+        let (priced, totals) = self.price_document(
+            customer.as_ref(),
+            new.place_of_supply.as_deref().unwrap_or(&self.home_state),
+            &new.lines,
+            new.invoice_discount_type,
+            new.invoice_discount_value,
+        )?;
+
+        Ok((customer, date, valid_until, priced, totals))
+    }
+
+    /// Writes the quoted lines, freezing exactly what `insert_line` freezes on an invoice.
+    fn write_quotation_lines(
+        tx: &Transaction<'_>,
+        quotation_id: i64,
+        priced: &[(i64, DiscountedLine)],
+        totals: &DiscountedTotals,
+    ) -> Result<()> {
+        for ((item_id, line), computed) in priced.iter().zip(&totals.lines) {
+            tx.execute(
+                "INSERT INTO quotation_lines
+                     (quotation_id, item_id, qty, rate, tax_rate, line_total,
+                      discount_type, discount_value, discount_amount,
+                      invoice_discount_share, taxable_value)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                params![
+                    quotation_id,
+                    item_id,
+                    line.qty,
+                    line.rate,
+                    line.tax_rate,
+                    computed.line_gross,
+                    line.discount_type.as_str(),
+                    line.discount_value,
+                    computed.discount_amount,
+                    computed.invoice_discount_share,
+                    computed.taxable_value,
+                ],
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn get_quotation(&self, id: i64) -> Result<Option<QuotationDetail>> {
+        let Some(detail) = Self::read_quotation(&self.conn, id)? else {
+            return Ok(None);
+        };
+        Ok(Some(self.attach_customer(detail)?))
+    }
+
+    /// Fills in the customer and the quoted items, which the rows carry only as ids.
+    fn attach_customer(&self, mut detail: QuotationDetail) -> Result<QuotationDetail> {
+        detail.customer = match detail.quotation.customer_id {
+            Some(id) => self.get_customer(id)?,
+            None => None,
+        };
+
+        // Fetched here rather than left to the caller: a screen asking per line would be
+        // one round trip per row, and an item deleted since the quote was drafted would
+        // leave the row unlabelled with nobody to notice.
+        let mut items = Vec::new();
+        for line in &detail.lines {
+            if items.iter().any(|i: &Item| i.id == line.item_id) {
+                continue;
+            }
+            if let Some(item) = self.get_item(line.item_id)? {
+                items.push(item);
+            }
+        }
+        detail.items = items;
+        Ok(detail)
+    }
+
+    fn read_quotation(conn: &Connection, id: i64) -> Result<Option<QuotationDetail>> {
+        let quotation = conn
+            .query_row(
+                &format!("SELECT {QUOTATION_COLUMNS} FROM quotations q WHERE q.id = ?1"),
+                [id],
+                quotation_from_row,
+            )
+            .optional()?;
+        let Some(quotation) = quotation else {
+            return Ok(None);
+        };
+
+        let mut stmt = conn.prepare(
+            "SELECT id, quotation_id, item_id, qty, rate, tax_rate, line_total,
+                    discount_type, discount_value, discount_amount, invoice_discount_share,
+                    taxable_value
+               FROM quotation_lines
+              WHERE quotation_id = ?1
+              ORDER BY id",
+        )?;
+        let lines =
+            stmt.query_map([id], quotation_line_from_row)?.collect::<rusqlite::Result<Vec<_>>>()?;
+
+        Ok(Some(QuotationDetail { quotation, lines, customer: None, items: Vec::new() }))
+    }
+
+    /// Marks every open quotation whose `valid_until` has passed as expired.
+    ///
+    /// Written down rather than computed on the fly. A status that existed only as a
+    /// derivation would have to be re-derived identically in every place that reads one,
+    /// and the place that forgot would cheerfully offer to convert a dead quote. Run on
+    /// startup and whenever the list loads — there is no timer, because a till that was
+    /// switched off for a week should catch up the moment it is switched on, not a day
+    /// later.
+    ///
+    /// Returns how many lapsed, so the screen can say so rather than silently restyling
+    /// rows somebody was looking at.
+    pub fn expire_quotations(&mut self) -> Result<usize> {
+        let today = Local::now().date_naive().to_string();
+        let tx = self.conn.transaction()?;
+
+        let expiring: Vec<i64> = {
+            let mut stmt = tx.prepare(
+                "SELECT id FROM quotations
+                  WHERE status IN ('draft', 'sent')
+                    AND valid_until IS NOT NULL
+                    AND valid_until < ?1",
+            )?;
+            let ids = stmt
+                .query_map([&today], |row| row.get(0))?
+                .collect::<rusqlite::Result<Vec<i64>>>()?;
+            ids
+        };
+
+        for id in &expiring {
+            Self::write_quotation_status(&tx, *id, QuoteStatus::Expired, None)?;
+        }
+
+        tx.commit()?;
+        Ok(expiring.len())
+    }
+
+    /// Moves a quotation to `sent`, `rejected`, or back to `draft`.
+    ///
+    /// `converted` is deliberately not reachable here: becoming an invoice is something
+    /// that happens, not a label somebody applies, and it happens in one place.
+    pub fn set_quotation_status(&mut self, id: i64, status: QuoteStatus) -> Result<Quotation> {
+        let existing = self
+            .get_quotation(id)?
+            .ok_or_else(|| CoreError::NotFound(format!("quotation {id}")))?;
+        let current = existing.quotation.status;
+
+        if status == QuoteStatus::Converted {
+            return Err(CoreError::Invalid(
+                "a quotation becomes converted by being converted, not by being labelled".into(),
+            ));
+        }
+        if current == QuoteStatus::Converted {
+            return Err(CoreError::Invalid(format!(
+                "{} has already become an invoice",
+                existing.quotation.quote_no
+            )));
+        }
+
+        // Extending the offer is the way back from expired, and it goes through
+        // `update_quotation` with a new valid_until, which reopens it as a draft. A
+        // revived quote is therefore one somebody actually looked at and re-dated, not
+        // one whose label was quietly flipped while the lapsed date stayed on it.
+        if current == QuoteStatus::Expired && status != QuoteStatus::Rejected {
+            return Err(CoreError::Invalid(format!(
+                "{} has expired — extend its valid-until date to reopen it",
+                existing.quotation.quote_no
+            )));
+        }
+
+        let tx = self.conn.transaction()?;
+        Self::write_quotation_status(&tx, id, status, None)?;
+        let detail = Self::read_quotation(&tx, id)?
+            .ok_or_else(|| CoreError::NotFound(format!("quotation {id}")))?;
+        enqueue(&tx, "quotations", id, SyncOp::Update, &detail.quotation)?;
+        tx.commit()?;
+        Ok(detail.quotation)
+    }
+
+    /// The one write that moves a quotation's status, inside the caller's transaction.
+    fn write_quotation_status(
+        tx: &Transaction<'_>,
+        id: i64,
+        status: QuoteStatus,
+        converted_invoice_id: Option<i64>,
+    ) -> Result<()> {
+        let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        tx.execute(
+            "UPDATE quotations
+                SET status = ?1,
+                    converted_invoice_id = COALESCE(?2, converted_invoice_id),
+                    updated_at = ?3,
+                    sync_status = 'pending'
+              WHERE id = ?4",
+            params![status.as_str(), converted_invoice_id, now, id],
+        )?;
+        Ok(())
+    }
+
+    /// Which quoted lines are priced differently today.
+    ///
+    /// Compared against the price list that would apply *now*, to the customer named on
+    /// the quote. Nothing is decided here — this is the question the operator is asked
+    /// before a conversion, not an answer applied on their behalf.
+    pub fn quotation_price_changes(&self, id: i64) -> Result<Vec<PriceChange>> {
+        let detail = self
+            .get_quotation(id)?
+            .ok_or_else(|| CoreError::NotFound(format!("quotation {id}")))?;
+
+        let price_list_id = match detail.quotation.customer_id {
+            Some(customer_id) => self.price_list_for_customer(customer_id)?.id,
+            None => self.default_price_list()?.id,
+        };
+
+        let mut changes = Vec::new();
+        for line in &detail.lines {
+            let current = self.resolve_rate(line.item_id, price_list_id)?.rate;
+            // Paise, not bit patterns: two rates that round to the same paisa are the
+            // same price, and warning about a difference nobody can pay is noise.
+            if (current - line.rate).abs() <= MONEY_EPSILON {
+                continue;
+            }
+            let Some(item) = self.get_item(line.item_id)? else {
+                continue;
+            };
+            changes.push(PriceChange {
+                quotation_line_id: line.id,
+                item_id: line.item_id,
+                item_code: item.item_code,
+                description: item.description,
+                quoted_rate: line.rate,
+                current_rate: current,
+            });
+        }
+        Ok(changes)
+    }
+
+    /// Turns a quotation into a real invoice.
+    ///
+    /// This is where a quote stops being an offer. The invoice is written by
+    /// [`Db::insert_invoice`] — the same function every other sale goes through — so
+    /// stock moves, a payment is recorded and the customer's balance changes here and
+    /// nowhere earlier. The quotation is closed in the **same transaction**: an invoice
+    /// that existed while its quote was still open would be a quote that could be
+    /// converted twice.
+    ///
+    /// A price that has moved since the quote was drafted must be resolved by whoever is
+    /// converting, per line. This refuses to guess — honouring a stale price and applying
+    /// a new one are both defensible, and both are the shop's call, not the software's.
+    pub fn convert_quotation(&mut self, convert: &ConvertQuotation) -> Result<Invoice> {
+        let detail = self
+            .get_quotation(convert.quotation_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("quotation {}", convert.quotation_id)))?;
+        let quote = &detail.quotation;
+
+        if quote.status == QuoteStatus::Converted {
+            return Err(CoreError::Invalid(format!(
+                "{} has already become an invoice",
+                quote.quote_no
+            )));
+        }
+        if !quote.status.is_open() {
+            return Err(CoreError::Invalid(format!(
+                "{} is {} and cannot be converted",
+                quote.quote_no,
+                quote.status.as_str()
+            )));
+        }
+
+        // Checked here as well as by the sweep. A screen that has been open since
+        // yesterday is showing a quote that was live when it was drawn, and the offer
+        // lapsing is not something the operator should have to have noticed.
+        if let Some(until) = parse_date(quote.valid_until.as_deref())? {
+            if until < Local::now().date_naive() {
+                return Err(CoreError::Invalid(format!(
+                    "{} expired on {until} — extend its valid-until date to convert it",
+                    quote.quote_no
+                )));
+            }
+        }
+
+        let customer = detail.customer.clone().ok_or_else(|| {
+            CoreError::Invalid(format!(
+                "{} has no customer — attach one before converting it",
+                quote.quote_no
+            ))
+        })?;
+
+        let changes = self.quotation_price_changes(quote.id)?;
+        let mut choices = std::collections::HashMap::new();
+        for choice in &convert.price_choices {
+            choices.insert(choice.quotation_line_id, choice.keep_quoted_rate);
+        }
+
+        // Every drifted line needs an answer, and the answer has to be for *this* line.
+        // Accepting a partial set and defaulting the rest is how a shop ends up honouring
+        // a price it never agreed to honour.
+        if let Some(unanswered) =
+            changes.iter().find(|c| !choices.contains_key(&c.quotation_line_id))
+        {
+            return Err(CoreError::Invalid(format!(
+                "{} is now {:.2} (was {:.2}) — say whether to keep the quoted price before \
+                 converting",
+                unanswered.item_code, unanswered.current_rate, unanswered.quoted_rate
+            )));
+        }
+
+        // `rate: Some(..)` bills what was quoted; `rate: None` lets `price_line` resolve
+        // today's rate from the customer's list — the same two behaviours the billing
+        // screen already has, rather than a third path invented for conversion.
+        //
+        // A line whose price has not moved is passed as quoted, which is the same number
+        // either way and keeps a converted invoice reading exactly like its quote.
+        //
+        // `tax_rate` is deliberately not frozen. A GST rate is the law's, not the shop's:
+        // if it changed between quote and sale, the invoice must charge the rate in force
+        // when the sale happens, whatever was quoted.
+        let lines: Vec<NewInvoiceLine> = detail
+            .lines
+            .iter()
+            .map(|line| {
+                let keep = choices.get(&line.id).copied().unwrap_or(true);
+                NewInvoiceLine {
+                    item_id: line.item_id,
+                    qty: line.qty,
+                    rate: if keep { Some(line.rate) } else { None },
+                    tax_rate: None,
+                    discount_type: line.discount_type,
+                    discount_value: line.discount_value,
+                }
+            })
+            .collect();
+
+        let date =
+            parse_date(convert.date.as_deref())?.unwrap_or_else(|| Local::now().date_naive());
+        let (priced, totals) = self.price_document(
+            Some(&customer),
+            &customer.place_of_supply,
+            &lines,
+            quote.invoice_discount_type,
+            quote.invoice_discount_value,
+        )?;
+
+        let quotation_id = quote.id;
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let invoice = Self::insert_invoice(
+            &tx,
+            &customer,
+            date,
+            &priced,
+            &totals,
+            quote.invoice_discount_type,
+            quote.invoice_discount_value,
+            &convert.payment_type,
+            convert.created_by_user_id,
+        )?;
+
+        Self::write_quotation_status(&tx, quotation_id, QuoteStatus::Converted, Some(invoice.id))?;
+        let closed = Self::read_quotation(&tx, quotation_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("quotation {quotation_id}")))?;
+        enqueue(&tx, "quotations", quotation_id, SyncOp::Update, &closed.quotation)?;
+
+        tx.commit()?;
+        Ok(invoice)
+    }
+
+    /// The quotations list, newest first, with the customer's name joined on.
+    ///
+    /// Sweeps expiries first, so a list never shows an offer as live on the day after it
+    /// lapsed.
+    pub fn list_quotations(&mut self, filter: &QuotationFilter) -> Result<Vec<QuotationSummary>> {
+        self.expire_quotations()?;
+
+        let text = filter.text.as_deref().unwrap_or("").trim().to_string();
+        let pattern = format!("%{text}%");
+        let limit = filter.limit.unwrap_or(500) as i64;
+        let status = filter.status.map(|s| s.as_str().to_string());
+
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {QUOTATION_COLUMNS}, c.name
+               FROM quotations q
+               LEFT JOIN customers c ON c.id = q.customer_id
+              WHERE (?1 IS NULL OR q.status = ?1)
+                AND (?2 = '' OR q.date >= ?2)
+                AND (?3 = '' OR q.date <= ?3)
+                AND (?4 = ''
+                  OR q.quote_no LIKE ?5 COLLATE NOCASE
+                  OR c.name LIKE ?5 COLLATE NOCASE)
+              ORDER BY q.date DESC, q.id DESC
+              LIMIT ?6",
+        ))?;
+
+        let rows = stmt.query_map(
+            params![
+                status,
+                filter.from.clone().unwrap_or_default(),
+                filter.to.clone().unwrap_or_default(),
+                text,
+                pattern,
+                limit
+            ],
+            |row| {
+                Ok(QuotationSummary {
+                    quotation: quotation_from_row(row)?,
+                    customer_name: row.get(QUOTATION_COLUMN_COUNT)?,
+                })
+            },
+        )?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// How many quotations sit in each status, for the list screen's filter chips.
+    pub fn quotation_counts(&mut self) -> Result<Vec<(String, i64)>> {
+        self.expire_quotations()?;
+        let mut stmt = self
+            .conn
+            .prepare("SELECT status, COUNT(*) FROM quotations GROUP BY status ORDER BY status")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    // --------------------------------------------------------------------- stock
+
+    /// The single place a `stock_movements` row is written and `items.stock_quantity`
+    /// moves. Nothing else touches either, ever.
+    ///
+    /// The same discipline as [`Db::refresh_invoice_balance`], for the same reason: a
+    /// running total and the history it is supposed to summarise are two things that can
+    /// disagree, and they will, unless exactly one function is allowed to move them — and
+    /// only together, inside the caller's transaction.
+    ///
+    /// The caller decides *whether* an item moves stock; this decides what happens when
+    /// it does.
+    ///
+    /// The argument list is long because a movement is long: every one of these is part of
+    /// what makes the row explainable later, and bundling them into a struct would only
+    /// move the same list one line up.
+    #[allow(clippy::too_many_arguments)]
+    fn apply_stock_movement(
+        tx: &Transaction<'_>,
+        item_id: i64,
+        movement_type: MovementType,
+        quantity_change: f64,
+        reference_id: Option<i64>,
+        notes: Option<&str>,
+        created_at: &str,
+        created_by_user_id: Option<i64>,
+    ) -> Result<StockMovement> {
+        if !quantity_change.is_finite() {
+            return Err(CoreError::Invalid("a stock movement must be a number".into()));
+        }
+
+        tx.execute(
+            "INSERT INTO stock_movements
+                 (item_id, movement_type, quantity_change, reference_id, notes,
+                  sync_status, created_at, created_by_user_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?7)",
+            params![
+                item_id,
+                movement_type.as_str(),
+                quantity_change,
+                reference_id,
+                notes,
+                created_at,
+                created_by_user_id,
+            ],
+        )?;
+        let id = tx.last_insert_rowid();
+
+        // Rounded on the way in. Quantities are not money, but they are floats, and three
+        // sales of 0.1 that leave a shelf holding 0.30000000000000004 will one day sit
+        // just above a reorder point of 0.3 and never warn anybody.
+        tx.execute(
+            "UPDATE items
+                SET stock_quantity = ROUND(COALESCE(stock_quantity, 0) + ?1, 3)
+              WHERE id = ?2",
+            params![quantity_change, item_id],
+        )?;
+
+        let movement = StockMovement {
+            id,
+            item_id,
+            movement_type,
+            quantity_change,
+            reference_id,
+            notes: notes.map(|n| n.to_string()),
+            sync_status: "pending".to_string(),
+            created_at: created_at.to_string(),
+            created_by_user_id,
+        };
+
+        // The movement is queued; the item row is not re-queued for its new quantity.
+        //
+        // Deliberate. The movements are the whole history, so the back office can add
+        // them up and get the same number without being told it separately — and being
+        // told it separately is how the two come to disagree, because a queue applied out
+        // of order would leave a stale total sitting on top of a correct sum. A sale of
+        // four lines also has no business queueing four item updates behind it.
+        enqueue(tx, "stock_movements", id, SyncOp::Insert, &movement)?;
+        Ok(movement)
+    }
+
+    /// Whether billing this item should move stock, read inside the caller's transaction.
+    fn item_tracks_stock(tx: &Transaction<'_>, item_id: i64) -> Result<bool> {
+        let tracked: Option<bool> = tx
+            .query_row(
+                "SELECT is_stock_tracked = 1 AND custom = 0 FROM items WHERE id = ?1",
+                [item_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(tracked.unwrap_or(false))
+    }
+
+    /// What the books say is on the shelf, for items that are counted at all.
+    ///
+    /// `None` for an item nobody counts, which is not the same as `Some(0.0)` and must not
+    /// collapse into it: an untracked item can always be sold, a tracked one at zero
+    /// cannot be sold without a warning.
+    pub fn available_stock(&self, item_id: i64) -> Result<Option<f64>> {
+        let row: Option<(bool, Option<f64>)> = self
+            .conn
+            .query_row(
+                "SELECT is_stock_tracked = 1 AND custom = 0, stock_quantity
+                   FROM items WHERE id = ?1",
+                [item_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+
+        Ok(match row {
+            Some((true, qty)) => Some(qty.unwrap_or(0.0)),
+            _ => None,
+        })
+    }
+
+    /// Which of these quantities the shelf cannot cover — advice for the billing screen,
+    /// never permission.
+    ///
+    /// Returns a warning per line that asks for more than is counted. It does not, and
+    /// must not, refuse anything: see [`StockWarning`].
+    pub fn check_stock(&self, requests: &[(i64, f64)]) -> Result<Vec<StockWarning>> {
+        let mut warnings = Vec::new();
+        for (item_id, requested) in requests {
+            let Some(available) = self.available_stock(*item_id)? else {
+                continue;
+            };
+            if *requested > available + QTY_EPSILON {
+                let Some(item) = self.get_item(*item_id)? else {
+                    continue;
+                };
+                warnings.push(StockWarning {
+                    item_id: *item_id,
+                    item_code: item.item_code,
+                    description: item.description,
+                    available,
+                    requested: *requested,
+                });
+            }
+        }
+        Ok(warnings)
+    }
+
+    /// Records a delivery: the purchase, its lines, and the stock it put on the shelf.
+    pub fn record_purchase(&mut self, new: &NewPurchase) -> Result<PurchaseDetail> {
+        let supplier = new.supplier_name.trim().to_string();
+        if supplier.is_empty() {
+            return Err(CoreError::Invalid("a supplier name is required".into()));
+        }
+        if new.lines.is_empty() {
+            return Err(CoreError::Invalid("a purchase needs at least one line".into()));
+        }
+
+        let date = match &new.date {
+            Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                .map_err(|_| CoreError::Invalid(format!("date must be YYYY-MM-DD, got {d}")))?,
+            None => Local::now().date_naive(),
+        };
+
+        // Everything checked before a single row is written, so a bad fourth line does not
+        // leave the first three on the shelf.
+        for line in &new.lines {
+            if !line.quantity.is_finite() || line.quantity <= 0.0 {
+                return Err(CoreError::Invalid(format!(
+                    "quantity must be positive, got {}",
+                    line.quantity
+                )));
+            }
+            if !line.cost_price.is_finite() || line.cost_price < 0.0 {
+                return Err(CoreError::Invalid(format!(
+                    "cost price must be a number, and cannot be negative, got {}",
+                    line.cost_price
+                )));
+            }
+            if self.get_item(line.item_id)?.is_none() {
+                return Err(CoreError::NotFound(format!("item {}", line.item_id)));
+            }
+        }
+
+        let invoice_ref = new.invoice_ref.as_ref().map(|r| r.trim()).filter(|r| !r.is_empty());
+        let total_amount = gst::round_money(
+            new.lines.iter().map(|l| gst::round_money(l.quantity * l.cost_price)).sum(),
+        );
+
+        let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+
+        tx.execute(
+            "INSERT INTO purchases
+                 (supplier_name, date, invoice_ref, total_amount, sync_status, created_at,
+                  created_by_user_id)
+             VALUES (?1, ?2, ?3, ?4, 'pending', ?5, ?6)",
+            params![
+                supplier,
+                date.to_string(),
+                invoice_ref,
+                total_amount,
+                created_at,
+                new.created_by_user_id,
+            ],
+        )?;
+        let purchase_id = tx.last_insert_rowid();
+
+        let purchase = Purchase {
+            id: purchase_id,
+            supplier_name: supplier,
+            date: date.to_string(),
+            invoice_ref: invoice_ref.map(|r| r.to_string()),
+            total_amount,
+            sync_status: "pending".to_string(),
+            created_at: created_at.clone(),
+            created_by_user_id: new.created_by_user_id,
+        };
+
+        // Parent before children in the queue, as invoices and credit notes do: the worker
+        // sends in order, and a line must not reach the back office first.
+        enqueue(&tx, "purchases", purchase.id, SyncOp::Insert, &purchase)?;
+
+        let mut lines = Vec::with_capacity(new.lines.len());
+        for line in &new.lines {
+            let line_total = gst::round_money(line.quantity * line.cost_price);
+            tx.execute(
+                "INSERT INTO purchase_lines (purchase_id, item_id, quantity, cost_price,
+                                             line_total)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![purchase_id, line.item_id, line.quantity, line.cost_price, line_total],
+            )?;
+            let stored = PurchaseLine {
+                id: tx.last_insert_rowid(),
+                purchase_id,
+                item_id: line.item_id,
+                quantity: line.quantity,
+                cost_price: line.cost_price,
+                line_total,
+            };
+            enqueue(&tx, "purchase_lines", stored.id, SyncOp::Insert, &stored)?;
+
+            // Only what is counted. Receiving an untracked item is a real event with a
+            // real cost, and it is recorded above — it just has no shelf to land on.
+            if Self::item_tracks_stock(&tx, line.item_id)? {
+                Self::apply_stock_movement(
+                    &tx,
+                    line.item_id,
+                    MovementType::Purchase,
+                    line.quantity,
+                    Some(purchase_id),
+                    None,
+                    &created_at,
+                    new.created_by_user_id,
+                )?;
+            }
+
+            lines.push(stored);
+        }
+
+        tx.commit()?;
+        Ok(PurchaseDetail { purchase, lines })
+    }
+
+    /// Corrects a counted quantity — damage, loss, a miscount.
+    ///
+    /// Takes the figure somebody counted, not a delta, and works out the difference
+    /// itself. A storeroom counts 37; making them subtract to find they meant −3 is asking
+    /// for arithmetic that has no reason to be right.
+    ///
+    /// The reason is required and the movement is written like any other, so the one path
+    /// that exists for setting a quantity by hand still leaves the history able to explain
+    /// it. There is deliberately no path that writes `stock_quantity` without this.
+    pub fn adjust_stock(&mut self, new: &NewStockAdjustment) -> Result<StockMovement> {
+        let reason = new.reason.trim().to_string();
+        if reason.is_empty() {
+            return Err(CoreError::Invalid("a reason is required for a stock adjustment".into()));
+        }
+        if !new.counted_quantity.is_finite() || new.counted_quantity < 0.0 {
+            return Err(CoreError::Invalid(
+                "a counted quantity must be a number, and cannot be negative".into(),
+            ));
+        }
+
+        let item = self
+            .get_item(new.item_id)?
+            .ok_or_else(|| CoreError::NotFound(format!("item {}", new.item_id)))?;
+
+        if !item.tracks_stock() {
+            return Err(CoreError::Invalid(format!(
+                "{} is not stock-tracked, so there is no count to correct",
+                item.item_code
+            )));
+        }
+
+        let current = item.stock_quantity.unwrap_or(0.0);
+        let change = round_qty(new.counted_quantity - current);
+        if change.abs() < QTY_EPSILON {
+            return Err(CoreError::Invalid(format!(
+                "{} is already counted at {}",
+                item.item_code, current
+            )));
+        }
+
+        let tx = self.conn.transaction()?;
+        let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let movement = Self::apply_stock_movement(
+            &tx,
+            item.id,
+            MovementType::Adjustment,
+            change,
+            None,
+            Some(&reason),
+            &created_at,
+            new.created_by_user_id,
+        )?;
+        tx.commit()?;
+        Ok(movement)
+    }
+
+    /// Every movement against one item, oldest first, with the running total after each.
+    ///
+    /// The answer to "why does this say 40 when there are 37", which is the only question
+    /// anybody ever asks of a stock figure.
+    pub fn stock_ledger(&self, item_id: i64) -> Result<Vec<StockLedgerEntry>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT m.id, m.item_id, m.movement_type, m.quantity_change, m.reference_id,
+                    m.notes, m.sync_status, m.created_at, m.created_by_user_id,
+                    CASE m.movement_type
+                        WHEN 'sale'          THEN (SELECT invoice_no FROM invoices
+                                                    WHERE id = m.reference_id)
+                        WHEN 'credit_return' THEN (SELECT credit_note_no FROM credit_notes
+                                                    WHERE id = m.reference_id)
+                        WHEN 'purchase'      THEN (SELECT COALESCE(invoice_ref, supplier_name)
+                                                     FROM purchases WHERE id = m.reference_id)
+                    END
+               FROM stock_movements m
+              WHERE m.item_id = ?1
+              ORDER BY m.id",
+        )?;
+
+        let rows = stmt.query_map([item_id], |row| {
+            let raw: String = row.get(2)?;
+            Ok((
+                StockMovement {
+                    id: row.get(0)?,
+                    item_id: row.get(1)?,
+                    // A row whose type the schema's CHECK constraint allows but this
+                    // build does not know is read as an adjustment rather than dropped:
+                    // losing a movement would silently change the running total.
+                    movement_type: MovementType::parse(&raw).unwrap_or(MovementType::Adjustment),
+                    quantity_change: row.get(3)?,
+                    reference_id: row.get(4)?,
+                    notes: row.get(5)?,
+                    sync_status: row.get(6)?,
+                    created_at: row.get(7)?,
+                    created_by_user_id: row.get(8)?,
+                },
+                row.get::<_, Option<String>>(9)?,
+            ))
+        })?;
+
+        let mut balance = 0.0;
+        let mut entries = Vec::new();
+        for row in rows {
+            let (movement, reference_label) = row?;
+            balance = round_qty(balance + movement.quantity_change);
+            entries.push(StockLedgerEntry { movement, balance, reference_label });
+        }
+        Ok(entries)
+    }
+
+    /// Every purchase, newest first.
+    pub fn list_purchases(&self, limit: Option<u32>) -> Result<Vec<Purchase>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, supplier_name, date, invoice_ref, total_amount, sync_status,
+                    created_at, created_by_user_id
+               FROM purchases
+              ORDER BY date DESC, id DESC
+              LIMIT ?1",
+        )?;
+        let rows = stmt.query_map([limit.unwrap_or(200) as i64], |row| {
+            Ok(Purchase {
+                id: row.get(0)?,
+                supplier_name: row.get(1)?,
+                date: row.get(2)?,
+                invoice_ref: row.get(3)?,
+                total_amount: row.get(4)?,
+                sync_status: row.get(5)?,
+                created_at: row.get(6)?,
+                created_by_user_id: row.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
     // --------------------------------------------------------------- sync queue
 
     /// Queued rows nothing has sent yet, oldest first. Unbounded: used by tests and by
@@ -2583,6 +3824,15 @@ impl Db {
 /// rounding artefact the person on the screen cannot see.
 const QTY_EPSILON: f64 = 1e-9;
 
+/// Quantities to three decimals.
+///
+/// Not [`gst::round_money`]: this is not money, and a shop that sells cable by the metre
+/// needs more than two places. Three is enough for grams and centimetres and few enough
+/// that a running total does not drift into 0.30000000000000004.
+fn round_qty(qty: f64) -> f64 {
+    (qty * 1000.0).round() / 1000.0
+}
+
 /// A place of supply that is deliberately not the home state, used to reproduce an
 /// inter-state split on a credit note without re-reading the customer's current address.
 const INTER_STATE_PLACEHOLDER: &str = "__INTER_STATE__";
@@ -2778,6 +4028,9 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Item> {
         tax_rate: row.get(4)?,
         uom: row.get(5)?,
         custom: row.get::<_, i64>(6)? != 0,
+        is_stock_tracked: row.get::<_, i64>(7)? != 0,
+        stock_quantity: row.get(8)?,
+        low_stock_threshold: row.get(9)?,
     })
 }
 
@@ -2901,5 +4154,77 @@ fn sync_row_from_row(row: &Row<'_>) -> rusqlite::Result<SyncQueueRow> {
         payload_json: row.get(4)?,
         created_at: row.get(5)?,
         synced_at: row.get(6)?,
+    })
+}
+
+/// `YYYY-MM-DD`, or `None` for an absent or blank date.
+///
+/// Shared by the quotation writers so "no expiry" and "a date somebody mistyped" cannot
+/// end up meaning the same thing.
+fn parse_date(raw: Option<&str>) -> Result<Option<NaiveDate>> {
+    match raw.map(str::trim).filter(|d| !d.is_empty()) {
+        Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d")
+            .map(Some)
+            .map_err(|_| CoreError::Invalid(format!("date must be YYYY-MM-DD, got {d}"))),
+        None => Ok(None),
+    }
+}
+
+fn highest_quote_no(conn: &Connection, fy: i32) -> Result<Option<String>> {
+    let prefix = format!("{}-{fy}-%", crate::numbering::QUOTE_PREFIX);
+    Ok(conn
+        .query_row("SELECT MAX(quote_no) FROM quotations WHERE quote_no LIKE ?1", [prefix], |row| {
+            row.get::<_, Option<String>>(0)
+        })
+        .optional()?
+        .flatten())
+}
+
+fn quotation_from_row(row: &Row<'_>) -> rusqlite::Result<Quotation> {
+    let status: String = row.get(5)?;
+    let discount_type: String = row.get(8)?;
+    Ok(Quotation {
+        id: row.get(0)?,
+        quote_no: row.get(1)?,
+        date: row.get(2)?,
+        valid_until: row.get(3)?,
+        customer_id: row.get(4)?,
+        // A status this build does not know reads as a draft rather than failing the
+        // whole list: one unreadable row must not hide the other four hundred.
+        status: QuoteStatus::parse(&status).unwrap_or(QuoteStatus::Draft),
+        pre_discount_subtotal: row.get(6)?,
+        discount_amount: row.get(7)?,
+        invoice_discount_type: DiscountType::parse(&discount_type).unwrap_or_default(),
+        invoice_discount_value: row.get(9)?,
+        invoice_discount_amount: row.get(10)?,
+        subtotal: row.get(11)?,
+        cgst: row.get(12)?,
+        sgst: row.get(13)?,
+        igst: row.get(14)?,
+        grand_total: row.get(15)?,
+        converted_invoice_id: row.get(16)?,
+        notes: row.get(17)?,
+        sync_status: row.get(18)?,
+        created_at: row.get(19)?,
+        updated_at: row.get(20)?,
+        created_by_user_id: row.get(21)?,
+    })
+}
+
+fn quotation_line_from_row(row: &Row<'_>) -> rusqlite::Result<QuotationLine> {
+    let discount_type: String = row.get(7)?;
+    Ok(QuotationLine {
+        id: row.get(0)?,
+        quotation_id: row.get(1)?,
+        item_id: row.get(2)?,
+        qty: row.get(3)?,
+        rate: row.get(4)?,
+        tax_rate: row.get(5)?,
+        line_total: row.get(6)?,
+        discount_type: DiscountType::parse(&discount_type).unwrap_or_default(),
+        discount_value: row.get(8)?,
+        discount_amount: row.get(9)?,
+        invoice_discount_share: row.get(10)?,
+        taxable_value: row.get(11)?,
     })
 }

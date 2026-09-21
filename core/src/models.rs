@@ -107,6 +107,42 @@ pub struct Item {
     /// is clear at a glance which lines came from the catalogue.
     #[serde(default)]
     pub custom: bool,
+    /// Whether this item's quantity is counted at all. Off by default: a catalogue is
+    /// mostly things that cannot run out, and a delivery charge with a low-stock warning
+    /// on it teaches an owner to ignore low-stock warnings.
+    #[serde(default)]
+    pub is_stock_tracked: bool,
+    /// How many are on the shelf, or `None` for an item nobody counts.
+    ///
+    /// A running total of [`StockMovement::quantity_change`], never set by hand — see
+    /// `Db::adjust_stock` for the one path that corrects it, which still writes a
+    /// movement explaining itself.
+    #[serde(default)]
+    pub stock_quantity: Option<f64>,
+    /// At or below this, the item is low. `None` means no reorder point was set, which is
+    /// not a reorder point of zero: zero says "tell me when it is gone", `None` says
+    /// "do not tell me".
+    #[serde(default)]
+    pub low_stock_threshold: Option<f64>,
+}
+
+impl Item {
+    /// Whether a sale of this item should move stock.
+    ///
+    /// The `custom` half is not belt and braces. A one-off item is created per bill and
+    /// never restocked, so counting it would leave a trail of items at −1 that no
+    /// purchase will ever bring back up.
+    pub fn tracks_stock(&self) -> bool {
+        self.is_stock_tracked && !self.custom
+    }
+
+    /// Whether this item is at or below its reorder point.
+    pub fn is_low_stock(&self) -> bool {
+        match (self.tracks_stock(), self.stock_quantity, self.low_stock_threshold) {
+            (true, Some(qty), Some(threshold)) => qty <= threshold,
+            _ => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -118,6 +154,32 @@ pub struct NewItem {
     pub uom: String,
     #[serde(default)]
     pub custom: bool,
+    #[serde(default)]
+    pub is_stock_tracked: bool,
+    #[serde(default)]
+    pub low_stock_threshold: Option<f64>,
+}
+
+impl NewItem {
+    /// A catalogue item with stock tracking off, which is most of them.
+    pub fn untracked(
+        item_code: impl Into<String>,
+        description: impl Into<String>,
+        rate: f64,
+        tax_rate: f64,
+        uom: impl Into<String>,
+    ) -> Self {
+        Self {
+            item_code: item_code.into(),
+            description: description.into(),
+            rate,
+            tax_rate,
+            uom: uom.into(),
+            custom: false,
+            is_stock_tracked: false,
+            low_stock_threshold: None,
+        }
+    }
 }
 
 /// How a discount is expressed.
@@ -623,6 +685,9 @@ pub struct ItemFilter {
     pub text: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Only items at or below their reorder point — the "what do I need to buy" view.
+    #[serde(default)]
+    pub low_stock_only: bool,
 }
 
 /// A date range for the Analytics pane. Both bounds are inclusive `YYYY-MM-DD`, and
@@ -861,4 +926,377 @@ pub struct DemoDataCleared {
     pub customers_removed: usize,
     /// Demo customers left because they have been billed.
     pub customers_kept: usize,
+}
+
+/* ------------------------------------------------------------------------- stock */
+
+/// Why a quantity changed.
+///
+/// Stored as a string rather than an integer so a movement row is readable in a database
+/// browser at 9pm when a count does not add up, which is the only time anyone opens one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MovementType {
+    /// Billed to a customer. Negative.
+    Sale,
+    /// Received from a supplier. Positive.
+    Purchase,
+    /// Came back through a credit note. Positive.
+    CreditReturn,
+    /// A counted correction — damage, loss, a miscount. Either sign, and the only kind
+    /// with no document behind it, which is why it is the only kind that demands a note.
+    Adjustment,
+}
+
+impl MovementType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MovementType::Sale => "sale",
+            MovementType::Purchase => "purchase",
+            MovementType::CreditReturn => "credit_return",
+            MovementType::Adjustment => "adjustment",
+        }
+    }
+
+    /// Named `parse` rather than `from_str` to match [`DiscountType`] and
+    /// [`PaymentStatus`], and to stay clear of the `FromStr` trait method it would
+    /// otherwise shadow.
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "sale" => Some(MovementType::Sale),
+            "purchase" => Some(MovementType::Purchase),
+            "credit_return" => Some(MovementType::CreditReturn),
+            "adjustment" => Some(MovementType::Adjustment),
+            _ => None,
+        }
+    }
+}
+
+/// One reason a quantity changed. Written once, never edited.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockMovement {
+    pub id: i64,
+    pub item_id: i64,
+    pub movement_type: MovementType,
+    /// Signed: negative took stock off the shelf, positive put it back.
+    pub quantity_change: f64,
+    /// The invoice, purchase or credit note behind it, read according to
+    /// `movement_type`. `None` for an adjustment.
+    pub reference_id: Option<i64>,
+    pub notes: Option<String>,
+    pub sync_status: String,
+    pub created_at: String,
+    pub created_by_user_id: Option<i64>,
+}
+
+/// A movement with the running total after it, for the per-item history.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockLedgerEntry {
+    pub movement: StockMovement,
+    /// What the item stood at once this movement had been applied.
+    pub balance: f64,
+    /// The document number — `RI-2026-0001`, `CN-2026-0001`, a supplier's bill — rather
+    /// than the bare id, which tells a shopkeeper nothing.
+    pub reference_label: Option<String>,
+}
+
+/// What a shop bought, from whom.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Purchase {
+    pub id: i64,
+    pub supplier_name: String,
+    pub date: String,
+    pub invoice_ref: Option<String>,
+    pub total_amount: f64,
+    pub sync_status: String,
+    pub created_at: String,
+    pub created_by_user_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PurchaseLine {
+    pub id: i64,
+    pub purchase_id: i64,
+    pub item_id: i64,
+    pub quantity: f64,
+    /// What was paid per unit. Never the selling rate, and never written back to one.
+    pub cost_price: f64,
+    pub line_total: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PurchaseDetail {
+    pub purchase: Purchase,
+    pub lines: Vec<PurchaseLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewPurchase {
+    pub supplier_name: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub invoice_ref: Option<String>,
+    pub lines: Vec<NewPurchaseLine>,
+    #[serde(default)]
+    pub created_by_user_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewPurchaseLine {
+    pub item_id: i64,
+    pub quantity: f64,
+    pub cost_price: f64,
+}
+
+/// The answer to "can I sell this many", which is advice and not permission.
+///
+/// A shop sells what is on the shelf, not what the database believes is on the shelf, and
+/// those differ constantly — a delivery signed for but not entered, a miscount, a return
+/// nobody logged. Refusing the sale would make the counter's job harder without making the
+/// number truer, so this warns and the sale proceeds.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StockWarning {
+    pub item_id: i64,
+    pub item_code: String,
+    pub description: String,
+    /// What the books say is there.
+    pub available: f64,
+    /// What is being billed.
+    pub requested: f64,
+}
+
+/// A correction to a counted quantity.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewStockAdjustment {
+    pub item_id: i64,
+    /// The quantity the shelf actually holds — a counted figure, not a delta. Somebody
+    /// standing in a storeroom counts 37; asking them to work out that this means −3
+    /// is asking them to do arithmetic they have no reason to get right.
+    pub counted_quantity: f64,
+    /// Required. An adjustment with no document behind it and no stated reason is the one
+    /// an auditor asks about and nobody can answer.
+    pub reason: String,
+    #[serde(default)]
+    pub created_by_user_id: Option<i64>,
+}
+
+/* -------------------------------------------------------------------- quotations */
+
+/// Where a quotation stands.
+///
+/// `Expired` is derived from `valid_until` rather than set by anybody, but it is *stored*
+/// once observed — see `Db::expire_quotations`. A status that only existed as a
+/// computation would have to be recomputed identically everywhere, and the one place that
+/// forgot would offer to convert a dead quote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum QuoteStatus {
+    /// Still being worked on, and the only state in which it can be edited.
+    Draft,
+    /// Given to the customer. Nothing functional changes; it is how a counter tells the
+    /// quotes it is waiting on from the ones it has not finished.
+    Sent,
+    /// Became an invoice. Terminal.
+    Converted,
+    /// The customer said no. Terminal.
+    Rejected,
+    /// `valid_until` passed while it was still open. Terminal until somebody extends it.
+    Expired,
+}
+
+impl QuoteStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            QuoteStatus::Draft => "draft",
+            QuoteStatus::Sent => "sent",
+            QuoteStatus::Converted => "converted",
+            QuoteStatus::Rejected => "rejected",
+            QuoteStatus::Expired => "expired",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "draft" => Some(QuoteStatus::Draft),
+            "sent" => Some(QuoteStatus::Sent),
+            "converted" => Some(QuoteStatus::Converted),
+            "rejected" => Some(QuoteStatus::Rejected),
+            "expired" => Some(QuoteStatus::Expired),
+            _ => None,
+        }
+    }
+
+    /// Whether the offer is still live — the two states a quote can leave under its own
+    /// steam. The others are where a quote stops.
+    pub fn is_open(self) -> bool {
+        matches!(self, QuoteStatus::Draft | QuoteStatus::Sent)
+    }
+
+    /// Whether its lines, customer and dates may still be changed.
+    ///
+    /// A draft, because it is still being written — and an expired one, because extending
+    /// the offer is how a lapsed quote comes back and that is an edit like any other.
+    ///
+    /// Not a sent one: the customer is holding a piece of paper, and editing the row
+    /// behind it would leave the two disagreeing with nothing to say which is real. An
+    /// expired quote escapes that objection because the paper is void on its own face —
+    /// it says what date it lapsed on — so rewriting it contradicts nothing.
+    ///
+    /// Never a converted or rejected one. Those are finished.
+    pub fn is_editable(self) -> bool {
+        matches!(self, QuoteStatus::Draft | QuoteStatus::Expired)
+    }
+}
+
+/// An offer: what a sale would come to, priced by the same code that prices a real one.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Quotation {
+    pub id: i64,
+    pub quote_no: String,
+    pub date: String,
+    /// `None` means the offer does not lapse.
+    pub valid_until: Option<String>,
+    /// `None` until somebody is named. A quote may be priced before there is a customer;
+    /// an invoice may not.
+    pub customer_id: Option<i64>,
+    pub status: QuoteStatus,
+    pub pre_discount_subtotal: f64,
+    pub discount_amount: f64,
+    pub invoice_discount_type: DiscountType,
+    pub invoice_discount_value: f64,
+    pub invoice_discount_amount: f64,
+    /// The **taxable** value, after every discount — same meaning as on an invoice.
+    pub subtotal: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub grand_total: f64,
+    /// The invoice this became, once it did.
+    pub converted_invoice_id: Option<i64>,
+    pub notes: Option<String>,
+    pub sync_status: String,
+    pub created_at: String,
+    pub updated_at: String,
+    pub created_by_user_id: Option<i64>,
+}
+
+/// One quoted line, carrying every frozen figure an invoice line carries.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotationLine {
+    pub id: i64,
+    pub quotation_id: i64,
+    pub item_id: i64,
+    pub qty: f64,
+    /// The rate as quoted. Frozen — a quote whose price could move is not a quote.
+    pub rate: f64,
+    pub tax_rate: f64,
+    pub line_total: f64,
+    pub discount_type: DiscountType,
+    pub discount_value: f64,
+    pub discount_amount: f64,
+    pub invoice_discount_share: f64,
+    pub taxable_value: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotationDetail {
+    pub quotation: Quotation,
+    pub lines: Vec<QuotationLine>,
+    pub customer: Option<Customer>,
+    /// The catalogue rows the lines point at, so a screen can name what was quoted
+    /// without a round trip per line. A line stores an `item_id`, not a description —
+    /// the description is the catalogue's and may since have been corrected.
+    pub items: Vec<Item>,
+}
+
+/// A quotation for the list screen, with the customer's name already joined on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct QuotationSummary {
+    pub quotation: Quotation,
+    /// `None` for a quote raised before anybody was named.
+    pub customer_name: Option<String>,
+}
+
+/// What a caller hands to `Db::create_quotation` or `Db::update_quotation`.
+///
+/// Deliberately the same shape as [`NewInvoice`] minus `payment_type`: nothing has been
+/// paid, because nothing has been sold. The lines are [`NewInvoiceLine`]s so the pricing
+/// path is literally the same code, not a parallel one that agrees today.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NewQuotation {
+    #[serde(default)]
+    pub customer_id: Option<i64>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    /// Only used when no customer is attached, exactly as on the billing screen: it
+    /// decides the CGST/SGST-versus-IGST split so the figures are not blank until
+    /// somebody is named.
+    #[serde(default)]
+    pub place_of_supply: Option<String>,
+    #[serde(default)]
+    pub invoice_discount_type: DiscountType,
+    #[serde(default)]
+    pub invoice_discount_value: f64,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub created_by_user_id: Option<i64>,
+    #[serde(default)]
+    pub lines: Vec<NewInvoiceLine>,
+}
+
+/// One line whose price has moved since the quote was drafted.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PriceChange {
+    pub quotation_line_id: i64,
+    pub item_id: i64,
+    pub item_code: String,
+    pub description: String,
+    /// What the customer was told.
+    pub quoted_rate: f64,
+    /// What the price list says today.
+    pub current_rate: f64,
+}
+
+/// What to do about one line whose price has moved.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct LinePriceChoice {
+    pub quotation_line_id: i64,
+    /// `true` bills what was quoted; `false` bills today's rate. There is no default —
+    /// see `Db::convert_quotation`, which refuses to guess.
+    pub keep_quoted_rate: bool,
+}
+
+/// How a conversion should handle prices that have moved.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConvertQuotation {
+    pub quotation_id: i64,
+    pub payment_type: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub created_by_user_id: Option<i64>,
+    /// One entry per line whose price has moved. A conversion with drift and no choices
+    /// is refused rather than resolved silently.
+    #[serde(default)]
+    pub price_choices: Vec<LinePriceChoice>,
+}
+
+/// The list screen's filter.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct QuotationFilter {
+    #[serde(default)]
+    pub status: Option<QuoteStatus>,
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    /// Matched against the customer's name and against the quote number.
+    #[serde(default)]
+    pub text: Option<String>,
+    #[serde(default)]
+    pub limit: Option<u32>,
 }

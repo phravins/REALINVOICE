@@ -56,6 +56,16 @@ pub fn demo_customers() -> Vec<NewCustomer> {
 }
 
 /// Items a fresh database starts with.
+///
+/// The physical goods are stock-tracked and the software licence is not: a licence has no
+/// shelf and cannot run out, and a reorder warning on it would be noise that teaches an
+/// owner to ignore the real ones.
+///
+/// None of them gets a reorder point, and that is deliberate. They all start at zero,
+/// because nobody has told this install what is in its storeroom yet — so seeding
+/// thresholds would open a brand-new install on five items shouting "reorder", every one
+/// of them a lie about a shelf nobody has counted. An owner sets a reorder point when they
+/// know what the shelf usually holds.
 pub fn demo_items() -> Vec<NewItem> {
     vec![
         // The two the worked example bills: 1 x 45,000 + 5 x 12,000 = 1,05,000 @ 18%.
@@ -66,6 +76,8 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "NOS".into(),
             custom: false,
+            is_stock_tracked: true,
+            low_stock_threshold: None,
         },
         NewItem {
             item_code: "ABCOS-ENT-LIC".into(),
@@ -74,6 +86,8 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "LIC".into(),
             custom: false,
+            is_stock_tracked: false,
+            low_stock_threshold: None,
         },
         NewItem {
             item_code: "CEM-OPC-53".into(),
@@ -82,6 +96,8 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 28.0,
             uom: "BAG".into(),
             custom: false,
+            is_stock_tracked: true,
+            low_stock_threshold: None,
         },
         NewItem {
             item_code: "TMT-12MM".into(),
@@ -90,6 +106,8 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "ROD".into(),
             custom: false,
+            is_stock_tracked: true,
+            low_stock_threshold: None,
         },
         NewItem {
             item_code: "PVC-PIPE-4".into(),
@@ -98,6 +116,8 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "NOS".into(),
             custom: false,
+            is_stock_tracked: true,
+            low_stock_threshold: None,
         },
         NewItem {
             item_code: "PAINT-WH-20".into(),
@@ -106,6 +126,8 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "CAN".into(),
             custom: false,
+            is_stock_tracked: true,
+            low_stock_threshold: None,
         },
         NewItem {
             item_code: "SAND-M-UNIT".into(),
@@ -114,6 +136,8 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 5.0,
             uom: "UNIT".into(),
             custom: false,
+            is_stock_tracked: true,
+            low_stock_threshold: None,
         },
     ]
 }

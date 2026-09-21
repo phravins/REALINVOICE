@@ -7,13 +7,16 @@
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use realinvoice_core::{
-    auth, gst, sync, CreditCheck, CreditNote, CreditNoteDetail, CreditableLine, Customer,
-    CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal, DateRange, DemoDataCleared,
-    DiscountType, DiscountedTotals, Invoice, InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet,
-    InvoiceSummary, Item, ItemFilter, ItemPrice, ItemPriceRow, Lockout, LoginOutcome,
-    NewCreditNote, NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment,
-    NewUser, PaymentMix, PriceList, PricedItem, RecordedPayment, ResolvedRate, Role, SalesSummary,
-    SyncStatus, TopItem, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
+    auth, gst, sync, ConvertQuotation, CreditCheck, CreditNote, CreditNoteDetail, CreditableLine,
+    Customer, CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal, DateRange,
+    DemoDataCleared, DiscountType, DiscountedTotals, Invoice, InvoiceDetail, InvoiceFilter,
+    InvoiceLine, InvoiceNet, InvoiceSummary, Item, ItemFilter, ItemPrice, ItemPriceRow,
+    LinePriceChoice, Lockout, LoginOutcome, NewCreditNote, NewCreditNoteLine, NewCustomer,
+    NewInvoice, NewInvoiceLine, NewItem, NewPayment, NewPurchase, NewPurchaseLine, NewQuotation,
+    NewStockAdjustment, NewUser, PaymentMix, PriceChange, PriceList, PricedItem, Purchase,
+    PurchaseDetail, Quotation, QuotationDetail, QuotationFilter, QuotationSummary, QuoteStatus,
+    RecordedPayment, ResolvedRate, Role, SalesSummary, StockLedgerEntry, StockMovement,
+    StockWarning, SyncStatus, TopItem, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -995,6 +998,12 @@ pub struct NewItemPayload {
     pub rate: f64,
     pub tax_rate: f64,
     pub uom: String,
+    #[serde(default)]
+    pub is_stock_tracked: bool,
+    /// Blank on the form arrives as `None`, which means no reorder point rather than a
+    /// reorder point of zero.
+    #[serde(default)]
+    pub low_stock_threshold: Option<f64>,
 }
 
 /// Adds an item, or updates the one that already has that code.
@@ -1023,6 +1032,19 @@ fn check_item(item: &NewItemPayload) -> Result<NewItem, String> {
         return Err("Tax % must be between 0 and 100.".to_string());
     }
 
+    // A reorder point below zero is a typo. Zero itself is meaningful — "tell me when it
+    // is gone" — so it is allowed, and only a blank box means "do not tell me".
+    let threshold = match item.low_stock_threshold {
+        Some(t) if !t.is_finite() || t < 0.0 => {
+            return Err("Low stock alert must be a number, and cannot be negative.".to_string());
+        }
+        other => other,
+    };
+
+    // Note that `stock_quantity` is not on this payload at all, and that is the point: a
+    // quantity is only ever moved by a sale, a purchase or an adjustment, each of which
+    // writes a movement explaining itself. Letting the edit form set it would put a number
+    // on the shelf that the history cannot account for.
     let uom = item.uom.trim();
     Ok(NewItem {
         item_code: item.item_code.trim().to_string(),
@@ -1033,6 +1055,8 @@ fn check_item(item: &NewItemPayload) -> Result<NewItem, String> {
         uom: if uom.is_empty() { "NOS".to_string() } else { uom.to_string() },
         // Saved from the Inventory screen, so it is a catalogue item by definition.
         custom: false,
+        is_stock_tracked: item.is_stock_tracked,
+        low_stock_threshold: threshold,
     })
 }
 
@@ -1460,4 +1484,375 @@ pub fn check_expected_totals_for_test(
     actual: &DiscountedTotals,
 ) -> Result<(), String> {
     check_expected_totals(expected, actual)
+}
+
+// --------------------------------------------------------------------- stock
+
+/// What the billing screen asks before it lets a quantity stand.
+///
+/// Advice, not permission. The answer never blocks a sale — see [`StockWarning`] — and
+/// this command exists so the warning can be shown at the moment the quantity is typed
+/// rather than discovered after the bill is printed.
+#[tauri::command]
+pub fn check_stock(
+    lines: Vec<StockRequest>,
+    state: State<'_, AppState>,
+) -> Result<Vec<StockWarning>, String> {
+    require_session(&state)?;
+    let requests: Vec<(i64, f64)> = lines.iter().map(|l| (l.item_id, l.qty)).collect();
+    state.db().check_stock(&requests).map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct StockRequest {
+    pub item_id: i64,
+    pub qty: f64,
+}
+
+/// How many items are at or below their reorder point, for the sidebar badge.
+///
+/// Cheap enough to call on every screen change: it counts in SQL rather than fetching the
+/// catalogue to count it here.
+#[tauri::command]
+pub fn count_low_stock(state: State<'_, AppState>) -> Result<i64, String> {
+    require_session(&state)?;
+    state.db().count_low_stock().map_err(|e| e.to_string())
+}
+
+/// Every movement against one item, with the running total after each.
+#[tauri::command]
+pub fn stock_ledger(
+    item_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<StockLedgerEntry>, String> {
+    require_session(&state)?;
+    state.db().stock_ledger(item_id).map_err(|e| e.to_string())
+}
+
+/// Records a delivery and puts its stock on the shelf.
+///
+/// Owner-only. A purchase is the one action that creates stock out of nothing as far as
+/// this till is concerned, and it carries a cost the shop is committing to.
+#[tauri::command]
+pub fn record_purchase(
+    purchase: NewPurchasePayload,
+    state: State<'_, AppState>,
+) -> Result<PurchaseDetail, String> {
+    let session = require_owner(&state)?;
+    let new = check_purchase(&purchase, Some(session.user.id))?;
+    state.db().record_purchase(&new).map_err(|e| e.to_string())
+}
+
+/// What the purchase form sends.
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewPurchasePayload {
+    pub supplier_name: String,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub invoice_ref: Option<String>,
+    pub lines: Vec<NewPurchaseLinePayload>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct NewPurchaseLinePayload {
+    pub item_id: i64,
+    pub quantity: f64,
+    pub cost_price: f64,
+}
+
+/// Validates a purchase from the form, so a typo reaches the screen as a sentence rather
+/// than as a constraint violation.
+fn check_purchase(
+    purchase: &NewPurchasePayload,
+    user_id: Option<i64>,
+) -> Result<NewPurchase, String> {
+    if purchase.supplier_name.trim().is_empty() {
+        return Err("A supplier name is required.".to_string());
+    }
+    if purchase.lines.is_empty() {
+        return Err("Add at least one item to the purchase.".to_string());
+    }
+    for line in &purchase.lines {
+        if !line.quantity.is_finite() || line.quantity <= 0.0 {
+            return Err("Each quantity must be more than zero.".to_string());
+        }
+        if !line.cost_price.is_finite() || line.cost_price < 0.0 {
+            return Err("Each cost price must be a number, and cannot be negative.".to_string());
+        }
+    }
+
+    Ok(NewPurchase {
+        supplier_name: purchase.supplier_name.trim().to_string(),
+        date: purchase.date.clone(),
+        invoice_ref: purchase.invoice_ref.clone(),
+        lines: purchase
+            .lines
+            .iter()
+            .map(|l| NewPurchaseLine {
+                item_id: l.item_id,
+                quantity: l.quantity,
+                // Rounded by the same function every other amount goes through, so a cost
+                // cannot carry a fraction of a paisa into a purchase total.
+                cost_price: gst::round_money(l.cost_price),
+            })
+            .collect(),
+        created_by_user_id: user_id,
+    })
+}
+
+/// Test hook for [`check_purchase`], which the command itself needs a running app to reach.
+#[doc(hidden)]
+pub fn check_purchase_for_test(
+    purchase: &NewPurchasePayload,
+    user_id: Option<i64>,
+) -> Result<NewPurchase, String> {
+    check_purchase(purchase, user_id)
+}
+
+/// Every purchase recorded, newest first.
+#[tauri::command]
+pub fn list_purchases(
+    limit: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<Vec<Purchase>, String> {
+    require_session(&state)?;
+    state.db().list_purchases(limit).map_err(|e| e.to_string())
+}
+
+/// Corrects a counted quantity, with a reason that goes into the history.
+///
+/// Owner-only, and the reason is required by core as well as here. This is the only path
+/// in the product that sets a stock figure by hand, which is exactly why it has to explain
+/// itself: an unexplained correction is indistinguishable from a mistake, and a shop that
+/// can silently overwrite its own count has no audit trail worth the name.
+#[tauri::command]
+pub fn adjust_stock(
+    item_id: i64,
+    counted_quantity: f64,
+    reason: String,
+    state: State<'_, AppState>,
+) -> Result<StockMovement, String> {
+    let session = require_owner(&state)?;
+    if reason.trim().is_empty() {
+        return Err("A reason is required for a stock adjustment.".to_string());
+    }
+    state
+        .db()
+        .adjust_stock(&NewStockAdjustment {
+            item_id,
+            counted_quantity,
+            reason,
+            created_by_user_id: Some(session.user.id),
+        })
+        .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------- quotations
+
+/// What the quotation screen sends. The same shape the billing screen posts, minus the
+/// payment type — nothing has been paid, because nothing has been sold.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NewQuotationPayload {
+    #[serde(default)]
+    pub customer_id: Option<i64>,
+    #[serde(default)]
+    pub date: Option<String>,
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    #[serde(default)]
+    pub place_of_supply: Option<String>,
+    #[serde(default)]
+    pub invoice_discount_type: DiscountType,
+    #[serde(default)]
+    pub invoice_discount_value: f64,
+    #[serde(default)]
+    pub notes: Option<String>,
+    pub lines: Vec<NewLinePayload>,
+}
+
+impl From<NewQuotationPayload> for NewQuotation {
+    fn from(payload: NewQuotationPayload) -> Self {
+        NewQuotation {
+            customer_id: payload.customer_id,
+            date: payload.date,
+            valid_until: blank_to_none(payload.valid_until),
+            place_of_supply: payload.place_of_supply,
+            invoice_discount_type: payload.invoice_discount_type,
+            invoice_discount_value: payload.invoice_discount_value,
+            notes: blank_to_none(payload.notes),
+            // Never sent by the frontend — filled from the session, like an invoice's.
+            created_by_user_id: None,
+            lines: payload.lines.into_iter().map(Into::into).collect(),
+        }
+    }
+}
+
+/// An empty box means "not set", not an empty string. A blank `valid_until` in particular
+/// has to arrive as `None` or it becomes an unparseable date rather than "no expiry".
+fn blank_to_none(value: Option<String>) -> Option<String> {
+    value.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// Saves a new quotation in draft.
+///
+/// Any signed-in user: quoting is ordinary counter work, and a cashier who had to fetch
+/// the owner to price a job would write the figure on paper instead.
+#[tauri::command]
+pub fn create_quotation(
+    quotation: NewQuotationPayload,
+    state: State<'_, AppState>,
+) -> Result<QuotationDetail, String> {
+    let session = require_session(&state)?;
+    let mut new = NewQuotation::from(quotation);
+    new.created_by_user_id = Some(session.user.id);
+    state.db().create_quotation(&new).map_err(|e| e.to_string())
+}
+
+/// Rewrites a draft (or a lapsed) quotation. Core refuses the rest.
+#[tauri::command]
+pub fn update_quotation(
+    quotation_id: i64,
+    quotation: NewQuotationPayload,
+    state: State<'_, AppState>,
+) -> Result<QuotationDetail, String> {
+    let session = require_session(&state)?;
+    let mut new = NewQuotation::from(quotation);
+    new.created_by_user_id = Some(session.user.id);
+    state.db().update_quotation(quotation_id, &new).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn get_quotation(
+    quotation_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Option<QuotationDetail>, String> {
+    require_session(&state)?;
+    state.db().get_quotation(quotation_id).map_err(|e| e.to_string())
+}
+
+/// The quotations list. Sweeps expiries first, so nothing is shown as live the day after
+/// it lapsed.
+#[tauri::command]
+pub fn list_quotations(
+    filter: QuotationFilter,
+    state: State<'_, AppState>,
+) -> Result<Vec<QuotationSummary>, String> {
+    require_session(&state)?;
+    state.db().list_quotations(&filter).map_err(|e| e.to_string())
+}
+
+/// Marks a quotation sent or rejected, or returns one to draft.
+#[tauri::command]
+pub fn set_quotation_status(
+    quotation_id: i64,
+    status: QuoteStatus,
+    state: State<'_, AppState>,
+) -> Result<Quotation, String> {
+    require_session(&state)?;
+    state.db().set_quotation_status(quotation_id, status).map_err(|e| e.to_string())
+}
+
+/// Runs the expiry sweep, for app start. Returns how many lapsed.
+#[tauri::command]
+pub fn expire_quotations(state: State<'_, AppState>) -> Result<usize, String> {
+    require_session(&state)?;
+    state.db().expire_quotations().map_err(|e| e.to_string())
+}
+
+/// Which lines on a quotation are priced differently today.
+///
+/// Asked before a conversion so the operator is shown the difference rather than having
+/// it applied to them.
+#[tauri::command]
+pub fn quotation_price_changes(
+    quotation_id: i64,
+    state: State<'_, AppState>,
+) -> Result<Vec<PriceChange>, String> {
+    require_session(&state)?;
+    state.db().quotation_price_changes(quotation_id).map_err(|e| e.to_string())
+}
+
+/// Turns a quotation into a real invoice.
+///
+/// Goes through the same gates a bill typed at the counter goes through, because that is
+/// what this is: the discount ceiling and the credit limit are checked against the
+/// figures core computes, not the ones the quote was saved with. A quote drafted last
+/// month must not be a way around a limit set last week.
+#[tauri::command]
+pub fn convert_quotation(
+    quotation_id: i64,
+    payment_type: String,
+    price_choices: Vec<LinePriceChoice>,
+    approval: Option<OwnerApproval>,
+    state: State<'_, AppState>,
+) -> Result<SavedInvoice, String> {
+    let session = require_session(&state)?;
+    let mut db = state.db();
+
+    let detail = db
+        .get_quotation(quotation_id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("quotation {quotation_id} no longer exists"))?;
+    let customer = detail
+        .customer
+        .clone()
+        .ok_or_else(|| "Attach a customer before converting this quotation.".to_string())?;
+
+    // Priced as the invoice will be priced, including whichever rates the operator chose
+    // to honour, so the gates below see the real figures.
+    let choices: std::collections::HashMap<i64, bool> =
+        price_choices.iter().map(|c| (c.quotation_line_id, c.keep_quoted_rate)).collect();
+    let lines: Vec<NewInvoiceLine> = detail
+        .lines
+        .iter()
+        .map(|line| NewInvoiceLine {
+            item_id: line.item_id,
+            qty: line.qty,
+            rate: if choices.get(&line.id).copied().unwrap_or(true) {
+                Some(line.rate)
+            } else {
+                None
+            },
+            tax_rate: None,
+            discount_type: line.discount_type,
+            discount_value: line.discount_value,
+        })
+        .collect();
+
+    let totals = db
+        .price_invoice(&NewInvoice {
+            customer_id: customer.id,
+            date: None,
+            payment_type: payment_type.clone(),
+            created_by_user_id: None,
+            invoice_discount_type: detail.quotation.invoice_discount_type,
+            invoice_discount_value: detail.quotation.invoice_discount_value,
+            lines,
+        })
+        .map_err(|e| e.to_string())?;
+
+    check_discount_approval(&mut db, &session, &totals, approval.as_ref())?;
+    check_credit_approval(
+        &mut db,
+        &session,
+        &payment_type,
+        customer.id,
+        totals.grand_total,
+        approval.as_ref(),
+    )?;
+
+    let invoice = db
+        .convert_quotation(&ConvertQuotation {
+            quotation_id,
+            payment_type,
+            date: None,
+            created_by_user_id: Some(session.user.id),
+            price_choices,
+        })
+        .map_err(|e| e.to_string())?;
+
+    let lines = db.invoice_lines(invoice.id).map_err(|e| e.to_string())?;
+    let queued_sync_rows = db.pending_sync_rows().map_err(|e| e.to_string())?.len();
+    Ok(SavedInvoice { invoice, lines, customer, queued_sync_rows })
 }
