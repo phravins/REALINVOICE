@@ -367,15 +367,15 @@
           </section>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="w-full text-left" id="items-table">
+            <table class="grid-table w-full text-left" id="items-table">
               <thead>
-                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                  <th class="w-32">Item Code</th>
-                  <th>Description</th>
-                  <th class="w-20 text-right">Qty</th>
-                  <th class="w-28 text-right">Rate (₹)</th>
-                  <th class="w-20 text-right">Tax %</th>
-                  <th class="w-32 text-right">Total (₹)</th>
+                <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
+                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
+                  <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Qty</span></th>
+                  <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Rate</span></th>
+                  <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-receipt-percent size-3.5" aria-hidden="true"></span>Tax %</span></th>
+                  <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-banknotes size-3.5" aria-hidden="true"></span>Total</span></th>
                   <th class="w-10"><span class="sr-only">Remove</span></th>
                 </tr>
               </thead>
@@ -574,14 +574,14 @@
           </div>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="w-full text-left" id="history-table">
+            <table class="grid-table w-full text-left" id="history-table">
               <thead>
-                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                  <th class="w-36">Invoice #</th>
-                  <th class="w-40">Date / Time</th>
-                  <th>Customer</th>
-                  <th class="w-24">Payment</th>
-                  <th class="w-36 text-right">Grand Total (₹)</th>
+                <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                  <th class="w-36"><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Invoice #</span></th>
+                  <th class="w-40"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Date / Time</span></th>
+                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-identification size-3.5" aria-hidden="true"></span>Customer</span></th>
+                  <th class="w-24"><span class="flex items-center gap-1.5"><span class="col-icon hero-credit-card size-3.5" aria-hidden="true"></span>Payment</span></th>
+                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Grand Total</span></th>
                 </tr>
               </thead>
               <tbody id="history-body"></tbody>
@@ -620,15 +620,15 @@
                id="d-meta"></div>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="w-full text-left">
+            <table class="grid-table w-full text-left">
               <thead>
-                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                  <th class="w-32">Item Code</th>
-                  <th>Description</th>
-                  <th class="w-20 text-right">Qty</th>
-                  <th class="w-28 text-right">Rate (₹)</th>
-                  <th class="w-20 text-right">Tax %</th>
-                  <th class="w-32 text-right">Total (₹)</th>
+                <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
+                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
+                  <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Qty</span></th>
+                  <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Rate</span></th>
+                  <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-receipt-percent size-3.5" aria-hidden="true"></span>Tax %</span></th>
+                  <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-banknotes size-3.5" aria-hidden="true"></span>Total</span></th>
                 </tr>
               </thead>
               <tbody id="d-lines"></tbody>
@@ -654,14 +654,14 @@
             </div>
 
             <div class="overflow-x-auto">
-              <table class="w-full text-left">
+              <table class="grid-table w-full text-left">
                 <thead>
-                  <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                    <th class="w-32">Item Code</th>
-                    <th>Description</th>
-                    <th class="w-24 text-right">Billed</th>
-                    <th class="w-28 pr-4 text-right">Already credited</th>
-                    <th class="w-28 text-right">Credit now</th>
+                  <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                    <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
+                    <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
+                    <th class="w-24 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Billed</span></th>
+                    <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-arrow-path size-3.5" aria-hidden="true"></span>Already credited</span></th>
+                    <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-receipt-percent size-3.5" aria-hidden="true"></span>Credit now</span></th>
                   </tr>
                 </thead>
                 <tbody id="credit-lines"></tbody>
@@ -733,15 +733,15 @@
           </div>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="w-full text-left">
+            <table class="grid-table w-full text-left">
               <thead>
-                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                  <th class="w-32">Quote #</th>
-                  <th class="w-28">Date</th>
-                  <th>Customer</th>
-                  <th class="w-32">Valid until</th>
-                  <th class="w-28">Status</th>
-                  <th class="w-36 text-right">Grand Total (₹)</th>
+                <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Quote #</span></th>
+                  <th class="w-28"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Date</span></th>
+                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-identification size-3.5" aria-hidden="true"></span>Customer</span></th>
+                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-clock size-3.5" aria-hidden="true"></span>Valid until</span></th>
+                  <th class="w-28"><span class="flex items-center gap-1.5"><span class="col-icon hero-check-circle size-3.5" aria-hidden="true"></span>Status</span></th>
+                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Grand Total</span></th>
                 </tr>
               </thead>
               <tbody id="quotes-body"></tbody>
@@ -874,11 +874,11 @@
                 <p class="text-2xs text-base-content/45">Leave a list blank to bill it at the base rate</p>
               </div>
               <div class="overflow-x-auto">
-                <table class="w-full text-left" id="it-prices-table">
+                <table class="grid-table w-full text-left" id="it-prices-table">
                   <thead>
-                    <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                      <th>Price list</th>
-                      <th class="w-40 text-right">Rate (₹)</th>
+                    <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                      <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Price list</span></th>
+                      <th class="w-40 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Rate</span></th>
                     </tr>
                   </thead>
                   <tbody id="it-prices"></tbody>
@@ -955,14 +955,14 @@
                      hidden></div>
               </div>
               <div class="overflow-x-auto">
-                <table class="w-full text-left">
+                <table class="grid-table w-full text-left">
                   <thead>
-                    <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                      <th class="w-40">Item Code</th>
-                      <th>Description</th>
-                      <th class="w-28 text-right">Qty</th>
-                      <th class="w-36 text-right">Cost (₹)</th>
-                      <th class="w-32 pr-4 text-right">Line total</th>
+                    <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                      <th class="w-40"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
+                      <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
+                      <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Qty</span></th>
+                      <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Cost</span></th>
+                      <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-banknotes size-3.5" aria-hidden="true"></span>Line total</span></th>
                       <th class="w-10"><span class="sr-only">Remove</span></th>
                     </tr>
                   </thead>
@@ -996,15 +996,15 @@
           </div>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="w-full text-left" id="items-catalogue">
+            <table class="grid-table w-full text-left" id="items-catalogue">
               <thead>
-                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                  <th class="w-40">Item Code</th>
-                  <th>Description</th>
-                  <th class="w-32 text-right">Rate (₹)</th>
-                  <th class="w-24 pr-4 text-right">Tax %</th>
-                  <th class="w-20">Unit</th>
-                  <th class="w-36 pr-4 text-right">Stock</th>
+                <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                  <th class="w-44"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
+                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
+                  <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Rate</span></th>
+                  <th class="w-24 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-receipt-percent size-3.5" aria-hidden="true"></span>Tax %</span></th>
+                  <th class="w-20"><span class="flex items-center gap-1.5"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Unit</span></th>
+                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Stock</span></th>
                   <th class="w-10"><span class="sr-only">Edit</span></th>
                 </tr>
               </thead>
@@ -1063,13 +1063,13 @@
           <div class="flex flex-col gap-4">
             <h2 class="text-lg font-semibold tracking-tight">What sold</h2>
             <div class="overflow-x-auto">
-              <table class="w-full text-left">
+              <table class="grid-table w-full text-left">
                 <thead>
-                  <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                    <th class="w-36">Item Code</th>
-                    <th>Description</th>
-                    <th class="w-20 text-right">Qty</th>
-                    <th class="w-32 text-right">Revenue (₹)</th>
+                  <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                    <th class="w-36"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
+                    <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
+                    <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Qty</span></th>
+                    <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Revenue</span></th>
                   </tr>
                 </thead>
                 <tbody id="an-top"></tbody>
@@ -1190,11 +1190,11 @@
             </header>
 
             <div class="overflow-x-auto">
-              <table class="w-full text-left">
+              <table class="grid-table w-full text-left">
                 <thead>
-                  <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                    <th>Name</th>
-                    <th class="w-32">Default</th>
+                  <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                    <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Name</span></th>
+                    <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-check-circle size-3.5" aria-hidden="true"></span>Default</span></th>
                     <th class="w-24"><span class="sr-only">Rename</span></th>
                   </tr>
                 </thead>
@@ -1268,14 +1268,14 @@
           </div>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="w-full text-left">
+            <table class="grid-table w-full text-left">
               <thead>
-                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                  <th>Name</th>
-                  <th class="w-36">Mobile</th>
-                  <th class="w-28 pr-4 text-right">Invoices</th>
-                  <th class="w-32">Last billed</th>
-                  <th class="w-40 text-right">Outstanding (₹)</th>
+                <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-identification size-3.5" aria-hidden="true"></span>Name</span></th>
+                  <th class="w-36"><span class="flex items-center gap-1.5"><span class="col-icon hero-device-phone-mobile size-3.5" aria-hidden="true"></span>Mobile</span></th>
+                  <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Invoices</span></th>
+                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Last billed</span></th>
+                  <th class="w-40 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Outstanding</span></th>
                 </tr>
               </thead>
               <tbody id="customers-body"></tbody>
@@ -1372,14 +1372,14 @@
           </form>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="w-full text-left">
+            <table class="grid-table w-full text-left">
               <thead>
-                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                  <th class="w-28">Date</th>
-                  <th class="w-44 pr-4">Reference</th>
-                  <th>Detail</th>
-                  <th class="w-36 text-right">Amount (₹)</th>
-                  <th class="w-36 text-right">Balance (₹)</th>
+                <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                  <th class="w-28"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Date</span></th>
+                  <th class="w-44"><span class="flex items-center gap-1.5"><span class="col-icon hero-hashtag size-3.5" aria-hidden="true"></span>Reference</span></th>
+                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-information-circle size-3.5" aria-hidden="true"></span>Detail</span></th>
+                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Amount</span></th>
+                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Balance</span></th>
                 </tr>
               </thead>
               <tbody id="ledger-body"></tbody>
@@ -1445,13 +1445,13 @@
           </form>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="w-full text-left">
+            <table class="grid-table w-full text-left">
               <thead>
-                <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                  <th>Display Name</th>
-                  <th class="w-48">Username</th>
-                  <th class="w-32">Role</th>
-                  <th class="w-36">Created</th>
+                <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-identification size-3.5" aria-hidden="true"></span>Display Name</span></th>
+                  <th class="w-48"><span class="flex items-center gap-1.5"><span class="col-icon hero-user-circle size-3.5" aria-hidden="true"></span>Username</span></th>
+                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-user-group size-3.5" aria-hidden="true"></span>Role</span></th>
+                  <th class="w-36"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Created</span></th>
                 </tr>
               </thead>
               <tbody id="user-list"></tbody>
@@ -1549,13 +1549,13 @@
         </div>
 
         <div class="max-h-80 overflow-y-auto" id="drift-table" hidden>
-          <table class="w-full text-left">
+          <table class="grid-table w-full text-left">
             <thead>
-              <tr class="border-b border-base-300 text-xs font-semibold uppercase tracking-wider text-base-content/60 [&>th]:py-1.5">
-                <th>Item</th>
-                <th class="w-32 pr-4 text-right">Quoted</th>
-                <th class="w-32 pr-6 text-right">Now</th>
-                <th class="w-56">Bill at</th>
+              <tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">
+                <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item</span></th>
+                <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Quoted</span></th>
+                <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Now</span></th>
+                <th class="w-56"><span class="flex items-center gap-1.5"><span class="col-icon hero-check-circle size-3.5" aria-hidden="true"></span>Bill at</span></th>
               </tr>
             </thead>
             <tbody id="drift-body"></tbody>
