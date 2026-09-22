@@ -327,24 +327,33 @@ a.btn:focus-visible {
   font-weight: 500;
 }
 
-/* ----------------------------------------------------------- foldable sections
+/* ------------------------------------------------------------------- sections
 
    One screen is not one thing. A bill is a customer, then some lines, then how it was
-   paid, then what it came to — four questions asked in order — and until now they ran
-   into each other with nothing between them, so the eye had to find the seams itself.
+   paid, then what it came to — four questions asked in order — and they used to run into
+   each other with nothing between them, so the eye had to find the seams itself.
 
-   A section states its own name, rules itself off from the one above, and folds. Folding
-   is the part that earns it: the discount box is empty on most bills and the payment row
-   is answered in one word, so a screen that can put those away is a screen with more room
-   for the thing being worked on.
+   A section states its own name, rules itself off from the one above, and carries a
+   running summary on the right. The rule is what makes the separation, and it is a
+   hairline rather than a card: stage 21 took the panels off the data and that still
+   holds — a line between two sections is not a box around each.
 
-   The rule is what makes the separation, and it is a hairline rather than a card. Stage 21
-   took the panels off the data and that still holds: a line between two sections is not a
-   box around each.
+   ------------------------------------------------------------------------------
 
-   Nothing is ever hidden without saying so. Every head carries a summary on the right that
-   reads while the body is shut — "Cash", "3 items · ₹1,230.00", "No discount" — because a
-   fold that loses the answer is worse than no fold. */
+   WHAT FOLDS, AND WHAT DOES NOT.
+
+   A chevron is a promise that the thing behind it is optional. Spending one on something
+   the user needs every single time is not progressive disclosure, it is a click they did
+   not ask for — and a screen where everything folds teaches that nothing is worth reading,
+   because the chevrons stop meaning anything.
+
+   So: Customer, Items and Payment do not fold. You answer all three on every bill. They
+   are `.section-head-static` — the same title, rule and summary, with no button and no
+   chevron, because there is nothing to decide.
+
+   The discount folds, because four bills in five carry none. The Settings blocks fold,
+   because a settings page is by definition "go to the one thing you came for". Those are
+   the places a fold earns its keep, and they are the only places it is spent. */
 .section {
   border-top: 1px solid var(--color-base-300);
 }
@@ -360,24 +369,39 @@ a.btn:focus-visible {
   width: 100%;
   align-items: baseline;
   gap: 0.5rem;
-  padding: 0.625rem 0;
+  padding: 0.625rem 0.5rem;
+  margin-inline: -0.5rem;
   text-align: left;
   border-radius: var(--radius-field);
-  transition: background-color 0.1s ease;
+  transition: background-color 0.14s ease;
 }
 
-.section-head:hover {
+/* Only a head that does something lights up under the pointer. A static one is a label,
+   and a label that highlights on hover is a button that does nothing. */
+button.section-head {
+  cursor: pointer;
+}
+
+button.section-head:hover {
   background-color: var(--color-base-200);
 }
 
+button.section-head:focus-visible {
+  outline: 2px solid color-mix(in oklch, var(--color-base-content) 30%, transparent);
+  outline-offset: 1px;
+}
+
+.section-head-static {
+  cursor: default;
+}
+
 /* The chevron points down when the section is shut and up when it is open, which is the
-   same direction of travel the totals strip has used since stage 21. One idiom, so
-   learning it once is learning it everywhere. */
+   same direction of travel the totals strip has used since stage 21. */
 .section-chevron {
   flex-shrink: 0;
   align-self: center;
   color: var(--fg-tertiary);
-  transition: transform 0.15s ease;
+  transition: transform 0.24s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .section-head[aria-expanded="true"] .section-chevron {
@@ -390,8 +414,8 @@ a.btn:focus-visible {
   letter-spacing: -0.01em;
 }
 
-/* What the section says while it is shut. Also shown while it is open, where it is a
-   running answer rather than a stand-in — the item count is worth reading either way. */
+/* What the section says about itself. On a folded one it stands in for the body; on an
+   open one it is a running answer, which is worth reading either way. */
 .section-summary {
   margin-left: auto;
   min-width: 0;
@@ -402,11 +426,79 @@ a.btn:focus-visible {
   color: var(--fg-tertiary);
 }
 
+/* The body opens and shuts on a height transition rather than blinking in and out.
+
+   `hidden` cannot be animated — it is `display: none`, and there is nothing between none
+   and block to tween. So a shut body keeps its box and loses its height, and `inert`
+   (set alongside by the toggle) is what actually takes it out of the tab order and away
+   from a screen reader. The pixel height is measured and then released to `none` when the
+   transition ends, so a long list is never clipped by a guess at how tall it might get. */
 .section-body {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
   padding-bottom: 0.875rem;
+  overflow: hidden;
+  transition: height 0.26s cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 0.18s ease, padding-bottom 0.26s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.section-body.is-shut {
+  height: 0;
+  opacity: 0;
+  padding-bottom: 0;
+}
+
+/* Somebody who has asked not to see motion gets the same states without the tween. */
+@media (prefers-reduced-motion: reduce) {
+  .section-body,
+  .section-chevron {
+    transition: none;
+  }
+}
+
+/* --------------------------------------------------------- the billing footer
+
+   The total and the way to save it, pinned to the bottom of the scrollport.
+
+   A bill of thirty lines pushed both off the screen, so the figure a customer is about to
+   be told had to be scrolled to, and the button that ends the sale with it. Every till
+   worth using keeps the running total in sight; this is that, with the primary action
+   beside it so the common path is never more than one reach.
+
+   The blur is what stops it reading as a lid clamped over the page: rows travel under it
+   and stay faintly legible, which says "there is more above" without a shadow shouting
+   it. */
+/* A pane that keeps something on screen splits into a scrolling body and a fixed strip
+   under it. Sticky was the obvious way and it does not work here: the pane is a flex item
+   sized to the viewport, so a sticky child has no room inside it to travel. Owning the
+   scroll is deterministic — `min-height: 0` is what lets the pane shrink to the viewport
+   in the first place, since a flex item's default `min-height: auto` refuses to go below
+   its content. */
+.pane.pane-split.is-active {
+  min-height: 0;
+  overflow: hidden;
+  gap: 0;
+}
+
+.pane-scroll {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  flex-direction: column;
+  gap: 1rem;
+  overflow-y: auto;
+  /* Room for the scrollbar to sit beside the content rather than over the totals. */
+  padding-right: 0.125rem;
+}
+
+.txn-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-top: 0.625rem;
+  background-color: var(--color-base-200);
 }
 
 /* ---------------------------------------------------------------- data tables

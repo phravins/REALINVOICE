@@ -113,7 +113,7 @@
       </form>
     </div>
 
-    <div class="flex min-h-screen bg-base-200" id="shell" hidden>
+    <div class="flex h-screen overflow-hidden bg-base-200" id="shell" hidden>
     <!-- The brand sits at the top of the sidebar and the account at its foot, matching
          the Back-Office Web. There is no separate dark title bar: the chrome is the
          sidebar plus the thin bar over the page. -->
@@ -210,7 +210,7 @@
       </div>
     </aside>
 
-    <div class="flex min-w-0 flex-1 flex-col">
+    <div class="flex min-h-0 min-w-0 flex-1 flex-col">
       <!-- justify-end: the sidebar carries the brand and the navigation, so anything
            left-aligned here would drift away from both. -->
       <header class="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-end gap-1 border-b border-base-300 bg-base-100 px-6">
@@ -231,7 +231,12 @@
       </header>
 
       <main class="flex flex-1 flex-col overflow-y-auto px-3 pb-3 pt-2 sm:px-4 sm:pb-4 sm:pt-3">
-      <section class="pane is-active" id="pane-billing" role="tabpanel">
+      <section class="pane pane-split is-active" id="pane-billing" role="tabpanel">
+        <!-- The bill scrolls; the footer under it does not. Splitting the pane this way
+             rather than sticking the footer to the scrollport is what actually works
+             here: the pane is a flex item, so it was being sized to the viewport and a
+             sticky child had no room inside it to move. -->
+        <div class="pane-scroll">
         <!-- Shown only once an invoice is saved. It replaces the editing header, so a
              locked card reads as a finished record rather than a form full of
              greyed-out controls. -->
@@ -284,12 +289,10 @@
                "Attach a customer first" with nowhere to go. It is now a titled section at
                the top of the card, where a bill starts. -->
           <section class="section section-first" id="customer-section">
-            <button type="button" class="section-head" data-section-toggle="customer"
-                    aria-expanded="true">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+            <div class="section-head section-head-static">
               <span class="section-title">Customer</span>
               <span class="section-summary" data-section-summary="customer">Walk-in — no customer attached</span>
-            </button>
+            </div>
             <div class="section-body">
 
             <!-- Shown while nobody is attached. -->
@@ -377,12 +380,10 @@
                more than protecting somebody from a fold they can see the chevron for —
                and the summary keeps saying what is on the bill either way. -->
           <section class="section" id="items-section">
-            <button type="button" class="section-head" data-section-toggle="items"
-                    aria-expanded="true">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+            <div class="section-head section-head-static">
               <span class="section-title">Items</span>
               <span class="section-summary" data-section-summary="items">Nothing added yet</span>
-            </button>
+            </div>
             <div class="section-body">
           <div class="flex flex-col overflow-x-auto">
             <table class="grid-table w-full text-left" id="items-table">
@@ -511,12 +512,10 @@
                was settled is a different question from what is on it, and the two ran
                together with nothing between them. -->
           <section class="section" id="payment-section">
-            <button type="button" class="section-head" data-section-toggle="payment"
-                    aria-expanded="true">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+            <div class="section-head section-head-static">
               <span class="section-title">Payment</span>
               <span class="section-summary" data-section-summary="payment">Cash</span>
-            </button>
+            </div>
             <div class="section-body">
             <div class="flex flex-wrap items-center gap-2" id="pay-group" role="radiogroup"
                  aria-label="Payment type">
@@ -557,7 +556,7 @@
               <span class="section-title">Discount</span>
               <span class="section-summary" data-section-summary="discount">No discount</span>
             </button>
-            <div class="section-body" hidden>
+            <div class="section-body is-shut" inert aria-hidden="true">
               <p class="text-2xs text-fg-tertiary" id="id-limit"></p>
               <div class="flex w-full max-w-sm flex-wrap items-end gap-2">
                 <label class="sr-only" for="id-type">Invoice discount type</label>
@@ -578,18 +577,26 @@
                until a quotation — which has no payment at all, and still charges GST —
                took the whole section away with it. -->
           <p class="pt-2 font-mono text-xs text-fg-tertiary" id="gst-mode"></p>
+        </div>
+        </div>
 
+        <!-- The total and the way to save it, pinned below the scrolling bill.
+             A bill of thirty lines used to push both off the screen, so the figure the
+             customer is about to be told had to be scrolled to. Every modern till keeps
+             the running total in sight; this is that, with the primary action beside it
+             so the common path is never more than one reach. -->
+        <div class="txn-footer" id="txn-footer">
           <!-- Filled by renderTotals(), the same function every other page uses. It brings
                its own fold, so it needs no section around it — the rule it draws across
                the top is the separator. -->
           <div class="w-full" id="billing-totals"></div>
-        </div>
 
-        <div class="flex flex-wrap items-center justify-end gap-3" id="txn-actions">
-          <span class="text-sm text-fg-secondary" id="action-msg"></span>
-          <button id="quote-convert" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Convert to Invoice</button>
-          <button id="quote-save" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save Quotation</button>
-          <button id="print-lock" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Print &amp; Lock (F5)</button>
+          <div class="flex flex-wrap items-center justify-end gap-3" id="txn-actions">
+            <span class="text-sm text-fg-secondary" id="action-msg"></span>
+            <button id="quote-convert" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Convert to Invoice</button>
+            <button id="quote-save" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save Quotation</button>
+            <button id="print-lock" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Print &amp; Lock (F5)</button>
+          </div>
         </div>
       </section>
 
@@ -930,12 +937,10 @@
                  sits beside the lists that may override it. Rows are drawn by
                  renderItemPrices(); leaving one blank means "use the base rate". -->
             <section class="section section-first">
-              <button type="button" class="section-head" data-section-toggle="item-pricing"
-                      aria-expanded="true">
-                <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <div class="section-head section-head-static">
                 <span class="section-title">Pricing</span>
                 <span class="section-summary" data-section-summary="item-pricing">Leave a list blank to bill it at the base rate</span>
-              </button>
+              </div>
               <div class="section-body">
               <div class="overflow-x-auto">
                 <table class="grid-table w-full text-left" id="it-prices-table">
@@ -956,12 +961,10 @@
                  saying why. A box somebody could type into would put a number on the
                  shelf that the history cannot account for. -->
             <section class="section">
-              <button type="button" class="section-head" data-section-toggle="item-stock"
-                      aria-expanded="true">
-                <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <div class="section-head section-head-static">
                 <span class="section-title">Stock</span>
                 <span class="section-summary" data-section-summary="item-stock">Not tracked</span>
-              </button>
+              </div>
               <div class="section-body">
               <label class="flex items-start gap-2.5 text-sm">
                 <input id="it-tracked" type="checkbox"
@@ -1249,7 +1252,7 @@
               <span class="section-title">About</span>
               <span class="section-summary" data-section-summary="settings-about"></span>
             </button>
-            <div class="section-body" hidden>
+            <div class="section-body is-shut" inert aria-hidden="true">
               <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="about-app-rows"></dl>
             </div>
           </section>
@@ -1263,7 +1266,7 @@
               <span class="section-title">Discount Limit</span>
               <span class="section-summary" data-section-summary="settings-discount"></span>
             </button>
-            <div class="section-body" hidden>
+            <div class="section-body is-shut" inert aria-hidden="true">
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">How much of a bill a
                 cashier may discount on their own, counting line and invoice discounts
                 together. Anything above this needs an owner's username and password
@@ -1289,7 +1292,7 @@
               <span class="section-title">Price Lists</span>
               <span class="section-summary" data-section-summary="settings-pricelists"></span>
             </button>
-            <div class="section-body" hidden>
+            <div class="section-body is-shut" inert aria-hidden="true">
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">A customer is billed
                 from the list they are assigned to, or from the default if they have none.
                 An item with no rate on a list is billed at its base rate, so a list only
@@ -1331,7 +1334,7 @@
               <span class="section-title">Barcode Scanner</span>
               <span class="section-summary" data-section-summary="settings-scanner"></span>
             </button>
-            <div class="section-body" hidden>
+            <div class="section-body is-shut" inert aria-hidden="true">
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">A barcode scanner
                 types like a keyboard, only far faster. The console calls a burst of
                 keystrokes a scan when they arrive closer together than this, on average,
@@ -1372,7 +1375,7 @@
               <span class="section-title">Demo Data</span>
               <span class="section-summary" data-section-summary="settings-demo">Sample customers and stock</span>
             </button>
-            <div class="section-body" hidden>
+            <div class="section-body is-shut" inert aria-hidden="true">
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">This console shipped
                 with sample customers and stock so it could be tried out before real
                 billing began. Clearing them removes only the seeded rows nothing has been

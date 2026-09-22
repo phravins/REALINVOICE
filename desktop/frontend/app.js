@@ -329,8 +329,14 @@
     var panel = toggle.nextElementSibling;
     if (!panel) return;
 
-    var open = panel.hidden;
-    panel.hidden = !open;
+    var key = toggle.getAttribute("data-section-toggle");
+    var open = key ? panel.classList.contains("is-shut") : panel.hidden;
+
+    if (key) {
+      foldTo(panel, open);
+    } else {
+      panel.hidden = !open;
+    }
     toggle.setAttribute("aria-expanded", String(open));
 
     var spun = toggle.querySelector(".hero-chevron-down");
@@ -341,13 +347,67 @@
     // Remembered for the session, so a cashier who folds the discount away does not have
     // it back on the next bill. Keyed by the section's own name where it has one, and by
     // the block's id for the totals strips, which is what they already used.
-    var key = toggle.getAttribute("data-section-toggle");
     if (key) {
       openSections[key] = open;
     } else if (toggle.parentElement && toggle.parentElement.id) {
       openTotals[toggle.parentElement.id] = open;
     }
   });
+
+  /**
+   * Opens or shuts one section body on a height transition.
+   *
+   * `hidden` cannot be animated: it is `display: none`, and there is nothing between none
+   * and block to tween. So the body keeps its box and loses its height instead, and
+   * `inert` is what actually takes a shut one out of the tab order and away from a screen
+   * reader — the job `hidden` used to do.
+   *
+   * Both directions measure the real height first and animate from or to it, so nothing is
+   * clipped by a guess at how tall a price list might get. On the way open the height is
+   * released back to `auto` once the transition ends, because a section that has been
+   * opened and then had a row added to it must be free to grow.
+   *
+   * `instant` skips the tween for the restore-on-pane-change path, where animating six
+   * sections the user has not touched would look like the screen was assembling itself.
+   */
+  function foldTo(panel, open, instant) {
+    var reduced =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var quiet = instant || reduced;
+
+    if (open) {
+      panel.classList.remove("is-shut");
+      panel.removeAttribute("inert");
+      panel.setAttribute("aria-hidden", "false");
+      if (quiet) {
+        panel.style.height = "";
+        return;
+      }
+      panel.style.height = panel.scrollHeight + "px";
+      panel.addEventListener("transitionend", function done(event) {
+        if (event.propertyName !== "height") return;
+        panel.removeEventListener("transitionend", done);
+        // Back to auto, or a section that grows a row afterwards would be cut off at the
+        // height it happened to have when it opened.
+        panel.style.height = "";
+      });
+      return;
+    }
+
+    panel.setAttribute("aria-hidden", "true");
+    panel.setAttribute("inert", "");
+    if (quiet) {
+      panel.style.height = "";
+      panel.classList.add("is-shut");
+      return;
+    }
+    // From its real height, not from auto: a transition out of `auto` does not run.
+    panel.style.height = panel.scrollHeight + "px";
+    // Read back, so the browser commits that height before the class changes it.
+    void panel.offsetHeight;
+    panel.style.height = "";
+    panel.classList.add("is-shut");
+  }
 
   /**
    * Which sections are open, by name, for this session.
@@ -368,7 +428,7 @@
     if (!toggle) return;
     var panel = toggle.nextElementSibling;
     if (!panel) return;
-    panel.hidden = !open;
+    foldTo(panel, open);
     toggle.setAttribute("aria-expanded", String(open));
     openSections[name] = open;
   }
@@ -389,7 +449,9 @@
         if (!(name in openSections)) return;
         var panel = toggle.nextElementSibling;
         if (!panel) return;
-        panel.hidden = !openSections[name];
+        // Instant: the user did not press anything, and six sections tweening open on
+        // arrival looks like the screen is assembling itself.
+        foldTo(panel, openSections[name], true);
         toggle.setAttribute("aria-expanded", String(openSections[name]));
       }
     );
