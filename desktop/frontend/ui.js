@@ -22,9 +22,9 @@ var UI = (function () {
 
   var FORM_CONTROL_BASE =
     "w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm " +
-    "text-base-content placeholder:text-base-content/40 focus:outline-none " +
+    "text-base-content placeholder:text-fg-light focus:outline-none " +
     "focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 " +
-    "disabled:bg-base-200 disabled:text-base-content/60";
+    "disabled:bg-base-200 disabled:text-fg-secondary";
 
   var C = {
     /** The solid call-to-action in a page header. */
@@ -35,24 +35,24 @@ var UI = (function () {
     /** Its outlined companion, for toolbar controls. */
     secondaryButton:
       "inline-flex h-9 items-center gap-2 rounded-field border border-base-300 " +
-      "bg-base-100 px-3 text-sm text-base-content/60 transition-colors " +
+      "bg-base-100 px-3 text-sm text-fg-secondary transition-colors " +
       "hover:bg-base-200 hover:text-base-content",
 
     /** A size down from the header buttons: these repeat above every list. */
     filterButton:
       "inline-flex h-8 items-center gap-1.5 rounded-field border border-base-300 " +
-      "bg-base-100 px-2.5 text-xs text-base-content/60 transition-colors " +
+      "bg-base-100 px-2.5 text-xs text-fg-secondary transition-colors " +
       "hover:bg-base-200 hover:text-base-content",
 
     /** The search field beside it; leaves room for a leading icon. */
     filterInput:
       "h-8 w-full rounded-field border border-base-300 bg-base-100 pl-8 pr-3 text-xs " +
-      "placeholder:text-base-content/45 focus:outline-none focus:ring-2 " +
+      "placeholder:text-fg-tertiary focus:outline-none focus:ring-2 " +
       "focus:ring-base-content/10",
 
     /** The small icon-only button used inside table rows. */
     rowAction:
-      "flex size-7 items-center justify-center rounded-field text-base-content/45 " +
+      "flex size-7 items-center justify-center rounded-field text-fg-tertiary " +
       "transition-colors hover:bg-base-200 hover:text-base-content",
 
     formInput: "h-9 " + FORM_CONTROL_BASE,
@@ -64,10 +64,10 @@ var UI = (function () {
 
     /** A page title and the line under it. */
     pageTitle: "text-xl font-semibold tracking-tight",
-    pageSubtitle: "mt-1 text-sm text-base-content/60",
+    pageSubtitle: "mt-1 text-sm text-fg-secondary",
 
     /** The uppercase micro label: sidebar sections, table headers, field captions. */
-    microLabel: "text-2xs font-medium uppercase tracking-wider text-base-content/45",
+    microLabel: "text-2xs font-medium uppercase tracking-wider text-fg-light",
 
     /** The circular initials chip. */
     avatar: "flex size-7 items-center justify-center rounded-full text-2xs font-semibold",
@@ -77,7 +77,7 @@ var UI = (function () {
        arbitrary variant outranks it because daisyUI wraps its rules in `:where()`. */
     tableHead:
       "border-b border-base-300 text-xs font-semibold uppercase tracking-wider " +
-      "text-base-content/60 [&>th]:py-1.5",
+      "text-fg-secondary [&>th]:py-1.5",
 
     tableRow: "border-b border-base-300 text-sm last:border-0 hover:bg-base-200/60",
   };
@@ -108,7 +108,7 @@ var UI = (function () {
    */
   function badge(text, tone) {
     var tones = {
-      neutral: "bg-base-200 text-base-content/70",
+      neutral: "bg-base-200 text-fg-secondary",
       success: "bg-success/15 text-success",
       warning: "bg-warning/15 text-warning",
       error: "bg-error/15 text-error",
@@ -133,7 +133,7 @@ var UI = (function () {
    */
   function row(label, value, valueHtml) {
     return (
-      '<dt class="border-t border-base-300 py-3 text-sm text-base-content/60">' +
+      '<dt class="border-t border-base-300 py-3 text-sm text-fg-secondary">' +
       esc(label) +
       '</dt><dd class="border-t border-base-300 py-3 text-sm text-base-content ' +
       'break-words">' +
@@ -164,11 +164,11 @@ var UI = (function () {
       'text-center">' +
       '<span class="' +
       esc(icon) +
-      ' size-8 text-base-content/25"></span>' +
+      ' size-8 text-fg-extra-light"></span>' +
       '<p class="text-sm font-medium text-base-content">' +
       esc(title) +
       "</p>" +
-      (hint ? '<p class="text-xs text-base-content/60">' + hint + "</p>" : "") +
+      (hint ? '<p class="text-xs text-fg-secondary">' + hint + "</p>" : "") +
       "</div>"
     );
   }
@@ -247,7 +247,7 @@ var UI = (function () {
     var labels = bars
       .map(function (bar) {
         return (
-          '<span class="flex-1 text-center text-xs text-base-content/60">' +
+          '<span class="flex-1 text-center text-xs text-fg-secondary">' +
           esc(bar.label) +
           "</span>"
         );
@@ -256,7 +256,7 @@ var UI = (function () {
 
     return (
       '<div class="flex gap-3">' +
-      '<div class="flex h-64 flex-col justify-between text-xs text-base-content/45">' +
+      '<div class="flex h-64 flex-col justify-between text-xs text-fg-tertiary">' +
       gridLabels +
       "</div>" +
       '<div class="relative flex-1">' +
@@ -294,12 +294,12 @@ var UI = (function () {
         '" stroke-dashoffset="' + -offset + '"></circle>';
       legend +=
         '<li class="flex items-center justify-between gap-4 text-sm">' +
-        '<span class="flex items-center gap-2 text-base-content/60">' +
+        '<span class="flex items-center gap-2 text-fg-secondary">' +
         '<span class="size-2.5 shrink-0 rounded-full ' + DOT[tone] + '"></span>' +
         esc(seg.label) +
         "</span>" +
         '<span class="whitespace-nowrap font-medium">' + esc(seg.display) +
-        ' <span class="font-normal text-base-content/45">(' + pct.toFixed(1) + "%)</span>" +
+        ' <span class="font-normal text-fg-tertiary">(' + pct.toFixed(1) + "%)</span>" +
         "</span></li>";
       offset += pct;
     });
@@ -310,7 +310,7 @@ var UI = (function () {
       '<svg viewBox="0 0 42 42" class="size-40 -rotate-90">' + rings + "</svg>" +
       '<div class="absolute inset-0 flex flex-col items-center justify-center">' +
       '<span class="text-2xl font-semibold tracking-tight">' + esc(centreValue) + "</span>" +
-      '<span class="text-xs text-base-content/60">' + esc(centreLabel) + "</span>" +
+      '<span class="text-xs text-fg-secondary">' + esc(centreLabel) + "</span>" +
       "</div></div>" +
       '<ul class="min-w-48 flex-1 space-y-3">' + legend + "</ul>" +
       "</div>"
@@ -322,14 +322,14 @@ var UI = (function () {
     return (
       '<div class="rounded-box border border-base-300 bg-base-100 p-4 shadow-sm">' +
       '<div class="mb-2.5 flex size-7 items-center justify-center rounded-field ' +
-      'bg-base-200 text-base-content/60">' +
+      'bg-base-200 text-fg-secondary">' +
       '<span class="' + esc(icon) + ' size-3.5" aria-hidden="true"></span>' +
       "</div>" +
-      '<p class="text-xs text-base-content/60">' + esc(label) + "</p>" +
+      '<p class="text-xs text-fg-secondary">' + esc(label) + "</p>" +
       '<p class="mt-0.5 text-2xl font-semibold tracking-tight tabular-nums">' +
       esc(value) +
       "</p>" +
-      (note ? '<p class="mt-1 text-xs text-base-content/45">' + esc(note) + "</p>" : "") +
+      (note ? '<p class="mt-1 text-xs text-fg-tertiary">' + esc(note) + "</p>" : "") +
       "</div>"
     );
   }
@@ -368,7 +368,7 @@ var UI = (function () {
       button.tabIndex = -1; // Tab should go from the password to the submit, not here.
       button.className =
         "absolute inset-y-0 right-0 flex w-10 items-center justify-center " +
-        "rounded-r-field text-base-content/45 transition-colors " +
+        "rounded-r-field text-fg-tertiary transition-colors " +
         "hover:text-base-content focus-visible:text-base-content";
 
       var icon = document.createElement("span");
@@ -409,7 +409,7 @@ var UI = (function () {
   function kbd(key) {
     return (
       '<kbd class="rounded-field border border-base-300 bg-base-200 px-1.5 py-0.5 ' +
-      'font-mono text-2xs text-base-content/70">' +
+      'font-mono text-2xs text-fg-secondary">' +
       esc(key) +
       "</kbd>"
     );

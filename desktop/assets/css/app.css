@@ -54,30 +54,94 @@
     U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* The type scale, retuned rather than swapping every class in the app.
+/* ------------------------------------------------------- the Twenty type scale
 
-   Reading steps — 13px body, 12px meta, 10.5px caps labels — are deliberately left where
-   they are. Tables and forms are read for minutes at a time. What makes a billing screen
-   feel heavy is the top of the scale, so the headings and figures come down instead. */
+   Ported from Twenty CRM's design tokens (packages/twenty-ui/design-tokens/font.ts),
+   which are declared in rem against a 13px root:
+
+     xxs 0.625  xs 0.85  sm 0.92  md 1  lg 1.23  xl 1.54  xxl 1.85
+
+   At 13px those land on 8.1 / 11 / 12 / 13 / 16 / 20 / 24 — the round numbers are how you
+   know the root is 13 and not 16. This app keeps Tailwind's class names, so each name is
+   pinned to the Twenty step nearest the size it already was. The order never changes, so
+   nothing in the app moves rank; two pairs collapse onto one value because Twenty has six
+   usable steps where this scale had eight.
+
+     text-2xs  10.5 → 11    text-lg   15 → 16
+     text-xs   12   → 12    text-xl   16 → 20
+     text-sm   13   → 13    text-2xl  20 → 20
+     text-base 13.5 → 13    text-3xl  24 → 24
+
+   text-xl is the one step that goes up rather than down. A page <h1> and the section <h2>
+   under it are both semibold, so with nothing but size between them they have to be
+   different sizes or they are not a hierarchy — and at 16 and 15 they very nearly were
+   not. Twenty's scale has no step between 13 and 16, so the title takes the next one up
+   and the gap becomes the obvious 16/20 rather than a point and a half nobody can see.
+
+   Line heights are Twenty's two ratios rather than fixed rems: 1.5 for anything read in
+   quantity, 1.1 for display sizes, which is what stops a 20px figure from carrying the
+   leading of a paragraph. */
 @theme {
   --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
 
-  --text-2xs: 0.65625rem; /* 10.5px — caps labels */
-  --text-2xs--line-height: 0.875rem;
-  --text-xs: 0.75rem; /* 12px — meta, hints */
-  --text-xs--line-height: 1rem;
-  --text-sm: 0.8125rem; /* 13px — body, tables, forms */
-  --text-sm--line-height: 1.25rem;
-  --text-base: 0.84375rem; /* 13.5px */
-  --text-base--line-height: 1.25rem;
-  --text-lg: 0.9375rem; /* 15px — section headings */
-  --text-lg--line-height: 1.375rem;
-  --text-xl: 1rem; /* 16px — every page <h1> */
-  --text-xl--line-height: 1.375rem;
-  --text-2xl: 1.25rem; /* 20px — stat figures, the grand total */
-  --text-2xl--line-height: 1.625rem;
-  --text-3xl: 1.5rem; /* 24px */
-  --text-3xl--line-height: 1.875rem;
+  --text-2xs: 0.6875rem; /* 11px — caps labels (Twenty xs) */
+  --text-2xs--line-height: 1.5;
+  --text-xs: 0.75rem; /* 12px — meta, hints (Twenty sm) */
+  --text-xs--line-height: 1.5;
+  --text-sm: 0.8125rem; /* 13px — body, tables, forms (Twenty md) */
+  --text-sm--line-height: 1.5;
+  --text-base: 0.8125rem; /* 13px (Twenty md) */
+  --text-base--line-height: 1.5;
+  --text-lg: 1rem; /* 16px — section headings (Twenty lg) */
+  --text-lg--line-height: 1.1;
+  --text-xl: 1.25rem; /* 20px — every page <h1> (Twenty xl) */
+  --text-xl--line-height: 1.1;
+  --text-2xl: 1.25rem; /* 20px — stat figures, the grand total (Twenty xl) */
+  --text-2xl--line-height: 1.1;
+  --text-3xl: 1.5rem; /* 24px (Twenty xxl) */
+  --text-3xl--line-height: 1.1;
+
+  /* The five font colours, bound to the per-theme ramp declared below. Tailwind emits
+     text-fg-* from these, which is what the app writes instead of mixing its own
+     opacity. */
+  --color-fg-primary: var(--fg-primary);
+  --color-fg-secondary: var(--fg-secondary);
+  --color-fg-tertiary: var(--fg-tertiary);
+  --color-fg-light: var(--fg-light);
+  --color-fg-extra-light: var(--fg-extra-light);
+}
+
+/* ------------------------------------------------------------ the grey ramp
+
+   Twenty's grayscale, verbatim, from packages/twenty-ui/src/theme/constants/. The tokens
+   there are written in display-p3; on the neutral axis p3 and sRGB agree, so
+   `color(display-p3 0.2 0.2 0.2)` is #333333 and these hexes are the same colours.
+
+   What this replaces matters more than what it is. The old ramp derived every grey by
+   fading one violet-tinted ink (hue 285.885) into the page, so a "muted label" was not
+   grey at all — it was pale lilac, and thirteen of them down a form read as a cast. These
+   are r = g = b at every step, which is the difference you can see in the reference
+   screenshot and could not name.
+
+   Five steps, because that is how many distinctions a dense screen can actually carry:
+
+     primary     what the row says          light     a section label
+     secondary   what labels it             extraLight  a disabled control
+     tertiary    what heads the column */
+:root {
+  --fg-primary: #333333; /* gray12 */
+  --fg-secondary: #666666; /* gray11 */
+  --fg-tertiary: #999999; /* gray9  */
+  --fg-light: #b3b3b3; /* gray8  */
+  --fg-extra-light: #cccccc; /* gray7  */
+}
+
+:root[data-theme="dark"] {
+  --fg-primary: #ebebeb; /* gray12 */
+  --fg-secondary: #b3b3b3; /* gray11 */
+  --fg-tertiary: #818181; /* gray9  */
+  --fg-light: #666666; /* gray8  */
+  --fg-extra-light: #4c4c4c; /* gray7  */
 }
 
 /* daisyUI itself. Vendored, and with the 35 stock themes off — the two below are the
@@ -91,14 +155,17 @@
   default: false;
   prefersdark: true;
   color-scheme: "dark";
-  --color-base-100: oklch(21% 0.006 285.885);
-  --color-base-200: oklch(17.5% 0.006 285.885);
-  --color-base-300: oklch(30% 0.006 286.033);
-  --color-base-content: oklch(96.7% 0.001 286.375);
-  --color-primary: oklch(96.7% 0.001 286.375);
-  --color-primary-content: oklch(21% 0.006 285.885);
-  --color-secondary: oklch(44% 0.017 285.786);
-  --color-secondary-content: oklch(98% 0 0);
+  /* The same four rungs on Twenty's dark scale. gray1 is the page, gray2 the chrome —
+     they are two points apart on purpose, because a dark UI that separates its panels by
+     more than that reads as a stack of cards rather than one surface. */
+  --color-base-100: #171717; /* gray1 — background.primary   */
+  --color-base-200: #1b1b1b; /* gray2 — sidebar, header bands */
+  --color-base-300: #222222; /* gray5 — border.medium         */
+  --color-base-content: #ebebeb; /* gray12 — font.color.primary   */
+  --color-primary: #ebebeb;
+  --color-primary-content: #171717;
+  --color-secondary: #b3b3b3;
+  --color-secondary-content: #171717;
   --color-accent: oklch(55% 0.014 285.938);
   --color-accent-content: oklch(98% 0 0);
   --color-neutral: oklch(37% 0.013 285.805);
@@ -126,14 +193,16 @@
   default: true;
   prefersdark: false;
   color-scheme: "light";
-  --color-base-100: oklch(100% 0 0);
-  --color-base-200: oklch(98.4% 0.001 286.375);
-  --color-base-300: oklch(92% 0.004 286.32);
-  --color-base-content: oklch(21% 0.006 285.885);
-  --color-primary: oklch(21% 0.006 285.885);
-  --color-primary-content: oklch(100% 0 0);
-  --color-secondary: oklch(55% 0.014 285.938);
-  --color-secondary-content: oklch(98% 0 0);
+  /* Twenty's light surfaces: gray1 for the content the user reads, gray3 for the chrome
+     around it, gray5 for every hairline. */
+  --color-base-100: #ffffff; /* gray1 — background.primary   */
+  --color-base-200: #f9f9f9; /* gray3 — sidebar, header bands */
+  --color-base-300: #ebebeb; /* gray5 — border.medium         */
+  --color-base-content: #333333; /* gray12 — font.color.primary   */
+  --color-primary: #333333;
+  --color-primary-content: #ffffff;
+  --color-secondary: #666666;
+  --color-secondary-content: #ffffff;
   --color-accent: oklch(44% 0.017 285.786);
   --color-accent-content: oklch(98% 0 0);
   --color-neutral: oklch(37% 0.013 285.805);
@@ -244,7 +313,7 @@ a.btn:focus-visible {
    stylesheet rather than in the markup — these are the same three tokens the web app's
    nav uses, written as plain CSS because a class is what the JS has to work with. */
 .nav-item {
-  color: color-mix(in oklch, var(--color-base-content) 60%, transparent);
+  color: var(--fg-secondary);
 }
 
 .nav-item:hover {
@@ -278,6 +347,16 @@ a.btn:focus-visible {
 .grid-table thead th {
   background-color: var(--color-base-200);
   border-bottom: 1px solid var(--color-base-300);
+  /* Twenty heads a column the same size as the cells under it — 13px, medium, sentence
+     case — and separates it by colour alone. Written here because the weight and the
+     case are properties of "this is a column header", not decisions to retake on each of
+     the hundred-odd cells that are one. Unlayered, so it beats the utilities the markup
+     still carries. */
+  color: var(--fg-tertiary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  letter-spacing: normal;
+  text-transform: none;
   /* Padding lives here rather than as a utility on every cell: twenty tables agreeing by
      repetition is twenty chances to disagree. */
   padding: 0.5rem;
@@ -317,7 +396,7 @@ a.btn:focus-visible {
 /* The icon that labels a column. Muted, so it marks the column without competing with
    the word beside it. */
 .grid-table thead th .col-icon {
-  color: color-mix(in oklch, var(--color-base-content) 45%, transparent);
+  color: var(--fg-light);
 }
 
 /* ------------------------------------------------------------ identity tiles
@@ -381,7 +460,7 @@ a.btn:focus-visible {
 /* The Reports tabs. A selected tab is stated once, in CSS, rather than by each click
    handler remembering to add and remove four classes. */
 .report-tab {
-  color: color-mix(in oklch, var(--color-base-content) 60%, transparent);
+  color: var(--fg-secondary);
 }
 
 .report-tab:hover {
