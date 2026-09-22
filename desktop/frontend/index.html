@@ -283,8 +283,14 @@
                header that read as a global search, so people did not find it and hit
                "Attach a customer first" with nowhere to go. It is now a titled section at
                the top of the card, where a bill starts. -->
-          <section class="flex flex-col gap-3" id="customer-section">
-            <h2 class="text-lg font-semibold tracking-tight">Customer</h2>
+          <section class="section section-first" id="customer-section">
+            <button type="button" class="section-head" data-section-toggle="customer"
+                    aria-expanded="true">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Customer</span>
+              <span class="section-summary" data-section-summary="customer">Walk-in — no customer attached</span>
+            </button>
+            <div class="section-body">
 
             <!-- Shown while nobody is attached. -->
             <div class="flex flex-wrap items-end gap-2" id="customer-search">
@@ -364,9 +370,21 @@
                 <span class="text-xs text-fg-secondary" id="nc-msg"></span>
               </div>
             </div>
+            </div>
           </section>
 
-          <div class="flex flex-1 flex-col overflow-x-auto">
+          <!-- The lines themselves. Foldable like the rest, because consistency is worth
+               more than protecting somebody from a fold they can see the chevron for —
+               and the summary keeps saying what is on the bill either way. -->
+          <section class="section" id="items-section">
+            <button type="button" class="section-head" data-section-toggle="items"
+                    aria-expanded="true">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Items</span>
+              <span class="section-summary" data-section-summary="items">Nothing added yet</span>
+            </button>
+            <div class="section-body">
+          <div class="flex flex-col overflow-x-auto">
             <table class="grid-table w-full text-left" id="items-table">
               <thead>
                 <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
@@ -381,7 +399,7 @@
               </thead>
               <tbody id="items-body"></tbody>
             </table>
-            <div class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center"
+            <div class="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center"
                  id="empty-rows">
               <span class="hero-document-text size-8 text-fg-extra-light" aria-hidden="true"></span>
               <p class="text-sm font-medium text-base-content">No items added yet</p>
@@ -486,13 +504,22 @@
               </div>
             </form>
           </div>
-        </div>
+            </div>
+          </section>
 
-        <div class="flex flex-wrap items-start gap-4">
-          <div class="flex min-w-60 flex-1 flex-col gap-3">
+          <!-- Payment. Its own section now, ruled off from the lines above it: how a bill
+               was settled is a different question from what is on it, and the two ran
+               together with nothing between them. -->
+          <section class="section" id="payment-section">
+            <button type="button" class="section-head" data-section-toggle="payment"
+                    aria-expanded="true">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Payment</span>
+              <span class="section-summary" data-section-summary="payment">Cash</span>
+            </button>
+            <div class="section-body">
             <div class="flex flex-wrap items-center gap-2" id="pay-group" role="radiogroup"
                  aria-label="Payment type">
-              <span class="mr-1 text-sm text-fg-secondary">Payment</span>
               <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
                 <input type="radio" name="payment" value="upi" class="accent-primary" /><span>UPI</span></label>
               <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
@@ -516,34 +543,46 @@
                 <span class="text-fg-tertiary">Live QR codes come in a later stage.</span></p>
             </div>
 
-            <span class="font-mono text-xs text-fg-tertiary" id="gst-mode"></span>
-          </div>
+            </div>
+          </section>
 
-          <div class="flex w-full max-w-sm flex-col gap-3">
-            <!-- The whole-bill discount, next to the figures it changes. Applied to what
-                 the lines already came down to, never to the original subtotal. -->
-            <div class="rounded-field border border-base-300 p-3" id="invoice-discount">
-              <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">Invoice discount</p>
-                <p class="text-2xs text-fg-tertiary" id="id-limit"></p>
-              </div>
-              <div class="mt-2 flex flex-wrap items-end gap-2">
+          <!-- The whole-bill discount. Folded away by default: most bills carry none, and
+               a control that says "No discount" on four bills out of five is four bills of
+               nothing. The summary says so while it is shut, and the section opens itself
+               the moment a discount is actually set. -->
+          <section class="section" id="invoice-discount">
+            <button type="button" class="section-head" data-section-toggle="discount"
+                    aria-expanded="false">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Discount</span>
+              <span class="section-summary" data-section-summary="discount">No discount</span>
+            </button>
+            <div class="section-body" hidden>
+              <p class="text-2xs text-fg-tertiary" id="id-limit"></p>
+              <div class="flex w-full max-w-sm flex-wrap items-end gap-2">
                 <label class="sr-only" for="id-type">Invoice discount type</label>
-                <select id="id-type" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8 w-36 shrink-0">
+                <select id="id-type" class="h-9 w-44 shrink-0 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
                   <option value="none">No discount</option>
                   <option value="percentage">Percentage</option>
                   <option value="flat">Flat (₹)</option>
                 </select>
                 <label class="sr-only" for="id-value">Invoice discount value</label>
-                <input id="id-value" type="number" min="0" step="any" disabled
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 min-w-24 flex-1 text-right font-mono tabular-nums" />
+                <input id="id-value" type="number" min="0" step="any" disabled placeholder="0"
+                       class="h-9 min-w-24 flex-1 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 text-right font-mono tabular-nums disabled:bg-base-200 disabled:text-fg-light" />
               </div>
-              <p class="mt-2 text-xs text-fg-secondary" id="id-msg" aria-live="polite"></p>
+              <p class="text-xs text-fg-secondary" id="id-msg" aria-live="polite"></p>
             </div>
+          </section>
 
-            <!-- Filled by renderTotals(), the same function every other page uses. -->
-            <div class="w-full" id="billing-totals"></div>
-          </div>
+          <!-- How the tax was split, above the figures it explains. It sat under Payment
+               until a quotation — which has no payment at all, and still charges GST —
+               took the whole section away with it. -->
+          <p class="pt-2 font-mono text-xs text-fg-tertiary" id="gst-mode"></p>
+
+          <!-- Filled by renderTotals(), the same function every other page uses. It brings
+               its own fold, so it needs no section around it — the rule it draws across
+               the top is the separator. -->
+          <div class="w-full" id="billing-totals"></div>
         </div>
 
         <div class="flex flex-wrap items-center justify-end gap-3" id="txn-actions">
@@ -890,11 +929,14 @@
                  any list that does not price this item, so it is still required and now
                  sits beside the lists that may override it. Rows are drawn by
                  renderItemPrices(); leaving one blank means "use the base rate". -->
-            <div class="flex flex-col gap-2">
-              <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">Pricing</p>
-                <p class="text-2xs text-fg-tertiary">Leave a list blank to bill it at the base rate</p>
-              </div>
+            <section class="section section-first">
+              <button type="button" class="section-head" data-section-toggle="item-pricing"
+                      aria-expanded="true">
+                <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+                <span class="section-title">Pricing</span>
+                <span class="section-summary" data-section-summary="item-pricing">Leave a list blank to bill it at the base rate</span>
+              </button>
+              <div class="section-body">
               <div class="overflow-x-auto">
                 <table class="grid-table w-full text-left" id="it-prices-table">
                   <thead>
@@ -906,13 +948,21 @@
                   <tbody id="it-prices"></tbody>
                 </table>
               </div>
-            </div>
+              </div>
+            </section>
+
             <!-- Stock. The quantity here is deliberately read-only: it moves only through
                  a sale, a purchase or an adjustment, each of which writes a movement
                  saying why. A box somebody could type into would put a number on the
                  shelf that the history cannot account for. -->
-            <div class="flex flex-col gap-3">
-              <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">Stock</p>
+            <section class="section">
+              <button type="button" class="section-head" data-section-toggle="item-stock"
+                      aria-expanded="true">
+                <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+                <span class="section-title">Stock</span>
+                <span class="section-summary" data-section-summary="item-stock">Not tracked</span>
+              </button>
+              <div class="section-body">
               <label class="flex items-start gap-2.5 text-sm">
                 <input id="it-tracked" type="checkbox"
                        class="mt-0.5 size-4 shrink-0 rounded-field border-base-300 accent-primary" />
@@ -936,7 +986,8 @@
                          class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono text-right tabular-nums" />
                 </label>
               </div>
-            </div>
+              </div>
+            </section>
 
             <div class="flex flex-wrap items-center gap-3">
               <button type="submit" id="it-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save item</button>
@@ -1167,30 +1218,56 @@
       </section>
 
       <section class="pane" id="pane-settings" role="tabpanel">
-        <div class="flex flex-col gap-2">
-          <header>
-            <h1 class="text-xl font-semibold tracking-tight">Account Information</h1>
-            <!-- No Edit action here: nothing on this page is editable yet, and a button
-                 that does nothing is worse than no button. Accounts are managed under
-                 Users. -->
+        <div class="flex flex-col">
+          <header class="pb-2">
+            <h1 class="text-xl font-semibold tracking-tight">Settings</h1>
           </header>
-          <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="about-rows"></dl>
 
-          <header class="mt-6">
-            <h2 class="text-lg font-semibold tracking-tight">About</h2>
-          </header>
-          <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="about-app-rows"></dl>
+          <!-- Six blocks, each folded away until it is wanted. This page was three screens
+               of scrolling to reach the last of them; it is now six lines and a chevron,
+               and each head says enough that opening one is a decision rather than a
+               search. -->
+          <section class="section section-first">
+            <button type="button" class="section-head" data-section-toggle="settings-account"
+                    aria-expanded="true">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Account Information</span>
+              <span class="section-summary" data-section-summary="settings-account"></span>
+            </button>
+            <div class="section-body">
+              <!-- No Edit action here: nothing on this page is editable yet, and a button
+                   that does nothing is worse than no button. Accounts are managed under
+                   Users. -->
+              <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="about-rows"></dl>
+            </div>
+          </section>
+
+          <section class="section">
+            <button type="button" class="section-head" data-section-toggle="settings-about"
+                    aria-expanded="false">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">About</span>
+              <span class="section-summary" data-section-summary="settings-about"></span>
+            </button>
+            <div class="section-body" hidden>
+              <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="about-app-rows"></dl>
+            </div>
+          </section>
 
           <!-- Owner-only. Different shops draw this line in different places, so it is a
                setting rather than a number in the source. -->
-          <section class="mt-6 flex flex-col gap-3" id="discount-limit-section" hidden>
-            <header>
-              <h2 class="text-lg font-semibold tracking-tight">Discount Limit</h2>
+          <section class="section" id="discount-limit-section" hidden>
+            <button type="button" class="section-head" data-section-toggle="settings-discount"
+                    aria-expanded="false">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Discount Limit</span>
+              <span class="section-summary" data-section-summary="settings-discount"></span>
+            </button>
+            <div class="section-body" hidden>
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">How much of a bill a
                 cashier may discount on their own, counting line and invoice discounts
                 together. Anything above this needs an owner's username and password
                 before the invoice will save. Owners are never asked.</p>
-            </header>
             <div class="flex flex-wrap items-end gap-2">
               <label class="flex w-40 flex-col gap-1 text-xs text-fg-secondary">
                 Threshold (%)
@@ -1200,18 +1277,23 @@
               <button id="dl-save" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save limit</button>
               <span class="text-xs text-fg-secondary" id="dl-msg" aria-live="polite"></span>
             </div>
+            </div>
           </section>
 
           <!-- Owner-only. What a customer pays is a commercial decision, so the lists
                themselves are managed here rather than at the counter. -->
-          <section class="mt-6 flex flex-col gap-3" id="price-lists-section" hidden>
-            <header>
-              <h2 class="text-lg font-semibold tracking-tight">Price Lists</h2>
+          <section class="section" id="price-lists-section" hidden>
+            <button type="button" class="section-head" data-section-toggle="settings-pricelists"
+                    aria-expanded="false">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Price Lists</span>
+              <span class="section-summary" data-section-summary="settings-pricelists"></span>
+            </button>
+            <div class="section-body" hidden>
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">A customer is billed
                 from the list they are assigned to, or from the default if they have none.
                 An item with no rate on a list is billed at its base rate, so a list only
                 has to price what it actually changes.</p>
-            </header>
 
             <div class="overflow-x-auto">
               <table class="grid-table w-full text-left">
@@ -1237,19 +1319,24 @@
               </button>
               <span class="text-xs text-fg-secondary" id="pl-msg" aria-live="polite"></span>
             </div>
+            </div>
           </section>
 
           <!-- Owner-only. Scanner models type at different speeds, so where the line
                between "scanned" and "typed" falls is a setting rather than a constant. -->
-          <section class="mt-6 flex flex-col gap-3" id="scanner-section" hidden>
-            <header>
-              <h2 class="text-lg font-semibold tracking-tight">Barcode Scanner</h2>
+          <section class="section" id="scanner-section" hidden>
+            <button type="button" class="section-head" data-section-toggle="settings-scanner"
+                    aria-expanded="false">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Barcode Scanner</span>
+              <span class="section-summary" data-section-summary="settings-scanner"></span>
+            </button>
+            <div class="section-body" hidden>
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">A barcode scanner
                 types like a keyboard, only far faster. The console calls a burst of
                 keystrokes a scan when they arrive closer together than this, on average,
                 and end with Enter. Lower it if ordinary typing is being mistaken for a
                 scan; raise it if a slow scanner is not being recognised.</p>
-            </header>
             <div class="flex flex-wrap items-end gap-2">
               <label class="flex w-48 flex-col gap-1 text-xs text-fg-secondary">
                 Keystroke gap (ms)
@@ -1273,24 +1360,30 @@
               <p class="text-sm text-fg-secondary" id="sc-test-result" aria-live="polite">
                 Nothing scanned yet.</p>
             </div>
+            </div>
           </section>
 
           <!-- Owner-only, and hidden outright for a cashier. The command behind it
                refuses anyone else regardless. -->
-          <section class="mt-6 flex flex-col gap-3" id="demo-data" hidden>
-            <header>
-              <h2 class="text-lg font-semibold tracking-tight">Demo Data</h2>
+          <section class="section" id="demo-data" hidden>
+            <button type="button" class="section-head" data-section-toggle="settings-demo"
+                    aria-expanded="false">
+              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+              <span class="section-title">Demo Data</span>
+              <span class="section-summary" data-section-summary="settings-demo">Sample customers and stock</span>
+            </button>
+            <div class="section-body" hidden>
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">This console shipped
                 with sample customers and stock so it could be tried out before real
                 billing began. Clearing them removes only the seeded rows nothing has been
                 billed against — invoices, credit notes, and anything they reference stay
                 exactly as they are.</p>
-            </header>
             <div class="flex flex-wrap items-center gap-3">
               <button id="demo-clear" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-error/40 bg-base-100 px-3 text-sm font-medium text-error transition-colors hover:bg-error/10">
                 <span class="hero-trash size-4" aria-hidden="true"></span> Clear Demo Data
               </button>
               <span class="text-xs text-fg-secondary" id="demo-msg" aria-live="polite"></span>
+            </div>
             </div>
           </section>
         </div>

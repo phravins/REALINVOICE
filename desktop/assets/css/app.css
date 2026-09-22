@@ -327,6 +327,88 @@ a.btn:focus-visible {
   font-weight: 500;
 }
 
+/* ----------------------------------------------------------- foldable sections
+
+   One screen is not one thing. A bill is a customer, then some lines, then how it was
+   paid, then what it came to — four questions asked in order — and until now they ran
+   into each other with nothing between them, so the eye had to find the seams itself.
+
+   A section states its own name, rules itself off from the one above, and folds. Folding
+   is the part that earns it: the discount box is empty on most bills and the payment row
+   is answered in one word, so a screen that can put those away is a screen with more room
+   for the thing being worked on.
+
+   The rule is what makes the separation, and it is a hairline rather than a card. Stage 21
+   took the panels off the data and that still holds: a line between two sections is not a
+   box around each.
+
+   Nothing is ever hidden without saying so. Every head carries a summary on the right that
+   reads while the body is shut — "Cash", "3 items · ₹1,230.00", "No discount" — because a
+   fold that loses the answer is worse than no fold. */
+.section {
+  border-top: 1px solid var(--color-base-300);
+}
+
+/* The first section under a heading needs no rule: the heading is already the boundary,
+   and a line directly under it reads as an underline nobody asked for. */
+.section.section-first {
+  border-top: 0;
+}
+
+.section-head {
+  display: flex;
+  width: 100%;
+  align-items: baseline;
+  gap: 0.5rem;
+  padding: 0.625rem 0;
+  text-align: left;
+  border-radius: var(--radius-field);
+  transition: background-color 0.1s ease;
+}
+
+.section-head:hover {
+  background-color: var(--color-base-200);
+}
+
+/* The chevron points down when the section is shut and up when it is open, which is the
+   same direction of travel the totals strip has used since stage 21. One idiom, so
+   learning it once is learning it everywhere. */
+.section-chevron {
+  flex-shrink: 0;
+  align-self: center;
+  color: var(--fg-tertiary);
+  transition: transform 0.15s ease;
+}
+
+.section-head[aria-expanded="true"] .section-chevron {
+  transform: rotate(180deg);
+}
+
+.section-title {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* What the section says while it is shut. Also shown while it is open, where it is a
+   running answer rather than a stand-in — the item count is worth reading either way. */
+.section-summary {
+  margin-left: auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  color: var(--fg-tertiary);
+}
+
+.section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-bottom: 0.875rem;
+}
+
 /* ---------------------------------------------------------------- data tables
 
    One grid, used by every table that lists records. Two things make a dense table

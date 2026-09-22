@@ -38,6 +38,17 @@
     });
   }
 
+  /**
+   * A quantity as a count rather than as money.
+   *
+   * `money` would write a single unit as "1.00", which reads as a price. Three decimals
+   * are kept where they are actually used — half a kilo of nails is 0.5 — and dropped
+   * where they are not.
+   */
+  function countOf(value) {
+    return String(Math.round(value * 1000) / 1000);
+  }
+
   function rupees(value) {
     return "₹" + money(value);
   }
@@ -300,25 +311,89 @@
   }
 
   /**
-   * One listener for every totals block on every page, present and future.
+   * One listener for every fold on every page, present and future.
    *
-   * Delegated from the document because these blocks are rewritten constantly and live
-   * on five different screens; a listener per render would leak one per keystroke.
+   * Delegated from the document because the totals blocks are rewritten constantly and
+   * live on five different screens; a listener per render would leak one per keystroke.
+   * The foldable sections are static markup and could have had their own, but there is no
+   * reason for two mechanisms: a fold is a button and the element after it, everywhere.
+   *
+   * The two differ only in how the chevron is drawn. A totals strip rotates a utility
+   * class because its markup is built in JavaScript; a section leaves it to CSS, which
+   * reads the aria-expanded the button has to carry anyway.
    */
   document.addEventListener("click", function (event) {
-    var toggle = event.target.closest("[data-totals-toggle]");
+    var toggle = event.target.closest("[data-totals-toggle], [data-section-toggle]");
     if (!toggle) return;
 
-    var block = toggle.parentElement;
     var panel = toggle.nextElementSibling;
     if (!panel) return;
 
     var open = panel.hidden;
     panel.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
-    toggle.querySelector(".hero-chevron-down").classList.toggle("rotate-180", open);
-    if (block && block.id) openTotals[block.id] = open;
+
+    var spun = toggle.querySelector(".hero-chevron-down");
+    if (spun && toggle.hasAttribute("data-totals-toggle")) {
+      spun.classList.toggle("rotate-180", open);
+    }
+
+    // Remembered for the session, so a cashier who folds the discount away does not have
+    // it back on the next bill. Keyed by the section's own name where it has one, and by
+    // the block's id for the totals strips, which is what they already used.
+    var key = toggle.getAttribute("data-section-toggle");
+    if (key) {
+      openSections[key] = open;
+    } else if (toggle.parentElement && toggle.parentElement.id) {
+      openTotals[toggle.parentElement.id] = open;
+    }
   });
+
+  /**
+   * Which sections are open, by name, for this session.
+   *
+   * Seeded from the markup on first paint — whatever `aria-expanded` the HTML ships is
+   * the default — and overwritten from then on by what the user actually does.
+   */
+  var openSections = {};
+
+  /**
+   * Opens or shuts one section from code, without pretending a click happened.
+   *
+   * Used where the app knows better than the default: a discount that is actually set
+   * must not stay folded away just because the last bill had none.
+   */
+  function setSection(name, open) {
+    var toggle = document.querySelector('[data-section-toggle="' + name + '"]');
+    if (!toggle) return;
+    var panel = toggle.nextElementSibling;
+    if (!panel) return;
+    panel.hidden = !open;
+    toggle.setAttribute("aria-expanded", String(open));
+    openSections[name] = open;
+  }
+
+  /** Writes the line a section shows while it is shut. */
+  function sectionSummary(name, text) {
+    var el = document.querySelector('[data-section-summary="' + name + '"]');
+    if (el) el.textContent = text;
+  }
+
+  // Restores the session's folds whenever a pane is shown, because the markup's own
+  // aria-expanded is only right the first time.
+  function restoreSections(root) {
+    Array.prototype.forEach.call(
+      root.querySelectorAll("[data-section-toggle]"),
+      function (toggle) {
+        var name = toggle.getAttribute("data-section-toggle");
+        if (!(name in openSections)) return;
+        var panel = toggle.nextElementSibling;
+        if (!panel) return;
+        panel.hidden = !openSections[name];
+        toggle.setAttribute("aria-expanded", String(openSections[name]));
+      }
+    );
+  }
 
   /** A saved invoice's totals, in the shape renderTotals expects. */
   function totalsOf(invoice) {
@@ -544,6 +619,10 @@
     Array.prototype.forEach.call(document.querySelectorAll(".pane"), function (pane) {
       pane.classList.toggle("is-active", pane.id === "pane-" + name);
     });
+
+    // Folds are a preference, not a property of the screen, so they survive leaving it.
+    var shown = $("pane-" + name);
+    if (shown) restoreSections(shown);
     if (name === "history") {
       // Reload on every visit so an invoice saved a moment ago is already listed.
       loadHistory();
@@ -568,6 +647,17 @@
       loadQuotations();
       status("What a sale would come to, before it is one.");
     } else if (name === "billing") {
+      // Billing and Quotations are the same screen in two modes, so arriving here from an
+      // open quotation used to leave the quote on screen with the Billing tab lit. An
+      // empty one is nothing to lose, so it becomes a bill; one with a customer or a line
+      // on it is somebody's work, and it stays until they say otherwise.
+      if (docMode === "quotation" && !customer && rows.length === 0) {
+        setDocMode("invoice", null);
+        newTransaction();
+      } else if (docMode === "quotation") {
+        status("Still editing " + (openQuote ? openQuote.quote_no : "a quotation") +
+               " — save or abandon it to start a bill.");
+      }
       // A sale or a credit note moves stock, so what was low a minute ago may not be.
       refreshLowStockBadge();
     } else if (name === "analytics") {
@@ -740,6 +830,7 @@
     if (!attached) {
       $("customer-line").innerHTML = "";
       $("customer-outstanding").hidden = true;
+      refreshBillingSummaries();
       return;
     }
 
@@ -754,6 +845,60 @@
       "</span>" +
       ' <span class="text-fg-tertiary">· ' + escapeHtml(customer.mobile) +
       " · place of supply " + escapeHtml(customer.place_of_supply) + "</span>";
+
+    refreshBillingSummaries();
+  }
+
+  /**
+   * The four lines the billing sections show while they are folded.
+   *
+   * Written from the same state the sections themselves render from, in one function, so
+   * a summary cannot drift from the thing it is summarising. Called after anything that
+   * changes a bill; cheap enough that working out when not to would cost more than doing
+   * it.
+   *
+   * The item count and the figure come from `lastQuote`, which is core's answer, not a
+   * total added up here. A summary is still a number somebody might read off the screen.
+   */
+  function refreshBillingSummaries() {
+    sectionSummary(
+      "customer",
+      customer
+        ? customer.name + (activeList ? " · " + activeList.name : "")
+        : "Walk-in — no customer attached"
+    );
+
+    // Lines and units, not money. The Grand Total strip is three inches below this one,
+    // and two figures that differ by the tax on them is a question nobody needs asked.
+    var count = rows.length;
+    var units = rows.reduce(function (sum, row) { return sum + (row.qty || 0); }, 0);
+    sectionSummary(
+      "items",
+      count === 0
+        ? "Nothing added yet"
+        : count + (count === 1 ? " line · " : " lines · ") +
+            countOf(units) + (units === 1 ? " unit" : " units")
+    );
+
+    sectionSummary("payment", paymentLabel(selectedPayment()));
+
+    // What the discount actually came to, not what was typed into the box: a 10% that
+    // core resolved to ₹123.00 is more use than "10".
+    var amount = lastQuote ? lastQuote.discount_amount : 0;
+    sectionSummary(
+      "discount",
+      invoiceDiscount.type === "none" && amount <= 0.005
+        ? "No discount"
+        : (invoiceDiscount.type === "percentage" ? money(invoiceDiscount.value) + "% · " : "") +
+            "−" + rupees(amount)
+    );
+  }
+
+  /** The payment radio's own wording, so the summary and the control cannot disagree. */
+  function paymentLabel(value) {
+    var radio = document.querySelector('input[name="payment"][value="' + value + '"]');
+    var label = radio ? radio.closest("label") : null;
+    return label ? label.textContent.trim() : value;
   }
 
   /**
@@ -1362,6 +1507,13 @@
       ? (quote.intra_state ? "Intra-state" : "Inter-state") +
         " · " + quote.home_state + " → " + customer.place_of_supply
       : "No customer — totals assume intra-state " + quote.home_state;
+
+    refreshBillingSummaries();
+
+    // A discount that is actually on the bill opens its own section. Folded-by-default is
+    // right for the four bills in five that carry none; it would be wrong for the fifth,
+    // where the control somebody is about to argue over would be behind a chevron.
+    if (invoiceDiscount.type !== "none") setSection("discount", true);
   }
 
   /**
@@ -2735,6 +2887,7 @@
       radio.checked = radio.value === value;
     });
     $("upi-box").hidden = value !== "upi";
+    refreshBillingSummaries();
   }
 
   Array.prototype.forEach.call(document.querySelectorAll('input[name="payment"]'), function (radio) {
@@ -2742,6 +2895,7 @@
       // UPI is the only one that needs anything on screen; the box is a placeholder
       // until QR generation lands.
       $("upi-box").hidden = radio.value !== "upi";
+      refreshBillingSummaries();
       status("Payment: " + radio.value.toUpperCase());
     });
   });
@@ -2782,6 +2936,11 @@
       : "New Transaction";
     $("quote-fields").hidden = !quoting;
     $("quote-abandon").hidden = !quoting;
+
+    // A quotation has no payment. Nothing has been settled, and how it will be is asked
+    // at conversion, which is when money is actually involved — so the section goes
+    // rather than standing there claiming "Cash".
+    $("payment-section").hidden = quoting;
     $("quote-save").hidden = !quoting || !editable;
     $("print-lock").hidden = quoting;
     var convertible = quoting && openQuote &&
@@ -3291,6 +3450,25 @@
 
   /* ----------------------------------------------------------------------- about */
 
+  /**
+   * What each folded Settings block says about itself.
+   *
+   * The point of folding a settings page is that six heads beat three screens of
+   * scrolling — but only if the heads carry the answer. Somebody checking the discount
+   * ceiling should read it without opening anything.
+   */
+  function refreshSettingsSummaries() {
+    if (user) {
+      sectionSummary("settings-account", user.username + " · " + user.role);
+    }
+    sectionSummary("settings-discount", money(discountLimitPct) + "% at the counter");
+    sectionSummary("settings-scanner", scanGapMs + " ms keystroke gap");
+    sectionSummary(
+      "settings-pricelists",
+      priceLists.length + (priceLists.length === 1 ? " list" : " lists")
+    );
+  }
+
   /** Everything here is read from the running build; nothing is duplicated in the UI. */
   function refreshAbout() {
     if (!invoke || !user) return;
@@ -3303,6 +3481,7 @@
     setMsg("sc-msg", "", false);
     $("sc-value").value = scanGapMs;
     $("sc-test").value = "";
+    refreshSettingsSummaries();
     $("sc-test-result").textContent = "Nothing scanned yet.";
     $("sc-test-result").className = "text-sm text-fg-secondary";
     setMsg("demo-msg", "", false);
@@ -3317,6 +3496,7 @@
         // the shell ever stops carrying that element.
         var sideApp = $("side-app");
         if (sideApp) sideApp.textContent = info.name + " " + info.version;
+        sectionSummary("settings-about", info.name + " " + info.version);
 
         rowList($("about-rows"), [
           ["Username", user.username],
@@ -4058,6 +4238,10 @@
     // Drawn empty first so the form is never showing the previous item's prices while
     // this one's are still in flight.
     renderItemPrices(existing ? existing.rate : null, []);
+    sectionSummary(
+      "item-pricing",
+      existing ? "Base rate " + rupees(existing.rate) : "Leave a list blank to bill it at the base rate"
+    );
     if (existing && invoke) {
       invoke("item_prices", { itemId: existing.id })
         .then(function (rowsForItem) {
@@ -4143,6 +4327,10 @@
   /** Shows the quantity and reorder boxes only when the item is actually counted. */
   function showStockFields(on) {
     $("it-stock-fields").hidden = !on;
+    // The fold's own line. "Not tracked" is the honest answer for a licence or a delivery
+    // charge, and it is the one somebody scanning a folded form needs to read.
+    var now = $("it-stock-now").textContent;
+    sectionSummary("item-stock", on ? "Tracked · " + now + " in stock" : "Not tracked");
   }
 
   /** Whether the signed-in user may correct a count or record a purchase. */
