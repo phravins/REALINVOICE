@@ -79,6 +79,122 @@
   /** What the attached customer already owes, for the badge and the credit-limit check. */
   var customerBalance = 0;
 
+  /* --------------------------------------------------------------- scanner input */
+
+  /**
+   * The largest average gap between keystrokes, in milliseconds, that still reads as a
+   * barcode scan rather than as typing.
+   *
+   * Refreshed from core at sign-in and whenever an owner changes it. The 50 here is only
+   * what the detector uses in the moment between the screen appearing and that answer
+   * coming back; core owns the real value.
+   */
+  var scanGapMs = 50;
+
+  /**
+   * The fewest characters a burst must carry before it can be called a scan.
+   *
+   * Real barcodes are eight digits and up. Requiring a few characters keeps a fast
+   * two-letter code followed by Enter from being read as a scan, and costs nothing:
+   * nobody scans a three-character barcode.
+   */
+  var SCAN_MIN_LENGTH = 4;
+
+  /** A pause this long ends a burst. Two scans in a row are two bursts, not one. */
+  var SCAN_BURST_GAP_MS = 1000;
+
+  /**
+   * Watches one input for keyboard-wedge scanner bursts.
+   *
+   * A wedge scanner is a keyboard as far as the browser is concerned: it types the
+   * barcode and presses Enter. Nothing in the event says which device sent it, so the
+   * only thing left to read is the timing — a scanner puts characters down a few
+   * milliseconds apart, a person a hundred and fifty or more. The two populations do not
+   * overlap, which is what makes this workable at all.
+   *
+   * It is deliberately biased towards *missing* a scan. A burst that is not recognised
+   * falls through to the search list the cashier was already using, which costs one
+   * click. A burst wrongly called a scan puts an item on a bill nobody asked for, and
+   * that goes out of the shop with a customer. So every doubt resolves to "typing":
+   *
+   *   * the average gap is used rather than the largest, so one scheduling hiccup in the
+   *     middle of an otherwise instant burst does not disqualify it — but the average of
+   *     a human's gaps is nowhere near the threshold either way;
+   *   * any editing key at all — a backspace, a delete, an arrow — abandons the burst,
+   *     because a scanner never corrects itself. Somebody who backspaces is typing;
+   *   * a pause resets it, as does leaving the box or pressing Escape;
+   *   * a paste produces no per-character keystrokes, so it is left as typing.
+   *
+   * `onScan` is called with the trimmed text, and the Enter is swallowed. Anything not
+   * recognised is left completely alone — the input behaves exactly as it did before.
+   */
+  function watchForScans(input, onScan) {
+    var times = [];
+    var edited = false;
+
+    function reset() {
+      times = [];
+      edited = false;
+    }
+
+    input.addEventListener("focus", reset);
+    input.addEventListener("blur", reset);
+
+    input.addEventListener("keydown", function (event) {
+      // A modifier means a shortcut, not a barcode.
+      if (event.ctrlKey || event.metaKey || event.altKey) return reset();
+
+      if (event.key === "Enter") {
+        var text = input.value.trim();
+        var scanned =
+          !edited &&
+          text.length >= SCAN_MIN_LENGTH &&
+          // Every character in the box has to have been typed here. A burst that
+          // started before the box was cleared, or text that arrived by paste, is not
+          // something this detector can vouch for.
+          times.length === input.value.length &&
+          averageGap(times) <= scanGapMs;
+        reset();
+        if (!scanned) return;
+        event.preventDefault();
+        onScan(text);
+        return;
+      }
+
+      // A scanner emits the code and Enter, nothing else. Correcting or moving the caret
+      // is a person at a keyboard, so the burst stops being a candidate.
+      if (
+        event.key === "Backspace" ||
+        event.key === "Delete" ||
+        event.key.indexOf("Arrow") === 0 ||
+        event.key === "Home" ||
+        event.key === "End"
+      ) {
+        edited = true;
+        times = [];
+        return;
+      }
+
+      if (event.key === "Escape" || event.key === "Tab") return reset();
+
+      // Printable characters only: Shift, CapsLock and friends carry no timing of their
+      // own and would otherwise show up as two keystrokes zero milliseconds apart.
+      if (event.key.length !== 1) return;
+
+      var now = Date.now();
+      if (times.length && now - times[times.length - 1] > SCAN_BURST_GAP_MS) reset();
+      times.push(now);
+    });
+
+    return { reset: reset };
+  }
+
+  /** The mean interval between keystrokes, or Infinity when there are too few to tell. */
+  function averageGap(times) {
+    if (times.length < 2) return Infinity;
+    return (times[times.length - 1] - times[0]) / (times.length - 1);
+  }
+
   function listName(id) {
     var match = priceLists.filter(function (l) { return l.id === id; })[0];
     return match ? match.name : "";
@@ -912,6 +1028,7 @@
     $("item-picker").hidden = false;
     $("item-query").value = "";
     closeOneOff();
+    clearScanMiss();
     runItemSearch("");
     $("item-query").focus();
   }
@@ -919,7 +1036,17 @@
   function closePicker() {
     $("item-picker").hidden = true;
     closeOneOff();
+    clearScanMiss();
   }
+
+  /**
+   * Guards against an older search landing after a newer one — or after a scan.
+   *
+   * A scanner fires an input event per character, so a burst leaves a search for the
+   * whole barcode in flight behind it. Without this, that search lands a moment after the
+   * scan and paints "no catalogue item matches" over the answer the scan already gave.
+   */
+  var pickerSeq = 0;
 
   function runItemSearch(query) {
     var list = $("picker-results");
@@ -929,11 +1056,13 @@
       return;
     }
 
+    var seq = (pickerSeq += 1);
     invoke("search_item", {
       query: query,
       priceListId: activeList ? activeList.id : null,
     })
       .then(function (items) {
+        if (seq !== pickerSeq) return;
         // The offer is only ever the way out of an empty result. Showing it alongside
         // matches would invite a duplicate one-off of something already in stock.
         offerOneOff(items.length === 0 ? query.trim() : "");
@@ -973,6 +1102,7 @@
         list.dataset.items = JSON.stringify(items);
       })
       .catch(function (err) {
+        if (seq !== pickerSeq) return;
         list.innerHTML =
           '<li class="px-3 py-2 text-sm text-error">' + escapeHtml(errText(err)) + "</li>";
       });
@@ -990,7 +1120,7 @@
    */
   function offerOneOff(text) {
     var offer = $("oneoff-offer");
-    if (!text || !$("oneoff-form").hidden) {
+    if (!text || !$("oneoff-form").hidden || !$("scan-miss").hidden) {
       offer.hidden = true;
       return;
     }
@@ -1067,10 +1197,116 @@
     $("item-query").focus();
   });
 
+  /* -------------------------------------------------------------- scan to bill */
+
+  /** The barcode the picker last failed to find, for the "add as new item" shortcut. */
+  var missedBarcode = "";
+
+  function clearScanMiss() {
+    $("scan-miss").hidden = true;
+    missedBarcode = "";
+  }
+
+  /**
+   * A barcode that matched nothing.
+   *
+   * The way out is a catalogue item rather than the one-off offer sitting below: a
+   * barcode is printed on a packet by whoever made it, which means the shop will see the
+   * same product again. A one-off exists for a single bill and would have to be re-typed
+   * next time.
+   */
+  function showScanMiss(code) {
+    missedBarcode = code;
+    // The scan's answer replaces the list rather than sitting under it. The characters a
+    // scanner types run through the search box on their way past, so without this the
+    // barcode is reported missing twice — once as a failed search, once as a failed scan.
+    $("picker-results").innerHTML = "";
+    $("scan-miss-text").textContent = "No item found for barcode " + code + ".";
+    $("scan-miss").hidden = false;
+    $("oneoff-offer").hidden = true;
+  }
+
+  /**
+   * Handles one scanned barcode on the billing screen.
+   *
+   * Straight onto the bill when it matches — no list, no second click. The scanner
+   * already made an unambiguous choice, and asking the cashier to confirm it is the
+   * queue-lengthening step this whole feature exists to remove.
+   */
+  function scanToBill(code) {
+    if (!invoke) return bridgeMissing("scan_item");
+    clearScanMiss();
+    $("item-query").value = "";
+    // Abandons the search the burst's own keystrokes started. It was a search for the
+    // barcode, which is not what the box is for and would land on top of this answer.
+    pickerSeq += 1;
+
+    invoke("scan_item", {
+      barcode: code,
+      priceListId: activeList ? activeList.id : null,
+    })
+      .then(function (priced) {
+        if (!priced) {
+          showScanMiss(code);
+          return;
+        }
+        bumpOrAddScanned(priced);
+        // Left open and empty, because scanning rarely happens once: the next unit can
+        // go over the glass without touching the mouse.
+        runItemSearch("");
+        $("item-query").focus();
+      })
+      .catch(function (err) {
+        status("scan_item failed: " + errText(err));
+      });
+  }
+
+  /**
+   * Adds the scanned item, or puts one more of it on the line that is already there.
+   *
+   * Five units of the same thing scanned one at a time is a line of five, not five lines
+   * of one — that is what the bill would have said if it had been typed. Matched on
+   * `item_id` rather than on the barcode, so the line found is the same item however it
+   * got onto the bill; a one-off is never matched, since it has no catalogue identity to
+   * share.
+   */
+  function bumpOrAddScanned(priced) {
+    var item = priced.item;
+    for (var i = rows.length - 1; i >= 0; i -= 1) {
+      if (!rows[i].custom && rows[i].item_id === item.id) {
+        rows[i].qty = round3(rows[i].qty + 1);
+        renderRows();
+        requote();
+        status("Scanned " + item.item_code + " — quantity now " + rows[i].qty + ".");
+        return;
+      }
+    }
+    addRow(item, priced.rate, priced.from_price_list);
+    status("Scanned " + item.item_code + ".");
+  }
+
+  /** Quantities are stored to three places, same as core rounds them. */
+  function round3(value) {
+    return Math.round(value * 1000) / 1000;
+  }
+
+  watchForScans($("item-query"), scanToBill);
+
+  $("scan-miss-new").addEventListener("click", function () {
+    var code = missedBarcode;
+    closePicker();
+    showPane("inventory");
+    showItemForm(true, null);
+    $("it-barcode").value = code;
+    setMsg("it-msg", "Barcode " + code + " is not in the catalogue yet.", false);
+    $("it-code").focus();
+  });
+
   $("add-item-btn").addEventListener("click", openPicker);
   $("picker-close").addEventListener("click", closePicker);
 
   $("item-query").addEventListener("input", function (event) {
+    clearScanMiss();
     runItemSearch(event.target.value);
   });
 
@@ -2121,6 +2357,7 @@
     // ceiling sits before it can say whether a bill is over it.
     loadPriceLists();
     loadDiscountLimit();
+    loadScanThreshold();
     refreshAbout();
     // The point of the badge is being visible from the billing screen, so it is filled in
     // before any pane is opened rather than when Inventory first is.
@@ -3062,6 +3299,12 @@
     $("demo-data").hidden = user.role !== "owner";
     $("price-lists-section").hidden = user.role !== "owner";
     $("discount-limit-section").hidden = user.role !== "owner";
+    $("scanner-section").hidden = user.role !== "owner";
+    setMsg("sc-msg", "", false);
+    $("sc-value").value = scanGapMs;
+    $("sc-test").value = "";
+    $("sc-test-result").textContent = "Nothing scanned yet.";
+    $("sc-test-result").className = "text-sm text-base-content/60";
     setMsg("demo-msg", "", false);
     setMsg("pl-msg", "", false);
     setMsg("dl-msg", "", false);
@@ -3581,6 +3824,65 @@
       });
   }
 
+  /**
+   * Loads the scanner threshold. Read by everyone, because the billing screen cannot tell
+   * a scan from typing without it; changed only by an owner.
+   */
+  function loadScanThreshold() {
+    if (!invoke) return Promise.resolve();
+    return invoke("scan_threshold_ms")
+      .then(function (ms) {
+        scanGapMs = ms;
+        $("sc-value").value = ms;
+      })
+      .catch(function (err) {
+        status("scan_threshold_ms failed: " + errText(err));
+      });
+  }
+
+  $("sc-save").addEventListener("click", function () {
+    if (!invoke) return bridgeMissing("set_scan_threshold_ms");
+    var ms = parseInt($("sc-value").value, 10);
+    if (!isFinite(ms)) return setMsg("sc-msg", "Enter a number of milliseconds.", true);
+
+    setMsg("sc-msg", "Saving…", false);
+    invoke("set_scan_threshold_ms", { ms: ms })
+      .then(function (saved) {
+        scanGapMs = saved;
+        $("sc-value").value = saved;
+        setMsg("sc-msg", "Bursts under " + saved + " ms apart now count as a scan.", false);
+      })
+      .catch(function (err) {
+        setMsg("sc-msg", errText(err), true);
+      });
+  });
+
+  // The test box. It reports what the detector made of the keystrokes and nothing else —
+  // no lookup, no catalogue, no bill. A shop can hold a packet under a new scanner here
+  // and find out whether the threshold suits it before trusting it at the counter.
+  watchForScans($("sc-test"), function (code) {
+    $("sc-test-result").textContent =
+      "Detected a scan: " + code + " (" + code.length + " characters).";
+    $("sc-test-result").className = "text-sm text-success";
+    $("sc-test").value = "";
+  });
+
+  $("sc-test").addEventListener("keydown", function (event) {
+    // Reached only when the burst was *not* called a scan, because a scan swallows its
+    // own Enter above. Saying so is the useful half of the test: a threshold set too low
+    // shows up here as typing rather than as silence.
+    // `watchForScans` listens first and swallows the Enter of a burst it recognised, so
+    // a prevented event has already been reported as a scan above.
+    if (event.key !== "Enter" || event.defaultPrevented) return;
+    event.preventDefault();
+    var text = $("sc-test").value.trim();
+    if (!text) return;
+    $("sc-test-result").textContent =
+      "Read as typing, not a scan: " + text + ". Raise the gap if a scanner sent this.";
+    $("sc-test-result").className = "text-sm text-warning";
+    $("sc-test").value = "";
+  });
+
   $("dl-save").addEventListener("click", function () {
     if (!invoke) return bridgeMissing("set_discount_approval_threshold");
     var percent = parseFloat($("dl-value").value);
@@ -3728,6 +4030,12 @@
     $("it-desc").value = existing ? existing.description : "";
     $("it-tax").value = existing ? String(existing.tax_rate) : "18";
     $("it-uom").value = existing ? existing.uom : "";
+    // Blank is a real answer here, not a missing one: services and loose goods have no
+    // barcode, and saving blank leaves the column null rather than storing an empty
+    // string that a second blank item would then collide with.
+    $("it-barcode").value = existing && existing.barcode ? existing.barcode : "";
+    $("it-barcode-hint").textContent = "Click here and scan to fill it in";
+    $("it-barcode-hint").className = "text-2xs text-base-content/45";
 
     // Stock. A new item starts untracked: an owner opts each one in.
     var tracked = !!(existing && existing.is_stock_tracked);
@@ -3893,6 +4201,9 @@
         rate: rate,
         tax_rate: parseFloat($("it-tax").value),
         uom: $("it-uom").value.trim(),
+        // Sent as typed; core trims it and turns blank into null, and refuses the save
+        // naming the other item if this barcode is already on one.
+        barcode: $("it-barcode").value.trim() || null,
         is_stock_tracked: $("it-tracked").checked,
         // Blank means no reorder point, which is not a reorder point of zero: zero says
         // "tell me when it is gone", blank says "do not tell me".
@@ -4052,6 +4363,17 @@
     showItemForm(false);
   });
   $("item-form").addEventListener("submit", saveItem);
+
+  // Scanning into the box fills it in rather than saving the item: the barcode is one
+  // field of several, and the Enter a scanner sends would otherwise submit a half-filled
+  // form. The value is already in the box by the time this runs; all it adds is the
+  // confirmation, so the owner can see the scanner was understood.
+  watchForScans($("it-barcode"), function (code) {
+    $("it-barcode").value = code;
+    $("it-barcode-hint").textContent = "Scanned " + code;
+    $("it-barcode-hint").className = "text-2xs text-success";
+    $("it-desc").focus();
+  });
   $("it-filter").addEventListener("input", loadCatalogue);
   $("catalogue-body").addEventListener("click", function (event) {
     var button = event.target.closest("[data-edit]");
@@ -4090,6 +4412,7 @@
 
   /** The catalogue search that feeds the purchase form, same shape as the billing one. */
   function searchPurchaseItems() {
+    $("pu-scan-miss").hidden = true;
     var query = $("pu-search").value.trim();
     if (!invoke || query.length < 1) return hidePurchasePicker();
 
@@ -4133,6 +4456,40 @@
 
   /** What the picker is currently offering, by index. */
   var purchasePicked = {};
+
+  /**
+   * The same scan-to-add behaviour, restocking instead of selling.
+   *
+   * It stops at finding the item. A purchase line still needs the cost that was actually
+   * paid, and no barcode carries that, so the caret lands in the cost box exactly as it
+   * does after a search — the scan skips the looking-up, not the entering.
+   *
+   * An unknown barcode is only reported here. The catalogue is next door in this same
+   * pane, so there is nothing to jump to: the owner closes the form, adds the item, and
+   * comes back.
+   */
+  function scanToPurchase(code) {
+    if (!invoke) return bridgeMissing("scan_item");
+    hidePurchasePicker();
+    $("pu-search").value = "";
+    $("pu-scan-miss").hidden = true;
+
+    invoke("scan_item", { barcode: code })
+      .then(function (priced) {
+        if (!priced) {
+          $("pu-scan-miss").textContent =
+            "No item found for barcode " + code + ". Add it to the catalogue first.";
+          $("pu-scan-miss").hidden = false;
+          return;
+        }
+        addPurchaseLine(priced.item);
+      })
+      .catch(function (err) {
+        setMsg("pu-msg", errText(err), true);
+      });
+  }
+
+  watchForScans($("pu-search"), scanToPurchase);
 
   function addPurchaseLine(item) {
     // The same item twice is a second line rather than a merge: two deliveries of the

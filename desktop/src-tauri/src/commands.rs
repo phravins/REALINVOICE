@@ -665,6 +665,48 @@ pub fn search_item(
     db.search_item_priced(&query, list_id).map_err(|e| e.to_string())
 }
 
+// ---------------------------------------------------------------- barcodes
+
+/// Looks up one exact barcode for the billing and purchase screens.
+///
+/// Separate from [`search_item`] on purpose. A search returns a list because the words a
+/// cashier types are a guess; a scan returns one item or nothing because the scanner read
+/// a specific code off a specific box. Returning `None` is the right answer for an
+/// unknown code — the caller offers to create the item rather than guessing at a near
+/// miss.
+#[tauri::command]
+pub fn scan_item(
+    barcode: String,
+    price_list_id: Option<i64>,
+    state: State<'_, AppState>,
+) -> Result<Option<PricedItem>, String> {
+    require_session(&state)?;
+    let db = state.db();
+    let list_id = match price_list_id {
+        Some(id) => id,
+        None => db.default_price_list().map_err(|e| e.to_string())?.id,
+    };
+    db.find_item_by_barcode_priced(&barcode, list_id).map_err(|e| e.to_string())
+}
+
+/// The keystroke gap, in milliseconds, under which the frontend treats a burst as a scan.
+///
+/// Any signed-in user reads it: the billing screen needs it to tell a scan from typing.
+/// Only an owner changes it.
+#[tauri::command]
+pub fn scan_threshold_ms(state: State<'_, AppState>) -> Result<i64, String> {
+    require_session(&state)?;
+    state.db().scan_threshold_ms().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_scan_threshold_ms(ms: i64, state: State<'_, AppState>) -> Result<i64, String> {
+    require_owner(&state)?;
+    let mut db = state.db();
+    db.set_scan_threshold_ms(ms).map_err(|e| e.to_string())?;
+    db.scan_threshold_ms().map_err(|e| e.to_string())
+}
+
 // ------------------------------------------------------------- price lists
 
 /// Every price list, default first. Open to any signed-in user: a cashier cannot change
@@ -1005,6 +1047,10 @@ pub struct NewItemPayload {
     /// reorder point of zero.
     #[serde(default)]
     pub low_stock_threshold: Option<f64>,
+    /// The manufacturer's code off the packet. Blank for anything that does not carry
+    /// one, which is most of a services catalogue and all loose goods.
+    #[serde(default)]
+    pub barcode: Option<String>,
 }
 
 /// Adds an item, or updates the one that already has that code.
@@ -1033,6 +1079,17 @@ fn check_item(item: &NewItemPayload) -> Result<NewItem, String> {
         return Err("Tax % must be between 0 and 100.".to_string());
     }
 
+    // A barcode that is blank, or all spaces, is no barcode. It has to become `None`
+    // rather than an empty string: two items with no barcode would otherwise both hold
+    // "" and collide on the unique index, so the second one saved would be refused for a
+    // clash that does not exist.
+    let barcode = item.barcode.as_ref().map(|b| b.trim()).filter(|b| !b.is_empty());
+    if let Some(code) = barcode {
+        if code.len() > 64 {
+            return Err("That barcode is too long to have come from a scanner.".to_string());
+        }
+    }
+
     // A reorder point below zero is a typo. Zero itself is meaningful — "tell me when it
     // is gone" — so it is allowed, and only a blank box means "do not tell me".
     let threshold = match item.low_stock_threshold {
@@ -1058,6 +1115,7 @@ fn check_item(item: &NewItemPayload) -> Result<NewItem, String> {
         custom: false,
         is_stock_tracked: item.is_stock_tracked,
         low_stock_threshold: threshold,
+        barcode: barcode.map(str::to_string),
     })
 }
 

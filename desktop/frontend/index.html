@@ -438,6 +438,18 @@
             </div>
             <ul class="max-h-64 overflow-y-auto" id="picker-results"></ul>
 
+            <!-- A scan that matched nothing. Deliberately not the one-off offer below: a
+                 barcode on a packet belongs to something the shop will sell again, so the
+                 way out is a real catalogue item, not a line that exists for one bill. -->
+            <div class="flex flex-col gap-2 rounded-field border border-warning/40 bg-warning/10 p-3"
+                 id="scan-miss" hidden>
+              <p class="text-sm text-base-content" id="scan-miss-text"></p>
+              <button id="scan-miss-new" type="button"
+                      class="inline-flex h-9 w-fit items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+                <span class="hero-plus size-4" aria-hidden="true"></span> Add as new item
+              </button>
+            </div>
+
             <!-- A counter sells things that are not in the catalogue — a repair charge, a
                  loose fitting, a one-time delivery. Offered only when nothing matches, and
                  it goes onto this bill without being added to Inventory. -->
@@ -861,6 +873,16 @@
                 <input id="it-uom" type="text" maxlength="8" placeholder="NOS"
                        class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
               </label>
+              <!-- The manufacturer's code off the packet, not the shop's item code. One
+                   item, one barcode, and leaving it blank is normal: loose goods and
+                   services never carry one. -->
+              <label class="flex flex-col gap-1 text-xs text-base-content/60">Barcode
+                <input id="it-barcode" type="text" autocomplete="off" spellcheck="false"
+                       placeholder="Scan it, or leave blank"
+                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono" />
+                <span class="text-2xs text-base-content/45" id="it-barcode-hint">Click here and
+                  scan to fill it in</span>
+              </label>
             </div>
 
             <!-- The prices, in one place. The single Rate box that used to live in the
@@ -948,7 +970,7 @@
               </div>
               <div class="relative flex flex-col gap-1">
                 <input id="pu-search" type="text" autocomplete="off"
-                       placeholder="Search the catalogue to add a line"
+                       placeholder="Scan a barcode, or search the catalogue to add a line"
                        class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
                 <div id="pu-picker"
                      class="absolute top-full left-0 z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-box border border-base-300 bg-base-100 shadow-lg"
@@ -969,8 +991,10 @@
                   <tbody id="pu-lines"></tbody>
                 </table>
               </div>
+              <p class="rounded-field border border-warning/40 bg-warning/10 p-3 text-sm text-base-content"
+                 id="pu-scan-miss" hidden></p>
               <p class="py-4 text-center text-xs text-base-content/45" id="pu-empty">
-                Nothing added yet — search above to add what arrived</p>
+                Nothing added yet — scan or search above to add what arrived</p>
               <div class="w-full max-w-sm self-end" id="pu-total"></div>
             </div>
 
@@ -1212,6 +1236,42 @@
                 <span class="hero-plus size-4" aria-hidden="true"></span> Add list
               </button>
               <span class="text-xs text-base-content/60" id="pl-msg" aria-live="polite"></span>
+            </div>
+          </section>
+
+          <!-- Owner-only. Scanner models type at different speeds, so where the line
+               between "scanned" and "typed" falls is a setting rather than a constant. -->
+          <section class="mt-6 flex flex-col gap-3" id="scanner-section" hidden>
+            <header>
+              <h2 class="text-lg font-semibold tracking-tight">Barcode Scanner</h2>
+              <p class="mt-1 max-w-prose text-sm text-base-content/60">A barcode scanner
+                types like a keyboard, only far faster. The console calls a burst of
+                keystrokes a scan when they arrive closer together than this, on average,
+                and end with Enter. Lower it if ordinary typing is being mistaken for a
+                scan; raise it if a slow scanner is not being recognised.</p>
+            </header>
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="flex w-48 flex-col gap-1 text-xs text-base-content/60">
+                Keystroke gap (ms)
+                <input id="sc-value" type="number" min="5" max="500" step="5"
+                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 text-right font-mono tabular-nums" />
+              </label>
+              <button id="sc-save" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save threshold</button>
+              <span class="text-xs text-base-content/60" id="sc-msg" aria-live="polite"></span>
+            </div>
+
+            <!-- Nothing here touches the catalogue or a bill. It reports what the
+                 detector made of the keystrokes, so a shop can check its own scanner
+                 before trusting it at the counter. -->
+            <div class="flex flex-col gap-2 rounded-field border border-base-300 bg-base-200/60 p-3">
+              <label class="flex flex-col gap-1 text-xs text-base-content/60">
+                Scan a barcode here to test detection
+                <input id="sc-test" type="text" autocomplete="off" spellcheck="false"
+                       placeholder="Scan into this box — nothing is saved"
+                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+              </label>
+              <p class="text-sm text-base-content/60" id="sc-test-result" aria-live="polite">
+                Nothing scanned yet.</p>
             </div>
           </section>
 
