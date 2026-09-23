@@ -97,6 +97,7 @@ fn sync_queue_picks_up_the_invoice_and_every_line() {
             uom: "NOS".into(),
             is_stock_tracked: false,
             low_stock_threshold: None,
+            barcode: None,
             custom: false,
         })
         .unwrap();
@@ -1190,6 +1191,7 @@ fn adding_an_item_puts_it_in_the_catalogue_and_the_sync_queue() {
             uom: "NOS".into(),
             is_stock_tracked: false,
             low_stock_threshold: None,
+            barcode: None,
             custom: false,
         })
         .unwrap();
@@ -2337,6 +2339,7 @@ fn clearing_demo_data_twice_is_harmless_and_spares_real_rows() {
             uom: "NOS".into(),
             is_stock_tracked: false,
             low_stock_threshold: None,
+            barcode: None,
             custom: false,
         })
         .unwrap();
@@ -2919,6 +2922,7 @@ fn a_discounted_invoice_is_unchanged_by_a_later_price_change() {
         custom: false,
         is_stock_tracked: false,
         low_stock_threshold: None,
+        barcode: None,
     })
     .unwrap();
     db.set_customer_price_list(buyer.id, Some(wholesale.id)).unwrap();

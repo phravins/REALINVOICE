@@ -1046,6 +1046,7 @@ fn item_payload(rate: f64, tax_rate: f64, uom: &str) -> NewItemPayload {
         uom: uom.into(),
         is_stock_tracked: false,
         low_stock_threshold: None,
+        barcode: None,
     }
 }
 
@@ -2014,6 +2015,7 @@ fn the_item_form_can_turn_stock_tracking_on_and_set_a_reorder_point() {
         uom: "BAG".into(),
         is_stock_tracked: true,
         low_stock_threshold: Some(40.0),
+        barcode: None,
     })
     .expect("valid");
 
@@ -2049,6 +2051,7 @@ fn stock_item_payload(tracked: bool, threshold: Option<f64>) -> NewItemPayload {
         uom: "BAG".into(),
         is_stock_tracked: tracked,
         low_stock_threshold: threshold,
+        barcode: None,
     }
 }
 
@@ -2139,4 +2142,29 @@ fn a_quotation_may_arrive_with_no_customer() {
     let new =
         NewQuotation::from(NewQuotationPayload { customer_id: None, ..quotation_payload(None) });
     assert_eq!(new.customer_id, None, "a walk-in can be quoted before being named");
+}
+
+#[test]
+fn a_barcode_from_the_item_form_reaches_core_and_a_blank_one_does_not() {
+    let scanned = check_item(&NewItemPayload {
+        barcode: Some("  8901234500024  ".into()),
+        ..item_payload(100.0, 18.0, "NOS")
+    })
+    .expect("valid");
+    assert_eq!(scanned.barcode.as_deref(), Some("8901234500024"), "trimmed, not mangled");
+
+    // Blank has to arrive as `None` rather than as "". The index is unique when set, so
+    // an empty string would be a value two barcode-less items could collide on.
+    for blank in [None, Some(String::new()), Some("   ".into())] {
+        let item =
+            check_item(&NewItemPayload { barcode: blank, ..item_payload(100.0, 18.0, "NOS") })
+                .expect("valid");
+        assert_eq!(item.barcode, None);
+    }
+
+    let too_long = check_item(&NewItemPayload {
+        barcode: Some("8".repeat(65)),
+        ..item_payload(100.0, 18.0, "NOS")
+    });
+    assert!(too_long.is_err(), "nothing a scanner emits is that long");
 }

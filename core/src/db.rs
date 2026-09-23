@@ -26,7 +26,7 @@ const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst
 /// [`INVOICE_COLUMNS`] exists: the stock columns were added to four queries at once, and
 /// the fifth one somebody writes next year has to get them for free.
 const ITEM_COLUMNS: &str = "id, item_code, description, rate, tax_rate, uom, custom,
-     is_stock_tracked, stock_quantity, low_stock_threshold";
+     is_stock_tracked, stock_quantity, low_stock_threshold, barcode";
 
 /// Every column of `quotations`, aliased `q.` so one const serves both the single read
 /// and the list query that joins the customer on.
@@ -913,6 +913,31 @@ impl Db {
         // tracking off and on again does not lose the setting.
         let low_stock_threshold = if new.custom { None } else { new.low_stock_threshold };
 
+        // A blank box means "no barcode", not an empty one: the unique index treats every
+        // NULL as distinct, and every item with `''` as the same.
+        let barcode = new.barcode.as_ref().map(|b| b.trim()).filter(|b| !b.is_empty());
+
+        // Checked here so the message can name the item somebody has to go and look at.
+        // The unique index would refuse this anyway, but it would refuse it as
+        // "UNIQUE constraint failed: items.barcode", which tells a shopkeeper nothing
+        // about which shelf the other one is on.
+        if let Some(code_text) = barcode {
+            let clash: Option<String> = self
+                .conn
+                .query_row(
+                    "SELECT item_code FROM items
+                      WHERE barcode = ?1 AND item_code <> ?2",
+                    params![code_text, code],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            if let Some(other) = clash {
+                return Err(CoreError::Invalid(format!(
+                    "barcode {code_text} is already on {other}"
+                )));
+            }
+        }
+
         let tx = self.conn.transaction()?;
 
         let (id, op) = match existing {
@@ -920,8 +945,8 @@ impl Db {
                 tx.execute(
                     "UPDATE items SET description = ?1, rate = ?2, tax_rate = ?3, uom = ?4,
                                      custom = ?5, is_stock_tracked = ?6, stock_quantity = ?7,
-                                     low_stock_threshold = ?8
-                      WHERE id = ?9",
+                                     low_stock_threshold = ?8, barcode = ?9
+                      WHERE id = ?10",
                     params![
                         new.description,
                         new.rate,
@@ -931,6 +956,7 @@ impl Db {
                         tracked,
                         stock_quantity,
                         low_stock_threshold,
+                        barcode,
                         id,
                     ],
                 )?;
@@ -939,8 +965,9 @@ impl Db {
             None => {
                 tx.execute(
                     "INSERT INTO items (item_code, description, rate, tax_rate, uom, custom,
-                                        is_stock_tracked, stock_quantity, low_stock_threshold)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                                        is_stock_tracked, stock_quantity, low_stock_threshold,
+                                        barcode)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
                     params![
                         code,
                         new.description,
@@ -951,6 +978,7 @@ impl Db {
                         tracked,
                         stock_quantity,
                         low_stock_threshold,
+                        barcode,
                     ],
                 )?;
                 (tx.last_insert_rowid(), SyncOp::Insert)
@@ -968,6 +996,7 @@ impl Db {
             is_stock_tracked: tracked,
             stock_quantity,
             low_stock_threshold,
+            barcode: barcode.map(|b| b.to_string()),
         };
         enqueue(&tx, "items", item.id, op, &item)?;
         tx.commit()?;
@@ -1078,6 +1107,9 @@ impl Db {
             custom: true,
             is_stock_tracked: false,
             low_stock_threshold: None,
+            // A one-off is typed at the counter for one bill. There is nothing printed
+            // on it to scan.
+            barcode: None,
         })
     }
 
@@ -3952,6 +3984,79 @@ impl Db {
         self.set_setting(Self::DISCOUNT_APPROVAL_KEY, &percent.to_string())
     }
 
+    // ----------------------------------------------------------------- barcodes
+
+    /// Settings key for the scanner detection threshold, in milliseconds.
+    pub const SCAN_THRESHOLD_KEY: &'static str = "barcode_scan_gap_ms";
+
+    /// The largest average gap between keystrokes that still counts as a scan.
+    ///
+    /// A keyboard-wedge scanner types a whole barcode in a few milliseconds a character;
+    /// a person types at a hundred and up. Fifty sits in the empty space between the two
+    /// populations. It is a setting because scanner models differ, and a shop that buys a
+    /// slow one should be able to use it without a new build.
+    pub fn scan_threshold_ms(&self) -> Result<i64> {
+        Ok(self
+            .get_setting(Self::SCAN_THRESHOLD_KEY)?
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .filter(|v| (5..=500).contains(v))
+            .unwrap_or(DEFAULT_SCAN_THRESHOLD_MS))
+    }
+
+    pub fn set_scan_threshold_ms(&mut self, ms: i64) -> Result<()> {
+        if !(5..=500).contains(&ms) {
+            return Err(CoreError::Invalid(
+                "the scanner threshold must be between 5 and 500 milliseconds".into(),
+            ));
+        }
+        self.set_setting(Self::SCAN_THRESHOLD_KEY, &ms.to_string())
+    }
+
+    /// The item carrying this exact barcode, if any.
+    ///
+    /// Exact match, deliberately — no `LIKE`, no trimming of leading zeros, no fuzzy
+    /// fallback. A scan is not a search: the scanner read a specific code off a specific
+    /// product, and the only honest answers are "this item" or "nothing". Guessing at a
+    /// near miss would put the wrong thing on a bill, which is worse than saying no.
+    ///
+    /// Custom one-off items are excluded. They are created per bill and never carry a
+    /// barcode, so one matching here would mean something has gone wrong upstream.
+    pub fn find_item_by_barcode(&self, barcode: &str) -> Result<Option<Item>> {
+        let code = barcode.trim();
+        if code.is_empty() {
+            return Ok(None);
+        }
+        Ok(self
+            .conn
+            .query_row(
+                &format!("SELECT {ITEM_COLUMNS} FROM items WHERE barcode = ?1 AND custom = 0"),
+                [code],
+                item_from_row,
+            )
+            .optional()?)
+    }
+
+    /// [`Db::find_item_by_barcode`] with the rate already resolved for one price list.
+    ///
+    /// A scan puts a line on the bill without the cashier ever seeing the picker, so the
+    /// rate has to come from the same place the picker's would have. Reading the base
+    /// rate here instead would quietly bill a customer off their own price list.
+    pub fn find_item_by_barcode_priced(
+        &self,
+        barcode: &str,
+        price_list_id: i64,
+    ) -> Result<Option<PricedItem>> {
+        let Some(item) = self.find_item_by_barcode(barcode)? else {
+            return Ok(None);
+        };
+        let resolved = self.resolve_rate(item.id, price_list_id)?;
+        Ok(Some(PricedItem {
+            item,
+            rate: resolved.rate,
+            from_price_list: resolved.from_price_list,
+        }))
+    }
+
     // ------------------------------------------------------------------ analytics
 
     /// Everything billed in `range`, added up by SQLite.
@@ -4190,6 +4295,9 @@ impl Db {
 /// rounding artefact the person on the screen cannot see.
 const QTY_EPSILON: f64 = 1e-9;
 
+/// The scanner threshold a shop gets before anybody changes it, in milliseconds.
+const DEFAULT_SCAN_THRESHOLD_MS: i64 = 50;
+
 /// Quantities to three decimals.
 ///
 /// Not [`gst::round_money`]: this is not money, and a shop that sells cable by the metre
@@ -4397,6 +4505,7 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Item> {
         is_stock_tracked: row.get::<_, i64>(7)? != 0,
         stock_quantity: row.get(8)?,
         low_stock_threshold: row.get(9)?,
+        barcode: row.get(10)?,
     })
 }
 

@@ -38,6 +38,17 @@
     });
   }
 
+  /**
+   * A quantity as a count rather than as money.
+   *
+   * `money` would write a single unit as "1.00", which reads as a price. Three decimals
+   * are kept where they are actually used — half a kilo of nails is 0.5 — and dropped
+   * where they are not.
+   */
+  function countOf(value) {
+    return String(Math.round(value * 1000) / 1000);
+  }
+
   function rupees(value) {
     return "₹" + money(value);
   }
@@ -78,6 +89,122 @@
 
   /** What the attached customer already owes, for the badge and the credit-limit check. */
   var customerBalance = 0;
+
+  /* --------------------------------------------------------------- scanner input */
+
+  /**
+   * The largest average gap between keystrokes, in milliseconds, that still reads as a
+   * barcode scan rather than as typing.
+   *
+   * Refreshed from core at sign-in and whenever an owner changes it. The 50 here is only
+   * what the detector uses in the moment between the screen appearing and that answer
+   * coming back; core owns the real value.
+   */
+  var scanGapMs = 50;
+
+  /**
+   * The fewest characters a burst must carry before it can be called a scan.
+   *
+   * Real barcodes are eight digits and up. Requiring a few characters keeps a fast
+   * two-letter code followed by Enter from being read as a scan, and costs nothing:
+   * nobody scans a three-character barcode.
+   */
+  var SCAN_MIN_LENGTH = 4;
+
+  /** A pause this long ends a burst. Two scans in a row are two bursts, not one. */
+  var SCAN_BURST_GAP_MS = 1000;
+
+  /**
+   * Watches one input for keyboard-wedge scanner bursts.
+   *
+   * A wedge scanner is a keyboard as far as the browser is concerned: it types the
+   * barcode and presses Enter. Nothing in the event says which device sent it, so the
+   * only thing left to read is the timing — a scanner puts characters down a few
+   * milliseconds apart, a person a hundred and fifty or more. The two populations do not
+   * overlap, which is what makes this workable at all.
+   *
+   * It is deliberately biased towards *missing* a scan. A burst that is not recognised
+   * falls through to the search list the cashier was already using, which costs one
+   * click. A burst wrongly called a scan puts an item on a bill nobody asked for, and
+   * that goes out of the shop with a customer. So every doubt resolves to "typing":
+   *
+   *   * the average gap is used rather than the largest, so one scheduling hiccup in the
+   *     middle of an otherwise instant burst does not disqualify it — but the average of
+   *     a human's gaps is nowhere near the threshold either way;
+   *   * any editing key at all — a backspace, a delete, an arrow — abandons the burst,
+   *     because a scanner never corrects itself. Somebody who backspaces is typing;
+   *   * a pause resets it, as does leaving the box or pressing Escape;
+   *   * a paste produces no per-character keystrokes, so it is left as typing.
+   *
+   * `onScan` is called with the trimmed text, and the Enter is swallowed. Anything not
+   * recognised is left completely alone — the input behaves exactly as it did before.
+   */
+  function watchForScans(input, onScan) {
+    var times = [];
+    var edited = false;
+
+    function reset() {
+      times = [];
+      edited = false;
+    }
+
+    input.addEventListener("focus", reset);
+    input.addEventListener("blur", reset);
+
+    input.addEventListener("keydown", function (event) {
+      // A modifier means a shortcut, not a barcode.
+      if (event.ctrlKey || event.metaKey || event.altKey) return reset();
+
+      if (event.key === "Enter") {
+        var text = input.value.trim();
+        var scanned =
+          !edited &&
+          text.length >= SCAN_MIN_LENGTH &&
+          // Every character in the box has to have been typed here. A burst that
+          // started before the box was cleared, or text that arrived by paste, is not
+          // something this detector can vouch for.
+          times.length === input.value.length &&
+          averageGap(times) <= scanGapMs;
+        reset();
+        if (!scanned) return;
+        event.preventDefault();
+        onScan(text);
+        return;
+      }
+
+      // A scanner emits the code and Enter, nothing else. Correcting or moving the caret
+      // is a person at a keyboard, so the burst stops being a candidate.
+      if (
+        event.key === "Backspace" ||
+        event.key === "Delete" ||
+        event.key.indexOf("Arrow") === 0 ||
+        event.key === "Home" ||
+        event.key === "End"
+      ) {
+        edited = true;
+        times = [];
+        return;
+      }
+
+      if (event.key === "Escape" || event.key === "Tab") return reset();
+
+      // Printable characters only: Shift, CapsLock and friends carry no timing of their
+      // own and would otherwise show up as two keystrokes zero milliseconds apart.
+      if (event.key.length !== 1) return;
+
+      var now = Date.now();
+      if (times.length && now - times[times.length - 1] > SCAN_BURST_GAP_MS) reset();
+      times.push(now);
+    });
+
+    return { reset: reset };
+  }
+
+  /** The mean interval between keystrokes, or Infinity when there are too few to tell. */
+  function averageGap(times) {
+    if (times.length < 2) return Infinity;
+    return (times[times.length - 1] - times[0]) / (times.length - 1);
+  }
 
   function listName(id) {
     var match = priceLists.filter(function (l) { return l.id === id; })[0];
@@ -140,7 +267,7 @@
         (taxable
           ? 'mt-1 border-t border-base-300 py-1 pt-2"><dt class="text-sm font-medium">'
           : 'py-1"><dt class="text-sm ' +
-            (discount ? "text-error" : "text-base-content/60") + '">') +
+            (discount ? "text-error" : "text-fg-secondary") + '">') +
         label +
         '</dt><dd class="font-mono text-sm tabular-nums' +
         (discount ? ' text-error">−' : '">') +
@@ -171,7 +298,7 @@
       'justify-between gap-4 border-t-2 border-base-content/15 py-2 text-left ' +
       'transition-colors hover:bg-base-200/60" aria-expanded="' + open + '">' +
       '<span class="flex items-baseline gap-2 text-base font-semibold">Grand Total' +
-      '<span class="hero-chevron-down size-4 shrink-0 self-center text-base-content/45 ' +
+      '<span class="hero-chevron-down size-4 shrink-0 self-center text-fg-tertiary ' +
       'transition-transform' + (open ? " rotate-180" : "") + '" aria-hidden="true"></span>' +
       (discounted && !open
         ? '<span class="text-2xs font-normal text-error">' + rupees(t.discount_amount) +
@@ -184,25 +311,151 @@
   }
 
   /**
-   * One listener for every totals block on every page, present and future.
+   * One listener for every fold on every page, present and future.
    *
-   * Delegated from the document because these blocks are rewritten constantly and live
-   * on five different screens; a listener per render would leak one per keystroke.
+   * Delegated from the document because the totals blocks are rewritten constantly and
+   * live on five different screens; a listener per render would leak one per keystroke.
+   * The foldable sections are static markup and could have had their own, but there is no
+   * reason for two mechanisms: a fold is a button and the element after it, everywhere.
+   *
+   * The two differ only in how the chevron is drawn. A totals strip rotates a utility
+   * class because its markup is built in JavaScript; a section leaves it to CSS, which
+   * reads the aria-expanded the button has to carry anyway.
    */
   document.addEventListener("click", function (event) {
-    var toggle = event.target.closest("[data-totals-toggle]");
+    var toggle = event.target.closest("[data-totals-toggle], [data-section-toggle]");
     if (!toggle) return;
 
-    var block = toggle.parentElement;
     var panel = toggle.nextElementSibling;
     if (!panel) return;
 
-    var open = panel.hidden;
-    panel.hidden = !open;
+    var key = toggle.getAttribute("data-section-toggle");
+    var open = key ? panel.classList.contains("is-shut") : panel.hidden;
+
+    if (key) {
+      foldTo(panel, open);
+    } else {
+      panel.hidden = !open;
+    }
     toggle.setAttribute("aria-expanded", String(open));
-    toggle.querySelector(".hero-chevron-down").classList.toggle("rotate-180", open);
-    if (block && block.id) openTotals[block.id] = open;
+
+    var spun = toggle.querySelector(".hero-chevron-down");
+    if (spun && toggle.hasAttribute("data-totals-toggle")) {
+      spun.classList.toggle("rotate-180", open);
+    }
+
+    // Remembered for the session, so a cashier who folds the discount away does not have
+    // it back on the next bill. Keyed by the section's own name where it has one, and by
+    // the block's id for the totals strips, which is what they already used.
+    if (key) {
+      openSections[key] = open;
+    } else if (toggle.parentElement && toggle.parentElement.id) {
+      openTotals[toggle.parentElement.id] = open;
+    }
   });
+
+  /**
+   * Opens or shuts one section body on a height transition.
+   *
+   * `hidden` cannot be animated: it is `display: none`, and there is nothing between none
+   * and block to tween. So the body keeps its box and loses its height instead, and
+   * `inert` is what actually takes a shut one out of the tab order and away from a screen
+   * reader — the job `hidden` used to do.
+   *
+   * Both directions measure the real height first and animate from or to it, so nothing is
+   * clipped by a guess at how tall a price list might get. On the way open the height is
+   * released back to `auto` once the transition ends, because a section that has been
+   * opened and then had a row added to it must be free to grow.
+   *
+   * `instant` skips the tween for the restore-on-pane-change path, where animating six
+   * sections the user has not touched would look like the screen was assembling itself.
+   */
+  function foldTo(panel, open, instant) {
+    var reduced =
+      window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    var quiet = instant || reduced;
+
+    if (open) {
+      panel.classList.remove("is-shut");
+      panel.removeAttribute("inert");
+      panel.setAttribute("aria-hidden", "false");
+      if (quiet) {
+        panel.style.height = "";
+        return;
+      }
+      panel.style.height = panel.scrollHeight + "px";
+      panel.addEventListener("transitionend", function done(event) {
+        if (event.propertyName !== "height") return;
+        panel.removeEventListener("transitionend", done);
+        // Back to auto, or a section that grows a row afterwards would be cut off at the
+        // height it happened to have when it opened.
+        panel.style.height = "";
+      });
+      return;
+    }
+
+    panel.setAttribute("aria-hidden", "true");
+    panel.setAttribute("inert", "");
+    if (quiet) {
+      panel.style.height = "";
+      panel.classList.add("is-shut");
+      return;
+    }
+    // From its real height, not from auto: a transition out of `auto` does not run.
+    panel.style.height = panel.scrollHeight + "px";
+    // Read back, so the browser commits that height before the class changes it.
+    void panel.offsetHeight;
+    panel.style.height = "";
+    panel.classList.add("is-shut");
+  }
+
+  /**
+   * Which sections are open, by name, for this session.
+   *
+   * Seeded from the markup on first paint — whatever `aria-expanded` the HTML ships is
+   * the default — and overwritten from then on by what the user actually does.
+   */
+  var openSections = {};
+
+  /**
+   * Opens or shuts one section from code, without pretending a click happened.
+   *
+   * Used where the app knows better than the default: a discount that is actually set
+   * must not stay folded away just because the last bill had none.
+   */
+  function setSection(name, open) {
+    var toggle = document.querySelector('[data-section-toggle="' + name + '"]');
+    if (!toggle) return;
+    var panel = toggle.nextElementSibling;
+    if (!panel) return;
+    foldTo(panel, open);
+    toggle.setAttribute("aria-expanded", String(open));
+    openSections[name] = open;
+  }
+
+  /** Writes the line a section shows while it is shut. */
+  function sectionSummary(name, text) {
+    var el = document.querySelector('[data-section-summary="' + name + '"]');
+    if (el) el.textContent = text;
+  }
+
+  // Restores the session's folds whenever a pane is shown, because the markup's own
+  // aria-expanded is only right the first time.
+  function restoreSections(root) {
+    Array.prototype.forEach.call(
+      root.querySelectorAll("[data-section-toggle]"),
+      function (toggle) {
+        var name = toggle.getAttribute("data-section-toggle");
+        if (!(name in openSections)) return;
+        var panel = toggle.nextElementSibling;
+        if (!panel) return;
+        // Instant: the user did not press anything, and six sections tweening open on
+        // arrival looks like the screen is assembling itself.
+        foldTo(panel, openSections[name], true);
+        toggle.setAttribute("aria-expanded", String(openSections[name]));
+      }
+    );
+  }
 
   /** A saved invoice's totals, in the shape renderTotals expects. */
   function totalsOf(invoice) {
@@ -240,7 +493,7 @@
 
         var remove = editable
           ? '<td class="text-right"><button class="flex size-7 items-center ' +
-            'justify-center rounded-field text-base-content/45 transition-colors ' +
+            'justify-center rounded-field text-fg-tertiary transition-colors ' +
             'hover:bg-base-200 hover:text-error" data-remove="' + index +
             '" title="Remove row" aria-label="Remove ' + escapeHtml(line.item_code) +
             '"><span class="hero-x-mark size-4" aria-hidden="true"></span></button></td>'
@@ -257,7 +510,7 @@
             '<button type="button" data-discount="' + index + '" ' +
             'title="Discount this line" aria-label="Discount ' +
             escapeHtml(line.item_code) + '" class="mt-0.5 flex items-center gap-1 ' +
-            'text-2xs ' + (discounted ? "text-error" : "text-base-content/45") +
+            'text-2xs ' + (discounted ? "text-error" : "text-fg-tertiary") +
             ' transition-colors hover:text-base-content">' +
             '<span class="hero-receipt-percent size-3.5" aria-hidden="true"></span>' +
             (discounted ? escapeHtml(discountLabel(line)) : "Discount") +
@@ -281,7 +534,7 @@
         // off the counter rather than out of the catalogue.
         var code = line.custom
           ? '<span class="rounded-field bg-base-300 px-1.5 py-0.5 text-2xs font-medium ' +
-            'uppercase tracking-wider text-base-content/70">custom</span>'
+            'uppercase tracking-wider text-fg-secondary">custom</span>'
           : '<span class="font-mono">' + escapeHtml(line.item_code) + "</span>";
 
         return (
@@ -428,6 +681,10 @@
     Array.prototype.forEach.call(document.querySelectorAll(".pane"), function (pane) {
       pane.classList.toggle("is-active", pane.id === "pane-" + name);
     });
+
+    // Folds are a preference, not a property of the screen, so they survive leaving it.
+    var shown = $("pane-" + name);
+    if (shown) restoreSections(shown);
     if (name === "history") {
       // Reload on every visit so an invoice saved a moment ago is already listed.
       loadHistory();
@@ -452,6 +709,17 @@
       loadQuotations();
       status("What a sale would come to, before it is one.");
     } else if (name === "billing") {
+      // Billing and Quotations are the same screen in two modes, so arriving here from an
+      // open quotation used to leave the quote on screen with the Billing tab lit. An
+      // empty one is nothing to lose, so it becomes a bill; one with a customer or a line
+      // on it is somebody's work, and it stays until they say otherwise.
+      if (docMode === "quotation" && !customer && rows.length === 0) {
+        setDocMode("invoice", null);
+        newTransaction();
+      } else if (docMode === "quotation") {
+        status("Still editing " + (openQuote ? openQuote.quote_no : "a quotation") +
+               " — save or abandon it to start a bill.");
+      }
       // A sale or a credit note moves stock, so what was low a minute ago may not be.
       refreshLowStockBadge();
     } else if (name === "analytics") {
@@ -624,6 +892,7 @@
     if (!attached) {
       $("customer-line").innerHTML = "";
       $("customer-outstanding").hidden = true;
+      refreshBillingSummaries();
       return;
     }
 
@@ -631,13 +900,67 @@
     // has to read as a standing statement about the invoice, not as a search result that
     // happens to still be on screen.
     $("customer-line").innerHTML =
-      '<span class="text-base-content/60">Billing to:</span> ' +
+      '<span class="text-fg-secondary">Billing to:</span> ' +
       '<span class="font-medium text-base-content">' + escapeHtml(customer.name) + "</span>" +
-      ' <span class="text-base-content/60">· GSTIN ' +
+      ' <span class="text-fg-secondary">· GSTIN ' +
       escapeHtml(customer.gstin || "unregistered") +
       "</span>" +
-      ' <span class="text-base-content/45">· ' + escapeHtml(customer.mobile) +
+      ' <span class="text-fg-tertiary">· ' + escapeHtml(customer.mobile) +
       " · place of supply " + escapeHtml(customer.place_of_supply) + "</span>";
+
+    refreshBillingSummaries();
+  }
+
+  /**
+   * The four lines the billing sections show while they are folded.
+   *
+   * Written from the same state the sections themselves render from, in one function, so
+   * a summary cannot drift from the thing it is summarising. Called after anything that
+   * changes a bill; cheap enough that working out when not to would cost more than doing
+   * it.
+   *
+   * The item count and the figure come from `lastQuote`, which is core's answer, not a
+   * total added up here. A summary is still a number somebody might read off the screen.
+   */
+  function refreshBillingSummaries() {
+    sectionSummary(
+      "customer",
+      customer
+        ? customer.name + (activeList ? " · " + activeList.name : "")
+        : "Walk-in — no customer attached"
+    );
+
+    // Lines and units, not money. The Grand Total strip is three inches below this one,
+    // and two figures that differ by the tax on them is a question nobody needs asked.
+    var count = rows.length;
+    var units = rows.reduce(function (sum, row) { return sum + (row.qty || 0); }, 0);
+    sectionSummary(
+      "items",
+      count === 0
+        ? "Nothing added yet"
+        : count + (count === 1 ? " line · " : " lines · ") +
+            countOf(units) + (units === 1 ? " unit" : " units")
+    );
+
+    sectionSummary("payment", paymentLabel(selectedPayment()));
+
+    // What the discount actually came to, not what was typed into the box: a 10% that
+    // core resolved to ₹123.00 is more use than "10".
+    var amount = lastQuote ? lastQuote.discount_amount : 0;
+    sectionSummary(
+      "discount",
+      invoiceDiscount.type === "none" && amount <= 0.005
+        ? "No discount"
+        : (invoiceDiscount.type === "percentage" ? money(invoiceDiscount.value) + "% · " : "") +
+            "−" + rupees(amount)
+    );
+  }
+
+  /** The payment radio's own wording, so the summary and the control cannot disagree. */
+  function paymentLabel(value) {
+    var radio = document.querySelector('input[name="payment"][value="' + value + '"]');
+    var label = radio ? radio.closest("label") : null;
+    return label ? label.textContent.trim() : value;
   }
 
   /**
@@ -912,6 +1235,7 @@
     $("item-picker").hidden = false;
     $("item-query").value = "";
     closeOneOff();
+    clearScanMiss();
     runItemSearch("");
     $("item-query").focus();
   }
@@ -919,7 +1243,17 @@
   function closePicker() {
     $("item-picker").hidden = true;
     closeOneOff();
+    clearScanMiss();
   }
+
+  /**
+   * Guards against an older search landing after a newer one — or after a scan.
+   *
+   * A scanner fires an input event per character, so a burst leaves a search for the
+   * whole barcode in flight behind it. Without this, that search lands a moment after the
+   * scan and paints "no catalogue item matches" over the answer the scan already gave.
+   */
+  var pickerSeq = 0;
 
   function runItemSearch(query) {
     var list = $("picker-results");
@@ -929,20 +1263,22 @@
       return;
     }
 
+    var seq = (pickerSeq += 1);
     invoke("search_item", {
       query: query,
       priceListId: activeList ? activeList.id : null,
     })
       .then(function (items) {
+        if (seq !== pickerSeq) return;
         // The offer is only ever the way out of an empty result. Showing it alongside
         // matches would invite a duplicate one-off of something already in stock.
         offerOneOff(items.length === 0 ? query.trim() : "");
 
         if (!items.length) {
           list.innerHTML = query.trim()
-            ? '<li class="px-3 py-2 text-sm text-base-content/60">No catalogue item ' +
+            ? '<li class="px-3 py-2 text-sm text-fg-secondary">No catalogue item ' +
               "matches “" + escapeHtml(query.trim()) + "”.</li>"
-            : '<li class="px-3 py-2 text-sm text-base-content/60">No items match.</li>';
+            : '<li class="px-3 py-2 text-sm text-fg-secondary">No items match.</li>';
           return;
         }
         // `items` are PricedItems: the rate shown is the rate this customer will be
@@ -960,10 +1296,10 @@
               "</span>" +
               (priced.from_price_list
                 ? '<span class="shrink-0 rounded-field bg-base-300 px-1.5 py-0.5 ' +
-                  'text-2xs font-medium uppercase tracking-wider text-base-content/70">' +
+                  'text-2xs font-medium uppercase tracking-wider text-fg-secondary">' +
                   escapeHtml(activeList ? activeList.name : "list") + "</span>"
                 : "") +
-              '<span class="shrink-0 font-mono text-xs text-base-content/45">₹' +
+              '<span class="shrink-0 font-mono text-xs text-fg-tertiary">₹' +
               money(priced.rate) + " · " + money(item.tax_rate) + "% · " +
               escapeHtml(item.uom) + "</span>" +
               "</button></li>"
@@ -973,6 +1309,7 @@
         list.dataset.items = JSON.stringify(items);
       })
       .catch(function (err) {
+        if (seq !== pickerSeq) return;
         list.innerHTML =
           '<li class="px-3 py-2 text-sm text-error">' + escapeHtml(errText(err)) + "</li>";
       });
@@ -990,7 +1327,7 @@
    */
   function offerOneOff(text) {
     var offer = $("oneoff-offer");
-    if (!text || !$("oneoff-form").hidden) {
+    if (!text || !$("oneoff-form").hidden || !$("scan-miss").hidden) {
       offer.hidden = true;
       return;
     }
@@ -1067,10 +1404,116 @@
     $("item-query").focus();
   });
 
+  /* -------------------------------------------------------------- scan to bill */
+
+  /** The barcode the picker last failed to find, for the "add as new item" shortcut. */
+  var missedBarcode = "";
+
+  function clearScanMiss() {
+    $("scan-miss").hidden = true;
+    missedBarcode = "";
+  }
+
+  /**
+   * A barcode that matched nothing.
+   *
+   * The way out is a catalogue item rather than the one-off offer sitting below: a
+   * barcode is printed on a packet by whoever made it, which means the shop will see the
+   * same product again. A one-off exists for a single bill and would have to be re-typed
+   * next time.
+   */
+  function showScanMiss(code) {
+    missedBarcode = code;
+    // The scan's answer replaces the list rather than sitting under it. The characters a
+    // scanner types run through the search box on their way past, so without this the
+    // barcode is reported missing twice — once as a failed search, once as a failed scan.
+    $("picker-results").innerHTML = "";
+    $("scan-miss-text").textContent = "No item found for barcode " + code + ".";
+    $("scan-miss").hidden = false;
+    $("oneoff-offer").hidden = true;
+  }
+
+  /**
+   * Handles one scanned barcode on the billing screen.
+   *
+   * Straight onto the bill when it matches — no list, no second click. The scanner
+   * already made an unambiguous choice, and asking the cashier to confirm it is the
+   * queue-lengthening step this whole feature exists to remove.
+   */
+  function scanToBill(code) {
+    if (!invoke) return bridgeMissing("scan_item");
+    clearScanMiss();
+    $("item-query").value = "";
+    // Abandons the search the burst's own keystrokes started. It was a search for the
+    // barcode, which is not what the box is for and would land on top of this answer.
+    pickerSeq += 1;
+
+    invoke("scan_item", {
+      barcode: code,
+      priceListId: activeList ? activeList.id : null,
+    })
+      .then(function (priced) {
+        if (!priced) {
+          showScanMiss(code);
+          return;
+        }
+        bumpOrAddScanned(priced);
+        // Left open and empty, because scanning rarely happens once: the next unit can
+        // go over the glass without touching the mouse.
+        runItemSearch("");
+        $("item-query").focus();
+      })
+      .catch(function (err) {
+        status("scan_item failed: " + errText(err));
+      });
+  }
+
+  /**
+   * Adds the scanned item, or puts one more of it on the line that is already there.
+   *
+   * Five units of the same thing scanned one at a time is a line of five, not five lines
+   * of one — that is what the bill would have said if it had been typed. Matched on
+   * `item_id` rather than on the barcode, so the line found is the same item however it
+   * got onto the bill; a one-off is never matched, since it has no catalogue identity to
+   * share.
+   */
+  function bumpOrAddScanned(priced) {
+    var item = priced.item;
+    for (var i = rows.length - 1; i >= 0; i -= 1) {
+      if (!rows[i].custom && rows[i].item_id === item.id) {
+        rows[i].qty = round3(rows[i].qty + 1);
+        renderRows();
+        requote();
+        status("Scanned " + item.item_code + " — quantity now " + rows[i].qty + ".");
+        return;
+      }
+    }
+    addRow(item, priced.rate, priced.from_price_list);
+    status("Scanned " + item.item_code + ".");
+  }
+
+  /** Quantities are stored to three places, same as core rounds them. */
+  function round3(value) {
+    return Math.round(value * 1000) / 1000;
+  }
+
+  watchForScans($("item-query"), scanToBill);
+
+  $("scan-miss-new").addEventListener("click", function () {
+    var code = missedBarcode;
+    closePicker();
+    showPane("inventory");
+    showItemForm(true, null);
+    $("it-barcode").value = code;
+    setMsg("it-msg", "Barcode " + code + " is not in the catalogue yet.", false);
+    $("it-code").focus();
+  });
+
   $("add-item-btn").addEventListener("click", openPicker);
   $("picker-close").addEventListener("click", closePicker);
 
   $("item-query").addEventListener("input", function (event) {
+    clearScanMiss();
     runItemSearch(event.target.value);
   });
 
@@ -1118,7 +1561,7 @@
         : "Cashiers may discount up to " + money(discountLimitPct) + "%";
     $("id-limit").className = needsApproval(pct)
       ? "text-2xs text-error"
-      : "text-2xs text-base-content/45";
+      : "text-2xs text-fg-tertiary";
 
     renderTotals($("billing-totals"), quote);
 
@@ -1126,6 +1569,13 @@
       ? (quote.intra_state ? "Intra-state" : "Inter-state") +
         " · " + quote.home_state + " → " + customer.place_of_supply
       : "No customer — totals assume intra-state " + quote.home_state;
+
+    refreshBillingSummaries();
+
+    // A discount that is actually on the bill opens its own section. Folded-by-default is
+    // right for the four bills in five that carry none; it would be wrong for the fifth,
+    // where the control somebody is about to argue over would be behind a chevron.
+    if (invoiceDiscount.type !== "none") setSection("discount", true);
   }
 
   /**
@@ -1145,7 +1595,7 @@
    */
   function actionMsg(text, isError, fix) {
     var msg = $("action-msg");
-    msg.className = isError ? "text-sm text-error" : "text-sm text-base-content/60";
+    msg.className = isError ? "text-sm text-error" : "text-sm text-fg-secondary";
     msg.textContent = text || "";
 
     if (!text || !fix) return;
@@ -1769,10 +2219,10 @@
               index + '" tabindex="0" role="button">' +
               '<td class="py-2 font-mono font-medium text-base-content">' +
               escapeHtml(row.invoice.invoice_no) + "</td>" +
-              '<td class="py-2 font-mono text-base-content/60">' +
+              '<td class="py-2 font-mono text-fg-secondary">' +
               escapeHtml(stamp(row.invoice)) + "</td>" +
               "<td>" + named(row.customer_name) + "</td>" +
-              '<td class="py-2 font-mono text-base-content/60">' +
+              '<td class="py-2 font-mono text-fg-secondary">' +
               escapeHtml(row.invoice.payment_type) + " " +
               paymentStatusBadge(row.invoice) + "</td>" +
               '<td class="py-2 text-right font-mono tabular-nums">' +
@@ -1835,9 +2285,9 @@
         $("d-inv-no").textContent = invoice.invoice_no;
         $("d-customer").innerHTML =
           '<span class="font-medium text-base-content">' + escapeHtml(buyer.name) + "</span>" +
-          ' <span class="text-base-content/60">— GSTIN: ' +
+          ' <span class="text-fg-secondary">— GSTIN: ' +
           escapeHtml(buyer.gstin || "unregistered") + "</span>" +
-          ' <span class="text-base-content/45">· ' + escapeHtml(buyer.mobile) +
+          ' <span class="text-fg-tertiary">· ' + escapeHtml(buyer.mobile) +
           " · place of supply " + escapeHtml(buyer.place_of_supply) + "</span>";
 
         function meta(label, value) {
@@ -2121,6 +2571,7 @@
     // ceiling sits before it can say whether a bill is over it.
     loadPriceLists();
     loadDiscountLimit();
+    loadScanThreshold();
     refreshAbout();
     // The point of the badge is being visible from the billing screen, so it is filled in
     // before any pane is opened rather than when Inventory first is.
@@ -2305,7 +2756,7 @@
       id === "setup-msg" || id === "login-msg"
         ? "min-h-[18px] text-center text-xs "
         : "text-xs ";
-    el.className = base + (isError ? "text-error" : "text-base-content/60");
+    el.className = base + (isError ? "text-error" : "text-fg-secondary");
     el.textContent = text || "";
   }
 
@@ -2363,7 +2814,7 @@
           .map(function (u) {
             var you = u.id === user.id
               ? ' <span class="ml-2 rounded-field border border-base-300 px-2 py-0.5 ' +
-                'align-middle text-2xs font-normal text-base-content/60">you</span>'
+                'align-middle text-2xs font-normal text-fg-secondary">you</span>'
               : "";
 
             return (
@@ -2371,9 +2822,9 @@
               "<td>" + '<span class="flex min-w-0 items-center gap-1.5">' + tile(u.display_name) +
               '<span class="truncate">' + escapeHtml(u.display_name) + "</span>" + you +
               "</span></td>" +
-              '<td class="text-base-content/70">' + escapeHtml(u.username) + "</td>" +
+              '<td class="text-fg-secondary">' + escapeHtml(u.username) + "</td>" +
               "<td>" + escapeHtml(u.role === "owner" ? "Owner" : "Cashier") + "</td>" +
-              '<td class="whitespace-nowrap text-base-content/70">' +
+              '<td class="whitespace-nowrap text-fg-secondary">' +
               escapeHtml(dateOnly(u.created_at)) + "</td></tr>"
             );
           })
@@ -2498,6 +2949,7 @@
       radio.checked = radio.value === value;
     });
     $("upi-box").hidden = value !== "upi";
+    refreshBillingSummaries();
   }
 
   Array.prototype.forEach.call(document.querySelectorAll('input[name="payment"]'), function (radio) {
@@ -2505,6 +2957,7 @@
       // UPI is the only one that needs anything on screen; the box is a placeholder
       // until QR generation lands.
       $("upi-box").hidden = radio.value !== "upi";
+      refreshBillingSummaries();
       status("Payment: " + radio.value.toUpperCase());
     });
   });
@@ -2545,6 +2998,11 @@
       : "New Transaction";
     $("quote-fields").hidden = !quoting;
     $("quote-abandon").hidden = !quoting;
+
+    // A quotation has no payment. Nothing has been settled, and how it will be is asked
+    // at conversion, which is when money is actually involved — so the section goes
+    // rather than standing there claiming "Cash".
+    $("payment-section").hidden = quoting;
     $("quote-save").hidden = !quoting || !editable;
     $("print-lock").hidden = quoting;
     var convertible = quoting && openQuote &&
@@ -2713,12 +3171,12 @@
 
   function quoteStatusBadge(status) {
     var tone = {
-      draft: "bg-base-300 text-base-content/70",
+      draft: "bg-base-300 text-fg-secondary",
       sent: "bg-info/20 text-base-content",
       converted: "bg-success/20 text-base-content",
       rejected: "bg-error/15 text-base-content",
       expired: "bg-warning text-warning-content",
-    }[status] || "bg-base-300 text-base-content/70";
+    }[status] || "bg-base-300 text-fg-secondary";
 
     return (
       '<span class="whitespace-nowrap rounded-field px-1.5 py-0.5 text-2xs font-semibold ' +
@@ -2746,14 +3204,14 @@
               '<tr class="cursor-pointer border-b border-base-200 text-sm ' +
               'hover:bg-base-200/60" data-quote="' + index + '">' +
               '<td class="py-2 font-mono">' + escapeHtml(q.quote_no) + "</td>" +
-              '<td class="py-2 font-mono text-base-content/60">' + escapeHtml(q.date) +
+              '<td class="py-2 font-mono text-fg-secondary">' + escapeHtml(q.date) +
               "</td>" +
               "<td>" +
               (entry.customer_name
                 ? named(entry.customer_name)
-                : '<span class="text-base-content/45">No customer yet</span>') +
+                : '<span class="text-fg-tertiary">No customer yet</span>') +
               "</td>" +
-              '<td class="py-2 font-mono text-base-content/60">' +
+              '<td class="py-2 font-mono text-fg-secondary">' +
               (q.valid_until ? escapeHtml(q.valid_until) : "—") + "</td>" +
               '<td class="py-2">' + quoteStatusBadge(q.status) + "</td>" +
               '<td class="py-2 text-right font-mono tabular-nums">' +
@@ -2872,7 +3330,7 @@
         return (
           TR +
           '<td class="py-2"><span class="font-mono">' + escapeHtml(change.item_code) +
-          '</span><span class="block text-xs text-base-content/60">' +
+          '</span><span class="block text-xs text-fg-secondary">' +
           escapeHtml(change.description) + "</span></td>" +
           '<td class="py-2 pr-4 text-right font-mono tabular-nums">' +
           money(change.quoted_rate) + "</td>" +
@@ -3054,6 +3512,25 @@
 
   /* ----------------------------------------------------------------------- about */
 
+  /**
+   * What each folded Settings block says about itself.
+   *
+   * The point of folding a settings page is that six heads beat three screens of
+   * scrolling — but only if the heads carry the answer. Somebody checking the discount
+   * ceiling should read it without opening anything.
+   */
+  function refreshSettingsSummaries() {
+    if (user) {
+      sectionSummary("settings-account", user.username + " · " + user.role);
+    }
+    sectionSummary("settings-discount", money(discountLimitPct) + "% at the counter");
+    sectionSummary("settings-scanner", scanGapMs + " ms keystroke gap");
+    sectionSummary(
+      "settings-pricelists",
+      priceLists.length + (priceLists.length === 1 ? " list" : " lists")
+    );
+  }
+
   /** Everything here is read from the running build; nothing is duplicated in the UI. */
   function refreshAbout() {
     if (!invoke || !user) return;
@@ -3062,6 +3539,13 @@
     $("demo-data").hidden = user.role !== "owner";
     $("price-lists-section").hidden = user.role !== "owner";
     $("discount-limit-section").hidden = user.role !== "owner";
+    $("scanner-section").hidden = user.role !== "owner";
+    setMsg("sc-msg", "", false);
+    $("sc-value").value = scanGapMs;
+    $("sc-test").value = "";
+    refreshSettingsSummaries();
+    $("sc-test-result").textContent = "Nothing scanned yet.";
+    $("sc-test-result").className = "text-sm text-fg-secondary";
     setMsg("demo-msg", "", false);
     setMsg("pl-msg", "", false);
     setMsg("dl-msg", "", false);
@@ -3074,6 +3558,7 @@
         // the shell ever stops carrying that element.
         var sideApp = $("side-app");
         if (sideApp) sideApp.textContent = info.name + " " + info.version;
+        sectionSummary("settings-about", info.name + " " + info.version);
 
         rowList($("about-rows"), [
           ["Username", user.username],
@@ -3121,16 +3606,16 @@
               '<tr class="cursor-pointer border-b border-base-300 text-sm last:border-0 ' +
               'hover:bg-base-200/60" data-customer="' + index + '">' +
               '<td class="font-medium">' + named(row.customer.name) + "</td>" +
-              '<td class="py-2 font-mono text-base-content/60">' +
+              '<td class="py-2 font-mono text-fg-secondary">' +
               escapeHtml(row.customer.mobile) + "</td>" +
-              '<td class="py-2 pr-4 text-right font-mono tabular-nums text-base-content/60">' +
+              '<td class="py-2 pr-4 text-right font-mono tabular-nums text-fg-secondary">' +
               row.invoice_count + "</td>" +
-              '<td class="py-2 font-mono text-xs text-base-content/45">' +
+              '<td class="py-2 font-mono text-xs text-fg-tertiary">' +
               escapeHtml(row.last_billed || "—") + "</td>" +
               '<td class="py-2 text-right font-mono tabular-nums ' +
               // Only money actually owed is worth colouring. Zero is the normal case and
               // a screen of red zeroes says nothing.
-              (owed > 0 ? "font-medium text-warning" : "text-base-content/45") + '">' +
+              (owed > 0 ? "font-medium text-warning" : "text-fg-tertiary") + '">' +
               (owed < 0 ? "−" + money(-owed) : money(owed)) +
               "</td></tr>"
             );
@@ -3222,7 +3707,7 @@
     setMsg("lg-limit-msg", "", false);
 
     var tones = {
-      invoice: "bg-base-300 text-base-content/70",
+      invoice: "bg-base-300 text-fg-secondary",
       payment: "bg-success/15 text-success",
       credit_note: "bg-info/15 text-info",
     };
@@ -3232,7 +3717,7 @@
       .map(function (entry) {
         return (
           '<tr class="border-b border-base-300 text-sm last:border-0">' +
-          '<td class="py-2 font-mono text-xs text-base-content/60">' +
+          '<td class="py-2 font-mono text-xs text-fg-secondary">' +
           escapeHtml(entry.date) + "</td>" +
           // Both on one line: an invoice number split across two lines reads as two
           // different documents.
@@ -3242,7 +3727,7 @@
           escapeHtml(labels[entry.kind] || entry.kind) + "</span>" +
           '<span class="ml-2 font-mono text-xs">' + escapeHtml(entry.reference) +
           "</span></td>" +
-          '<td class="py-2 text-base-content/60">' + escapeHtml(entry.description) + "</td>" +
+          '<td class="py-2 text-fg-secondary">' + escapeHtml(entry.description) + "</td>" +
           '<td class="py-2 text-right font-mono tabular-nums ' +
           (entry.change < 0 ? "text-success" : "") + '">' +
           (entry.change < 0 ? "−" + money(-entry.change) : money(entry.change)) + "</td>" +
@@ -3399,13 +3884,13 @@
           '<td class="py-2">' +
           (list.is_default
             ? '<span class="rounded-field bg-base-300 px-2 py-0.5 text-2xs font-medium ' +
-              'uppercase tracking-wider text-base-content/70">default</span>'
+              'uppercase tracking-wider text-fg-secondary">default</span>'
             : '<button type="button" data-default="' + index +
-              '" class="text-xs text-base-content/60 underline-offset-2 hover:underline ' +
+              '" class="text-xs text-fg-secondary underline-offset-2 hover:underline ' +
               'hover:text-base-content">Make default</button>') +
           "</td>" +
           '<td class="py-2 text-right"><button type="button" data-rename="' + index +
-          '" class="text-xs text-base-content/60 underline-offset-2 hover:underline ' +
+          '" class="text-xs text-fg-secondary underline-offset-2 hover:underline ' +
           'hover:text-base-content">Rename</button></td>' +
           "</tr>"
         );
@@ -3581,6 +4066,65 @@
       });
   }
 
+  /**
+   * Loads the scanner threshold. Read by everyone, because the billing screen cannot tell
+   * a scan from typing without it; changed only by an owner.
+   */
+  function loadScanThreshold() {
+    if (!invoke) return Promise.resolve();
+    return invoke("scan_threshold_ms")
+      .then(function (ms) {
+        scanGapMs = ms;
+        $("sc-value").value = ms;
+      })
+      .catch(function (err) {
+        status("scan_threshold_ms failed: " + errText(err));
+      });
+  }
+
+  $("sc-save").addEventListener("click", function () {
+    if (!invoke) return bridgeMissing("set_scan_threshold_ms");
+    var ms = parseInt($("sc-value").value, 10);
+    if (!isFinite(ms)) return setMsg("sc-msg", "Enter a number of milliseconds.", true);
+
+    setMsg("sc-msg", "Saving…", false);
+    invoke("set_scan_threshold_ms", { ms: ms })
+      .then(function (saved) {
+        scanGapMs = saved;
+        $("sc-value").value = saved;
+        setMsg("sc-msg", "Bursts under " + saved + " ms apart now count as a scan.", false);
+      })
+      .catch(function (err) {
+        setMsg("sc-msg", errText(err), true);
+      });
+  });
+
+  // The test box. It reports what the detector made of the keystrokes and nothing else —
+  // no lookup, no catalogue, no bill. A shop can hold a packet under a new scanner here
+  // and find out whether the threshold suits it before trusting it at the counter.
+  watchForScans($("sc-test"), function (code) {
+    $("sc-test-result").textContent =
+      "Detected a scan: " + code + " (" + code.length + " characters).";
+    $("sc-test-result").className = "text-sm text-success";
+    $("sc-test").value = "";
+  });
+
+  $("sc-test").addEventListener("keydown", function (event) {
+    // Reached only when the burst was *not* called a scan, because a scan swallows its
+    // own Enter above. Saying so is the useful half of the test: a threshold set too low
+    // shows up here as typing rather than as silence.
+    // `watchForScans` listens first and swallows the Enter of a burst it recognised, so
+    // a prevented event has already been reported as a scan above.
+    if (event.key !== "Enter" || event.defaultPrevented) return;
+    event.preventDefault();
+    var text = $("sc-test").value.trim();
+    if (!text) return;
+    $("sc-test-result").textContent =
+      "Read as typing, not a scan: " + text + ". Raise the gap if a scanner sent this.";
+    $("sc-test-result").className = "text-sm text-warning";
+    $("sc-test").value = "";
+  });
+
   $("dl-save").addEventListener("click", function () {
     if (!invoke) return bridgeMissing("set_discount_approval_threshold");
     var percent = parseFloat($("dl-value").value);
@@ -3609,7 +4153,7 @@
         // The first row's divider would double up with the heading's spacing.
         var edge = index === 0 ? "" : " border-t border-base-300";
         return (
-          '<dt class="py-3 text-sm text-base-content/60' + edge + '">' +
+          '<dt class="py-3 text-sm text-fg-secondary' + edge + '">' +
           escapeHtml(row[0]) +
           '</dt><dd class="py-3 text-sm text-base-content break-words' + edge + '">' +
           escapeHtml(row[1]) +
@@ -3634,7 +4178,7 @@
    */
   function stockCell(item) {
     if (!item.is_stock_tracked) {
-      return '<td class="py-2 pr-4 text-right text-base-content/30">—</td>';
+      return '<td class="py-2 pr-4 text-right text-fg-extra-light">—</td>';
     }
 
     var qty = item.stock_quantity == null ? 0 : item.stock_quantity;
@@ -3683,13 +4227,13 @@
               '<td class="py-2 text-right font-mono tabular-nums">' + money(item.rate) + "</td>" +
               '<td class="py-2 pr-4 text-right font-mono tabular-nums">' +
               money(item.tax_rate) + "</td>" +
-              '<td class="py-2 text-base-content/60">' + escapeHtml(item.uom) + "</td>" +
+              '<td class="py-2 text-fg-secondary">' + escapeHtml(item.uom) + "</td>" +
               stockCell(item) +
               '<td class="py-2 text-right"><button type="button" data-edit="' + index +
               '" title="Edit ' + escapeHtml(item.item_code) + '" aria-label="Edit ' +
               escapeHtml(item.item_code) +
               '" class="flex size-7 items-center justify-center rounded-field ' +
-              'text-base-content/45 transition-colors hover:bg-base-200 ' +
+              'text-fg-tertiary transition-colors hover:bg-base-200 ' +
               'hover:text-base-content"><span class="hero-pencil-square size-4" ' +
               'aria-hidden="true"></span></button></td>' +
               "</tr>"
@@ -3728,6 +4272,12 @@
     $("it-desc").value = existing ? existing.description : "";
     $("it-tax").value = existing ? String(existing.tax_rate) : "18";
     $("it-uom").value = existing ? existing.uom : "";
+    // Blank is a real answer here, not a missing one: services and loose goods have no
+    // barcode, and saving blank leaves the column null rather than storing an empty
+    // string that a second blank item would then collide with.
+    $("it-barcode").value = existing && existing.barcode ? existing.barcode : "";
+    $("it-barcode-hint").textContent = "Click here and scan to fill it in";
+    $("it-barcode-hint").className = "text-2xs text-fg-tertiary";
 
     // Stock. A new item starts untracked: an owner opts each one in.
     var tracked = !!(existing && existing.is_stock_tracked);
@@ -3750,6 +4300,10 @@
     // Drawn empty first so the form is never showing the previous item's prices while
     // this one's are still in flight.
     renderItemPrices(existing ? existing.rate : null, []);
+    sectionSummary(
+      "item-pricing",
+      existing ? "Base rate " + rupees(existing.rate) : "Leave a list blank to bill it at the base rate"
+    );
     if (existing && invoke) {
       invoke("item_prices", { itemId: existing.id })
         .then(function (rowsForItem) {
@@ -3780,7 +4334,7 @@
     var base =
       '<tr class="border-b border-base-300 text-sm">' +
       '<td class="py-2"><span class="font-medium">Base rate</span>' +
-      '<span class="block text-xs text-base-content/45">Billed by any list with no rate ' +
+      '<span class="block text-xs text-fg-tertiary">Billed by any list with no rate ' +
       "of its own</span></td>" +
       '<td class="py-2 text-right"><input id="it-rate" type="number" min="0" step="0.01" ' +
       'required aria-label="Base rate" value="' +
@@ -3797,7 +4351,7 @@
           '<tr class="border-b border-base-300 text-sm last:border-0">' +
           '<td class="py-2">' + escapeHtml(list.name) +
           (list.is_default
-            ? ' <span class="text-xs text-base-content/45">· default</span>'
+            ? ' <span class="text-xs text-fg-tertiary">· default</span>'
             : "") +
           "</td>" +
           '<td class="py-2 text-right"><input type="number" min="0" step="0.01" ' +
@@ -3835,6 +4389,10 @@
   /** Shows the quantity and reorder boxes only when the item is actually counted. */
   function showStockFields(on) {
     $("it-stock-fields").hidden = !on;
+    // The fold's own line. "Not tracked" is the honest answer for a licence or a delivery
+    // charge, and it is the one somebody scanning a folded form needs to read.
+    var now = $("it-stock-now").textContent;
+    sectionSummary("item-stock", on ? "Tracked · " + now + " in stock" : "Not tracked");
   }
 
   /** Whether the signed-in user may correct a count or record a purchase. */
@@ -3893,6 +4451,9 @@
         rate: rate,
         tax_rate: parseFloat($("it-tax").value),
         uom: $("it-uom").value.trim(),
+        // Sent as typed; core trims it and turns blank into null, and refuses the save
+        // naming the other item if this barcode is already on one.
+        barcode: $("it-barcode").value.trim() || null,
         is_stock_tracked: $("it-tracked").checked,
         // Blank means no reorder point, which is not a reorder point of zero: zero says
         // "tell me when it is gone", blank says "do not tell me".
@@ -3958,7 +4519,7 @@
     button.setAttribute("aria-pressed", String(lowStockOnly));
     button.classList.toggle("bg-warning/20", lowStockOnly);
     button.classList.toggle("text-warning-content", lowStockOnly);
-    button.classList.toggle("text-base-content/60", !lowStockOnly);
+    button.classList.toggle("text-fg-secondary", !lowStockOnly);
     loadCatalogue();
   });
 
@@ -4052,6 +4613,17 @@
     showItemForm(false);
   });
   $("item-form").addEventListener("submit", saveItem);
+
+  // Scanning into the box fills it in rather than saving the item: the barcode is one
+  // field of several, and the Enter a scanner sends would otherwise submit a half-filled
+  // form. The value is already in the box by the time this runs; all it adds is the
+  // confirmation, so the owner can see the scanner was understood.
+  watchForScans($("it-barcode"), function (code) {
+    $("it-barcode").value = code;
+    $("it-barcode-hint").textContent = "Scanned " + code;
+    $("it-barcode-hint").className = "text-2xs text-success";
+    $("it-desc").focus();
+  });
   $("it-filter").addEventListener("input", loadCatalogue);
   $("catalogue-body").addEventListener("click", function (event) {
     var button = event.target.closest("[data-edit]");
@@ -4090,6 +4662,7 @@
 
   /** The catalogue search that feeds the purchase form, same shape as the billing one. */
   function searchPurchaseItems() {
+    $("pu-scan-miss").hidden = true;
     var query = $("pu-search").value.trim();
     if (!invoke || query.length < 1) return hidePurchasePicker();
 
@@ -4097,7 +4670,7 @@
       .then(function (priced) {
         if (!priced.length) {
           $("pu-picker").innerHTML =
-            '<p class="px-3 py-3 text-sm text-base-content/60">Nothing matches. ' +
+            '<p class="px-3 py-3 text-sm text-fg-secondary">Nothing matches. ' +
             "Add it in the catalogue first.</p>";
           $("pu-picker").hidden = false;
           return;
@@ -4116,9 +4689,9 @@
               'class="flex w-full items-baseline justify-between gap-3 px-3 py-2 ' +
               'text-left text-sm transition-colors hover:bg-base-200">' +
               '<span class="font-mono">' + escapeHtml(item.item_code) + "</span>" +
-              '<span class="flex-1 truncate text-base-content/70">' +
+              '<span class="flex-1 truncate text-fg-secondary">' +
               escapeHtml(item.description) + "</span>" +
-              '<span class="shrink-0 text-2xs text-base-content/45">' +
+              '<span class="shrink-0 text-2xs text-fg-tertiary">' +
               (item.is_stock_tracked ? "in stock " + (item.stock_quantity || 0) : "not tracked") +
               "</span></button>"
             );
@@ -4133,6 +4706,40 @@
 
   /** What the picker is currently offering, by index. */
   var purchasePicked = {};
+
+  /**
+   * The same scan-to-add behaviour, restocking instead of selling.
+   *
+   * It stops at finding the item. A purchase line still needs the cost that was actually
+   * paid, and no barcode carries that, so the caret lands in the cost box exactly as it
+   * does after a search — the scan skips the looking-up, not the entering.
+   *
+   * An unknown barcode is only reported here. The catalogue is next door in this same
+   * pane, so there is nothing to jump to: the owner closes the form, adds the item, and
+   * comes back.
+   */
+  function scanToPurchase(code) {
+    if (!invoke) return bridgeMissing("scan_item");
+    hidePurchasePicker();
+    $("pu-search").value = "";
+    $("pu-scan-miss").hidden = true;
+
+    invoke("scan_item", { barcode: code })
+      .then(function (priced) {
+        if (!priced) {
+          $("pu-scan-miss").textContent =
+            "No item found for barcode " + code + ". Add it to the catalogue first.";
+          $("pu-scan-miss").hidden = false;
+          return;
+        }
+        addPurchaseLine(priced.item);
+      })
+      .catch(function (err) {
+        setMsg("pu-msg", errText(err), true);
+      });
+  }
+
+  watchForScans($("pu-search"), scanToPurchase);
 
   function addPurchaseLine(item) {
     // The same item twice is a second line rather than a merge: two deliveries of the
@@ -4164,7 +4771,7 @@
           '<td class="py-2">' + escapeHtml(line.item.description) +
           (line.item.is_stock_tracked
             ? ""
-            : '<span class="ml-2 text-2xs text-base-content/45">not stock-tracked</span>') +
+            : '<span class="ml-2 text-2xs text-fg-tertiary">not stock-tracked</span>') +
           "</td>" +
           '<td class="py-2 text-right"><input type="number" min="0" step="0.001" ' +
           'data-qty="' + index + '" aria-label="Quantity" value="' + line.quantity +
@@ -4175,7 +4782,7 @@
           '<td class="py-2 pr-4 text-right font-mono tabular-nums">' + money(total) + "</td>" +
           '<td class="py-2 text-right"><button type="button" data-drop="' + index +
           '" aria-label="Remove line" class="flex size-7 items-center justify-center ' +
-          'rounded-field text-base-content/45 transition-colors hover:bg-base-200 ' +
+          'rounded-field text-fg-tertiary transition-colors hover:bg-base-200 ' +
           'hover:text-error"><span class="hero-trash size-4" aria-hidden="true"></span>' +
           "</button></td></tr>"
         );
@@ -4337,12 +4944,12 @@
   function glanceCard(label, value, note, tone) {
     return (
       '<div class="flex flex-col gap-1 border-t-2 border-base-content/15 pt-2">' +
-      '<span class="text-2xs font-medium uppercase tracking-wider text-base-content/45">' +
+      '<span class="text-2xs font-medium uppercase tracking-wider text-fg-light">' +
       escapeHtml(label) + "</span>" +
       '<span class="font-mono text-2xl font-semibold tabular-nums ' + (tone || "") + '">' +
       value + "</span>" +
       (note
-        ? '<span class="text-xs text-base-content/60">' + escapeHtml(note) + "</span>"
+        ? '<span class="text-xs text-fg-secondary">' + escapeHtml(note) + "</span>"
         : "") +
       "</div>"
     );
@@ -4394,7 +5001,7 @@
       (strong ? " border-t-2 border-base-content/15 text-base font-semibold" : "") +
       '"><span>' + escapeHtml(label) +
       (note
-        ? '<span class="ml-2 text-xs font-normal text-base-content/45">' +
+        ? '<span class="ml-2 text-xs font-normal text-fg-tertiary">' +
           escapeHtml(note) + "</span>"
         : "") +
       '</span><span class="font-mono tabular-nums">' + value + "</span></div>"
@@ -4402,7 +5009,7 @@
   }
 
   var TH =
-    '<tr class="text-xs font-semibold uppercase tracking-wider text-base-content/60">';
+    '<tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">';
 
   /**
    * One data row of a report table.
@@ -4424,18 +5031,18 @@
           '<td class="font-mono">' + escapeHtml(inv.invoice_no) + "</td>" +
           // The year is already stated in the period filter above, so repeating it on
           // every row costs a column's width to say nothing.
-          '<td class="text-base-content/60">' + escapeHtml(dayLabel(inv.date)) + "</td>" +
+          '<td class="text-fg-secondary">' + escapeHtml(dayLabel(inv.date)) + "</td>" +
           // Truncated rather than wrapped: a long name should cost an ellipsis, not turn
           // its whole row into two ragged lines.
           '<td class="truncate" title="' + escapeHtml(inv.customer_name) + '">' +
           named(inv.customer_name) + "</td>" +
           '<td class="text-right font-mono tabular-nums">' + money(inv.gross_subtotal) + "</td>" +
           '<td class="text-right font-mono tabular-nums' +
-          (inv.discount_amount > 0 ? " text-error" : " text-base-content/30") + '">' +
+          (inv.discount_amount > 0 ? " text-error" : " text-fg-extra-light") + '">' +
           (inv.discount_amount > 0 ? money(inv.discount_amount) : "—") + "</td>" +
           '<td class="text-right font-mono tabular-nums">' + money(inv.tax_total) + "</td>" +
           '<td class="text-right font-mono tabular-nums' +
-          (inv.credited_total > 0 ? " text-error" : " text-base-content/30") + '">' +
+          (inv.credited_total > 0 ? " text-error" : " text-fg-extra-light") + '">' +
           (inv.credited_total > 0 ? "−" + money(inv.credited_total) : "—") + "</td>" +
           '<td class="text-right font-mono tabular-nums font-medium">' +
           money(inv.net_total) + "</td>" +
@@ -4444,7 +5051,7 @@
           // reads as missing data, so paid is said out loud here.
           "<td>" +
           (inv.payment_status === "paid"
-            ? '<span class="text-xs text-base-content/45">Paid</span>'
+            ? '<span class="text-xs text-fg-tertiary">Paid</span>'
             : '<span class="whitespace-nowrap rounded-field bg-info/15 px-1.5 py-0.5 ' +
               'text-2xs font-medium uppercase tracking-wider text-info">' +
               (inv.payment_status === "unpaid" ? "Unpaid" : "Part paid") + "</span>") +
@@ -4459,14 +5066,14 @@
         return (
           TR +
           '<td class="font-mono">' + escapeHtml(note.credit_note_no) + "</td>" +
-          '<td class="text-base-content/60">' + escapeHtml(dayLabel(note.date)) + "</td>" +
+          '<td class="text-fg-secondary">' + escapeHtml(dayLabel(note.date)) + "</td>" +
           '<td class="truncate" title="' + escapeHtml(note.customer_name) + '">' +
           named(note.customer_name) + "</td>" +
-          '<td class="font-mono text-base-content/60">' +
+          '<td class="font-mono text-fg-secondary">' +
           escapeHtml(note.original_invoice_no) + "</td>" +
           // The reason is free text and the only cell here that may legitimately be long,
           // so it truncates with the full text on hover.
-          '<td class="truncate text-base-content/60" title="' + escapeHtml(note.reason) + '">' +
+          '<td class="truncate text-fg-secondary" title="' + escapeHtml(note.reason) + '">' +
           escapeHtml(note.reason) + "</td>" +
           '<td class="text-right font-mono tabular-nums">' + money(note.tax_total) + "</td>" +
           '<td class="text-right font-mono tabular-nums text-error">−' +
@@ -4490,7 +5097,7 @@
           colHead("hero-banknotes", "Net", "w-28 text-right") +
           colHead("hero-check-circle", "Status", "w-24") +
           "</tr></thead><tbody>" + invoiceRows + "</tbody></table>"
-        : '<p class="py-4 text-sm text-base-content/45">Nothing was billed in this period.</p>') +
+        : '<p class="py-4 text-sm text-fg-tertiary">Nothing was billed in this period.</p>') +
       "</div>" +
       '<div class="flex flex-col gap-2">' +
       '<h2 class="text-lg font-semibold tracking-tight">Credit notes issued</h2>' +
@@ -4504,7 +5111,7 @@
           colHead("hero-scale", "Tax", "w-24 text-right") +
           colHead("hero-currency-rupee", "Amount", "w-28 text-right") +
           "</tr></thead><tbody>" + creditRows + "</tbody></table>"
-        : '<p class="py-4 text-sm text-base-content/45">Nothing came back in this period.</p>') +
+        : '<p class="py-4 text-sm text-fg-tertiary">Nothing came back in this period.</p>') +
       "</div>" +
       '<div class="flex w-full max-w-lg flex-col self-end">' +
       totalRow("Gross sales", rupees(totals.gross_sales), "before discounts") +
@@ -4543,7 +5150,7 @@
 
   function rateRows(rows, negative) {
     if (!rows.length) {
-      return '<tr><td colspan="6" class="py-3 text-sm text-base-content/45">Nothing at any rate.</td></tr>';
+      return '<tr><td colspan="6" class="py-3 text-sm text-fg-tertiary">Nothing at any rate.</td></tr>';
     }
     return rows
       .map(function (r) {
@@ -4566,7 +5173,7 @@
       '<div class="flex flex-col gap-2">' +
       '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
       '<h2 class="text-lg font-semibold tracking-tight">' + escapeHtml(title) + "</h2>" +
-      (note ? '<p class="text-xs text-base-content/60">' + escapeHtml(note) + "</p>" : "") +
+      (note ? '<p class="text-xs text-fg-secondary">' + escapeHtml(note) + "</p>" : "") +
       "</div>" +
       '<table class="grid-table w-full text-left"><thead>' + TH +
       colHead("hero-receipt-percent", "Rate", "w-28") +
@@ -4598,8 +5205,8 @@
         return (
           TR +
           '<td class="font-mono">' + escapeHtml(p.place_of_supply) + "</td>" +
-          '<td class="font-mono text-base-content/60">' +
-          (p.gstin ? escapeHtml(p.gstin) : '<span class="text-base-content/45">B2C</span>') +
+          '<td class="font-mono text-fg-secondary">' +
+          (p.gstin ? escapeHtml(p.gstin) : '<span class="text-fg-tertiary">B2C</span>') +
           "</td>" +
           '<td class="font-mono">' + money(p.tax_rate) + "%</td>" +
           '<td class="text-right font-mono tabular-nums">' + money(p.taxable_value) + "</td>" +
@@ -4622,7 +5229,7 @@
       '<div class="flex flex-col gap-2">' +
       '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
       '<h2 class="text-lg font-semibold tracking-tight">By place of supply</h2>' +
-      '<p class="text-xs text-base-content/60">Sales only — GSTR-1 reports credit notes ' +
+      '<p class="text-xs text-fg-secondary">Sales only — GSTR-1 reports credit notes ' +
       "separately</p></div>" +
       (summary.by_place.length
         ? '<table class="grid-table w-full text-left"><thead>' + TH +
@@ -4634,14 +5241,14 @@
           colHead("hero-scale", "SGST", "w-32 text-right") +
           colHead("hero-scale", "IGST", "w-32 text-right") +
           "</tr></thead><tbody>" + placeRows + "</tbody></table>"
-        : '<p class="py-4 text-sm text-base-content/45">Nothing was billed in this period.</p>') +
+        : '<p class="py-4 text-sm text-fg-tertiary">Nothing was billed in this period.</p>') +
       "</div>"
     );
   }
 
   function renderTopItems(items) {
     if (!items.length) {
-      return '<p class="py-6 text-sm text-base-content/45">Nothing sold in this period.</p>';
+      return '<p class="py-6 text-sm text-fg-tertiary">Nothing sold in this period.</p>';
     }
     var rows = items
       .map(function (item) {
@@ -4654,7 +5261,7 @@
           escapeHtml(item.description) + "</td>" +
           '<td class="text-right font-mono tabular-nums">' + item.qty + "</td>" +
           '<td class="text-right font-mono tabular-nums' +
-          (item.credited_qty > 0 ? " text-error" : " text-base-content/30") + '">' +
+          (item.credited_qty > 0 ? " text-error" : " text-fg-extra-light") + '">' +
           (item.credited_qty > 0 ? "−" + item.credited_qty : "—") + "</td>" +
           '<td class="text-right font-mono tabular-nums font-medium">' +
           money(item.revenue) + "</td>" +
@@ -4662,7 +5269,7 @@
           // glance, rather than two screens and a memory.
           '<td class="text-right">' +
           (item.stock_quantity == null
-            ? '<span class="text-base-content/30">—</span>'
+            ? '<span class="text-fg-extra-light">—</span>'
             : '<span class="font-mono text-sm tabular-nums">' + item.stock_quantity +
               "</span>" +
               (item.low_stock
@@ -4678,7 +5285,7 @@
       '<div class="flex flex-col gap-2">' +
       '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
       '<h2 class="text-lg font-semibold tracking-tight">Top selling items</h2>' +
-      '<p class="text-xs text-base-content/60">Quantity and revenue are both net of ' +
+      '<p class="text-xs text-fg-secondary">Quantity and revenue are both net of ' +
       "returns; revenue is after discounts</p></div>" +
       '<table class="grid-table w-full table-fixed text-left"><thead>' + TH +
       colHead("hero-cube", "Item Code", "w-44") +
@@ -4891,7 +5498,7 @@
               '<td class="py-2">' + escapeHtml(row.description) + "</td>" +
               '<td class="py-2 text-right font-mono tabular-nums">' + money(row.qty) +
               (row.credited_qty > 0
-                ? '<span class="ml-1 text-2xs text-base-content/45">(−' +
+                ? '<span class="ml-1 text-2xs text-fg-tertiary">(−' +
                   money(row.credited_qty) + ")</span>"
                 : "") +
               "</td>" +
@@ -4941,7 +5548,7 @@
       ok: "text-success",
       warn: "text-warning",
       bad: "text-error",
-      idle: "text-base-content/45",
+      idle: "text-fg-tertiary",
     };
 
     var tone;
@@ -5240,9 +5847,9 @@
               '<span class="font-mono text-sm tabular-nums">−' + rupees(note.grand_total) +
               "</span>" +
               "</div>" +
-              '<p class="mt-1 text-sm text-base-content/60">' + escapeHtml(note.reason) +
+              '<p class="mt-1 text-sm text-fg-secondary">' + escapeHtml(note.reason) +
               "</p>" +
-              '<p class="mt-1 font-mono text-xs text-base-content/45">' +
+              '<p class="mt-1 font-mono text-xs text-fg-tertiary">' +
               escapeHtml(dateOnly(note.date)) +
               (entry.created_by
                 ? " · issued by " + escapeHtml(entry.created_by.display_name)
@@ -5285,7 +5892,7 @@
         return (
           '<div class="flex items-baseline justify-between gap-4 py-1">' +
           '<dt class="text-sm ' +
-          (negative ? "text-error" : "text-base-content/60") + '">' +
+          (negative ? "text-error" : "text-fg-secondary") + '">' +
           escapeHtml(entry[0]) +
           '</dt><dd class="font-mono text-sm tabular-nums' +
           (negative ? ' text-error">' : '">') +
@@ -5301,7 +5908,7 @@
       'transition-colors hover:bg-base-200/60" aria-expanded="' + open + '">' +
       '<span class="flex items-baseline gap-2 text-base font-semibold">' +
       escapeHtml(label) +
-      '<span class="hero-chevron-down size-4 shrink-0 self-center text-base-content/45 ' +
+      '<span class="hero-chevron-down size-4 shrink-0 self-center text-fg-tertiary ' +
       'transition-transform' + (open ? " rotate-180" : "") + '" aria-hidden="true"></span>' +
       "</span>" +
       '<span class="font-mono text-2xl font-semibold tabular-nums">' +
@@ -5346,7 +5953,7 @@
               '<td class="py-2 text-right font-mono tabular-nums">' + money(line.billed_qty) +
               "</td>" +
               '<td class="py-2 pr-4 text-right font-mono tabular-nums ' +
-              'text-base-content/60">' + money(line.credited_qty) + "</td>" +
+              'text-fg-secondary">' + money(line.credited_qty) + "</td>" +
               '<td class="py-2 text-right">' +
               '<input type="number" min="0" step="any" value="0" data-credit="' + index +
               '" max="' + line.creditable_qty + '"' + (spent ? " disabled" : "") +
@@ -5355,7 +5962,7 @@
               'bg-base-100 px-2 text-right font-mono text-sm tabular-nums ' +
               'focus:border-base-content/30 focus:outline-none focus:ring-2 ' +
               'focus:ring-base-content/10 disabled:bg-base-200 ' +
-              'disabled:text-base-content/60" />' +
+              'disabled:text-fg-secondary" />' +
               "</td></tr>"
             );
           })

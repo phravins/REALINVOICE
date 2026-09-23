@@ -75,6 +75,7 @@ fn set_threshold(db: &mut Db, code: &str, threshold: Option<f64>) {
         custom: false,
         is_stock_tracked: existing.is_stock_tracked,
         low_stock_threshold: threshold,
+        barcode: None,
     })
     .expect("set threshold");
 }
@@ -225,6 +226,7 @@ fn a_custom_item_is_never_tracked_however_it_is_asked_for() {
             custom: true,
             is_stock_tracked: true,
             low_stock_threshold: Some(5.0),
+            barcode: None,
         })
         .unwrap();
     assert!(!forced.is_stock_tracked, "custom overrules the flag");
@@ -248,6 +250,7 @@ fn opting_an_item_in_gives_it_a_count_and_opting_out_and_back_keeps_it() {
             custom: false,
             is_stock_tracked: tracked,
             low_stock_threshold: if tracked { Some(10.0) } else { None },
+            barcode: None,
         })
         .unwrap()
     };
@@ -446,6 +449,7 @@ fn an_item_with_no_threshold_is_never_low_however_empty_it_is() {
         custom: false,
         is_stock_tracked: true,
         low_stock_threshold: None,
+        barcode: None,
     })
     .unwrap();
 
@@ -783,6 +787,7 @@ fn an_existing_catalogue_comes_through_010_untracked_and_intact() {
         custom: false,
         is_stock_tracked: true,
         low_stock_threshold: Some(10.0),
+        barcode: None,
     })
     .unwrap();
 

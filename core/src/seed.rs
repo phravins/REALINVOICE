@@ -61,6 +61,11 @@ pub fn demo_customers() -> Vec<NewCustomer> {
 /// shelf and cannot run out, and a reorder warning on it would be noise that teaches an
 /// owner to ignore the real ones.
 ///
+/// The physical goods carry barcodes shaped like the ones on a real shelf — 890 is
+/// India's GS1 prefix — so a shop can test a scanner the day it arrives. The licence and
+/// the loose sand have none, because a licence has nothing to print one on and sand is
+/// sold by the unit out of a heap.
+///
 /// None of them gets a reorder point, and that is deliberate. They all start at zero,
 /// because nobody has told this install what is in its storeroom yet — so seeding
 /// thresholds would open a brand-new install on five items shouting "reorder", every one
@@ -76,6 +81,7 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "NOS".into(),
             custom: false,
+            barcode: Some("8901234500017".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
         },
@@ -86,6 +92,7 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "LIC".into(),
             custom: false,
+            barcode: None,
             is_stock_tracked: false,
             low_stock_threshold: None,
         },
@@ -96,6 +103,7 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 28.0,
             uom: "BAG".into(),
             custom: false,
+            barcode: Some("8901234500024".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
         },
@@ -106,6 +114,7 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "ROD".into(),
             custom: false,
+            barcode: Some("8901234500031".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
         },
@@ -116,6 +125,7 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "NOS".into(),
             custom: false,
+            barcode: Some("8901234500048".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
         },
@@ -126,6 +136,7 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 18.0,
             uom: "CAN".into(),
             custom: false,
+            barcode: Some("8901234500055".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
         },
@@ -136,6 +147,7 @@ pub fn demo_items() -> Vec<NewItem> {
             tax_rate: 5.0,
             uom: "UNIT".into(),
             custom: false,
+            barcode: None,
             is_stock_tracked: true,
             low_stock_threshold: None,
         },

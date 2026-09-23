@@ -106,8 +106,13 @@ Keys are the column names. Money is a JSON number in rupees; `id` fields are int
                                       // running total of stock_movements — an item row
                                       // is not re-queued when a sale moves it, so treat
                                       // this as a snapshot and sum the movements.
-  "low_stock_threshold": 80.0 }       // null means no reorder point was set, which is
+  "low_stock_threshold": 80.0,        // null means no reorder point was set, which is
                                       // NOT a reorder point of zero.
+  "barcode": "8901234500024" }        // the MANUFACTURER's code off the packet, distinct
+                                      // from item_code. Unique across items when set, and
+                                      // null for anything that does not carry one, which
+                                      // is every service and all loose goods. Absent on
+                                      // rows queued before this field existed.
 
 // invoices
 { "id": 1, "invoice_no": "RI-2026-0001", "date": "2026-09-13", "customer_id": 1,

@@ -124,6 +124,13 @@ pub struct Item {
     /// "do not tell me".
     #[serde(default)]
     pub low_stock_threshold: Option<f64>,
+    /// What is printed on the product — an EAN-13, a UPC-A, or a code the shop printed
+    /// itself for something that arrived unmarked.
+    ///
+    /// Not a second `item_code`. The SKU is the shop's name for the thing; this is the
+    /// manufacturer's, and most items have neither the same one nor any at all.
+    #[serde(default)]
+    pub barcode: Option<String>,
 }
 
 impl Item {
@@ -158,6 +165,8 @@ pub struct NewItem {
     pub is_stock_tracked: bool,
     #[serde(default)]
     pub low_stock_threshold: Option<f64>,
+    #[serde(default)]
+    pub barcode: Option<String>,
 }
 
 impl NewItem {
@@ -178,6 +187,7 @@ impl NewItem {
             custom: false,
             is_stock_tracked: false,
             low_stock_threshold: None,
+            barcode: None,
         }
     }
 }
