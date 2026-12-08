@@ -14,6 +14,7 @@ use serde::Serialize;
 
 use crate::auth;
 use crate::error::{CoreError, Result};
+use crate::sync::{merge, Applied, Decision, RemoteRow, Stamp};
 /// Every column of `invoices`, in the order [`invoice_from_row`] reads them. Written
 /// once so a new column cannot be added to some queries and forgotten in others.
 const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst, sgst, igst,
@@ -3785,7 +3786,8 @@ impl Db {
     /// anything that wants the whole backlog. The worker takes [`Db::next_sync_batch`].
     pub fn pending_sync_rows(&self) -> Result<Vec<SyncQueueRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, table_name, row_id, op, payload_json, created_at, synced_at
+            "SELECT id, table_name, row_id, uid, op, payload_json, created_at,
+                      updated_at_ms, origin_node, synced_at
                FROM sync_queue
               WHERE synced_at IS NULL
               ORDER BY id",
@@ -3802,7 +3804,8 @@ impl Db {
     /// A batch that fails is retried as the same batch, so that order survives retries.
     pub fn next_sync_batch(&self, limit: usize) -> Result<Vec<SyncQueueRow>> {
         let mut stmt = self.conn.prepare(
-            "SELECT id, table_name, row_id, op, payload_json, created_at, synced_at
+            "SELECT id, table_name, row_id, uid, op, payload_json, created_at,
+                      updated_at_ms, origin_node, synced_at
                FROM sync_queue
               WHERE synced_at IS NULL
               ORDER BY id
@@ -4286,6 +4289,276 @@ impl Db {
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     }
+
+    // ====================================================== applying a pulled row
+
+    /// The cursor: the highest server sequence this node has taken.
+    pub const SYNC_CURSOR_KEY: &'static str = "sync_cursor";
+
+    pub fn sync_cursor(&self) -> Result<i64> {
+        Ok(self
+            .get_setting(Self::SYNC_CURSOR_KEY)?
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            .unwrap_or(0))
+    }
+
+    /// Moved only once every row of a page has been applied, so an interrupted pull is
+    /// repeated rather than skipped.
+    pub fn set_sync_cursor(&mut self, cursor: i64) -> Result<()> {
+        self.set_setting(Self::SYNC_CURSOR_KEY, &cursor.to_string())
+    }
+
+    /// What this node holds for a uid: its stamp, or the tombstone's if it was deleted.
+    ///
+    /// Returning the tombstone's stamp in place of the row's is what stops a deleted
+    /// customer coming back. A till that was offline during the deletion still holds the
+    /// old row and will push it; that push is older than the tombstone, so [`merge`]
+    /// refuses it. Without this the customer would reappear and nobody would know why.
+    fn held_stamp(&self, table: &str, uid: &str) -> Result<Option<Stamp>> {
+        let tomb: Option<(i64, String)> = self
+            .conn
+            .query_row(
+                "SELECT deleted_at_ms, origin_node FROM deletes WHERE table_name = ?1 AND uid = ?2",
+                params![table, uid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        if let Some((ms, node)) = tomb {
+            return Ok(Some(Stamp::new(ms, node)));
+        }
+
+        // A live row's stamp can come from either of two places, and the newer one is the
+        // one that counts:
+        //
+        //   `sync_queue`   — this node wrote it. Every local write records itself there.
+        //   `sync_applied` — it arrived from the far end, which logs nothing (that is the
+        //                    echo guard), so the arrival is recorded here instead.
+        //
+        // A row that was pulled and then edited here has both, and the local edit is the
+        // later of the two. Taking the max is what makes a replayed page a no-op while
+        // still letting a local edit win against the copy it came from.
+        let mut best: Option<Stamp> = None;
+        let mut consider = |ms: i64, node: String| {
+            let s = Stamp::new(ms, node);
+            if best.as_ref().map_or(true, |b| s > *b) {
+                best = Some(s);
+            }
+        };
+
+        if let Some((ms, node)) = self
+            .conn
+            .query_row(
+                "SELECT updated_at_ms, origin_node FROM sync_queue
+                  WHERE table_name = ?1 AND uid = ?2
+                  ORDER BY updated_at_ms DESC, id DESC LIMIT 1",
+                params![table, uid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+        {
+            consider(ms, node);
+        }
+
+        if let Some((ms, node)) = self
+            .conn
+            .query_row(
+                "SELECT updated_at_ms, origin_node FROM sync_applied
+                  WHERE table_name = ?1 AND uid = ?2",
+                params![table, uid],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+        {
+            consider(ms, node);
+        }
+
+        Ok(best)
+    }
+
+    /// Applies one row from the far end.
+    ///
+    /// Writes directly rather than through `create_customer` and friends: those log every
+    /// write, and a logged pull would be pushed straight back, handed to the next node,
+    /// logged again — the row would circulate forever. Nothing here touches `sync_queue`.
+    ///
+    /// Only the catalogue tables this node can merge are implemented; a row for anything
+    /// else is reported as refused rather than guessed at, so an unknown table is visible
+    /// instead of silently dropped.
+    pub fn apply_remote(&mut self, row: &RemoteRow) -> Result<Applied> {
+        let op = row.sync_op().map_err(CoreError::Invalid)?;
+        let held = self.held_stamp(&row.table_name, &row.uid)?;
+        let decision = merge(&row.table_name, held.as_ref(), &row.stamp(), op);
+
+        if decision == Decision::Accept {
+            match row.table_name.as_str() {
+                "customers" => self.apply_customer(row, op)?,
+                "items" => self.apply_item(row, op)?,
+                _ => {
+                    return Ok(Applied {
+                        uid: row.uid.clone(),
+                        table_name: row.table_name.clone(),
+                        decision: Decision::Refuse(
+                            "this node cannot apply that table yet — see docs/sync-protocol.md",
+                        ),
+                    })
+                }
+            }
+            // Remembered so a replayed page is cheap, and so the cursor can move.
+            self.conn.execute(
+                "INSERT INTO sync_applied (uid, table_name, server_seq, updated_at_ms, origin_node)
+                 VALUES (?1, ?2, ?3, ?4, ?5)
+                 ON CONFLICT (table_name, uid) DO UPDATE
+                   SET server_seq = excluded.server_seq,
+                       updated_at_ms = excluded.updated_at_ms,
+                       origin_node = excluded.origin_node,
+                       applied_at = datetime('now')",
+                params![
+                    row.uid,
+                    row.table_name,
+                    row.server_seq,
+                    row.updated_at_ms,
+                    row.origin_node
+                ],
+            )?;
+        }
+
+        Ok(Applied { uid: row.uid.clone(), table_name: row.table_name.clone(), decision })
+    }
+
+    /// Writes a pulled customer. Insert or update is decided by what is here, not by what
+    /// the far end called it: a node that missed the insert and received only a later
+    /// update must still end up with the row.
+    fn apply_customer(&mut self, row: &RemoteRow, op: SyncOp) -> Result<()> {
+        if op == SyncOp::Delete {
+            return self.apply_delete("customers", row);
+        }
+        let p = &row.payload;
+        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let mobile = p.get("mobile").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        if name.trim().is_empty() || mobile.trim().is_empty() {
+            return Err(CoreError::Invalid("a customer needs a name and a mobile".into()));
+        }
+        let gstin = p.get("gstin").and_then(|v| v.as_str()).map(str::to_string);
+        let pos = p.get("place_of_supply").and_then(|v| v.as_str()).unwrap_or("TN").to_string();
+        let credit_limit = p.get("credit_limit").and_then(|v| v.as_f64());
+
+        let existing: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM customers WHERE uid = ?1", [&row.uid], |r| r.get(0))
+            .optional()?;
+
+        match existing {
+            Some(id) => {
+                self.conn.execute(
+                    "UPDATE customers
+                        SET name = ?1, mobile = ?2, gstin = ?3, place_of_supply = ?4,
+                            credit_limit = ?5
+                      WHERE id = ?6",
+                    params![name, mobile, gstin, pos, credit_limit, id],
+                )?;
+            }
+            None => {
+                // uid is supplied, so the trigger leaves it alone and the row keeps the
+                // identity it has on every other node.
+                self.conn.execute(
+                    "INSERT INTO customers (uid, name, mobile, gstin, place_of_supply, credit_limit)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![row.uid, name, mobile, gstin, pos, credit_limit],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_item(&mut self, row: &RemoteRow, op: SyncOp) -> Result<()> {
+        if op == SyncOp::Delete {
+            return self.apply_delete("items", row);
+        }
+        let p = &row.payload;
+        let code = p.get("item_code").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        if code.trim().is_empty() {
+            return Err(CoreError::Invalid("an item needs an item_code".into()));
+        }
+        let description =
+            p.get("description").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let rate = p.get("rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let tax_rate = p.get("tax_rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let uom = p.get("uom").and_then(|v| v.as_str()).unwrap_or("NOS").to_string();
+        let barcode = p.get("barcode").and_then(|v| v.as_str()).map(str::to_string);
+
+        let existing: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM items WHERE uid = ?1", [&row.uid], |r| r.get(0))
+            .optional()?;
+
+        match existing {
+            Some(id) => {
+                // `stock_quantity` is deliberately absent. It is this node's own running
+                // total of its own stock movements; taking the far end's would overwrite
+                // what is actually on these shelves with what is on somebody else's.
+                self.conn.execute(
+                    "UPDATE items
+                        SET item_code = ?1, description = ?2, rate = ?3, tax_rate = ?4,
+                            uom = ?5, barcode = ?6
+                      WHERE id = ?7",
+                    params![code, description, rate, tax_rate, uom, barcode, id],
+                )?;
+            }
+            None => {
+                self.conn.execute(
+                    "INSERT INTO items (uid, item_code, description, rate, tax_rate, uom, barcode)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![row.uid, code, description, rate, tax_rate, uom, barcode],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Records a tombstone and removes the row, if it is safe to remove.
+    ///
+    /// The tombstone is written whether or not the row is here: a node that never had it
+    /// still has to remember that it is gone, or a later stale copy would bring it back.
+    fn apply_delete(&mut self, table: &str, row: &RemoteRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO deletes (table_name, uid, deleted_at_ms, origin_node, reason)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (table_name, uid) DO UPDATE
+               SET deleted_at_ms = excluded.deleted_at_ms,
+                   origin_node = excluded.origin_node",
+            params![
+                table,
+                row.uid,
+                row.updated_at_ms,
+                row.origin_node,
+                row.payload.get("reason").and_then(|v| v.as_str())
+            ],
+        )?;
+
+        // A customer with bills, or an item that has been sold, is referenced by the
+        // ledger. Removing it would orphan a record of something that happened, so the
+        // tombstone stands and the row stays — the far end's own delete should have been
+        // refused for the same reason.
+        let referenced: i64 = match table {
+            "customers" => self.conn.query_row(
+                "SELECT count(*) FROM invoices WHERE customer_id =
+                   (SELECT id FROM customers WHERE uid = ?1)",
+                [&row.uid],
+                |r| r.get(0),
+            )?,
+            "items" => self.conn.query_row(
+                "SELECT count(*) FROM invoice_lines WHERE item_id =
+                   (SELECT id FROM items WHERE uid = ?1)",
+                [&row.uid],
+                |r| r.get(0),
+            )?,
+            _ => 0,
+        };
+        if referenced == 0 {
+            self.conn.execute(&format!("DELETE FROM {table} WHERE uid = ?1"), [&row.uid])?;
+        }
+        Ok(())
+    }
 }
 
 /// Floating-point slack when comparing a credited quantity against what remains.
@@ -4414,10 +4687,26 @@ fn enqueue<T: Serialize>(
     payload: &T,
 ) -> Result<()> {
     let payload_json = serde_json::to_string(payload)?;
+
+    // The row's global identity, copied into the log so the far end has something to key
+    // on. Read here rather than passed in because the uid is filled by a trigger on the
+    // business table, which has already fired by this point — the insert that caused
+    // this call is earlier in the same transaction.
+    //
+    // `table_name` is a literal at all twenty call sites, never anything a user typed,
+    // so formatting it into the statement is safe. It cannot be bound: SQLite takes
+    // parameters for values, not for identifiers.
+    let uid: Option<String> = tx
+        .query_row(&format!("SELECT uid FROM {table_name} WHERE id = ?1"), params![row_id], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .flatten();
+
     tx.execute(
-        "INSERT INTO sync_queue (table_name, row_id, op, payload_json)
-         VALUES (?1, ?2, ?3, ?4)",
-        params![table_name, row_id, op.as_str(), payload_json],
+        "INSERT INTO sync_queue (table_name, row_id, uid, op, payload_json)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![table_name, row_id, uid, op.as_str(), payload_json],
     )?;
     Ok(())
 }
@@ -4625,10 +4914,13 @@ fn sync_row_from_row(row: &Row<'_>) -> rusqlite::Result<SyncQueueRow> {
         id: row.get(0)?,
         table_name: row.get(1)?,
         row_id: row.get(2)?,
-        op: row.get(3)?,
-        payload_json: row.get(4)?,
-        created_at: row.get(5)?,
-        synced_at: row.get(6)?,
+        uid: row.get(3)?,
+        op: row.get(4)?,
+        payload_json: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at_ms: row.get(7)?,
+        origin_node: row.get(8)?,
+        synced_at: row.get(9)?,
     })
 }
 

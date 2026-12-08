@@ -23,6 +23,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
     ("011_quotations", include_str!("../migrations/011_quotations.sql")),
     ("012_report_indexes", include_str!("../migrations/012_report_indexes.sql")),
     ("013_barcodes", include_str!("../migrations/013_barcodes.sql")),
+    ("014_two_way_sync", include_str!("../migrations/014_two_way_sync.sql")),
 ];
 
 /// Applies every migration that hasn't run yet against `conn`.

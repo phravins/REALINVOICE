@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::db::Db;
 use crate::error::Result;
-use crate::models::SyncQueueRow;
+use crate::models::{SyncOp, SyncQueueRow};
 
 /// Rows per POST. A counter that has been offline all day should catch up in several
 /// modest requests rather than one that times out halfway through.
@@ -214,6 +214,216 @@ impl SyncBatch {
     pub fn ids(&self) -> Vec<i64> {
         self.rows.iter().map(|r| r.id).collect()
     }
+}
+
+/* ============================================================== two-way merge
+ *
+ * Going both ways needs an answer to one question that a one-way push never asked: when
+ * a row arrives from the far end and we already have that row, which one is right?
+ *
+ * The answer is not the same for every table, and getting that wrong is how a sync
+ * corrupts a shop's books. So the tables are split in two, by what kind of statement the
+ * record is.
+ */
+
+/// What kind of statement a table's rows make.
+///
+/// This is the distinction the whole merge turns on, and it is a domain fact rather than
+/// a technical one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordClass {
+    /// **A record of something that happened.** An invoice was issued. Money was taken.
+    /// Stock moved. These are written once and never edited, because the event they
+    /// describe is over — you do not amend a bill the customer is holding, you issue a
+    /// credit note, which is another ledger row.
+    ///
+    /// Two nodes therefore cannot disagree about one: whoever wrote it is the only one
+    /// who ever will. The merge for a ledger row is simply "do I already have this?".
+    Ledger,
+
+    /// **A record of how things are now.** A customer's phone number. An item's rate. A
+    /// quotation still being negotiated. These are edited, by either side, repeatedly.
+    ///
+    /// Here disagreement is real and has to be resolved — see [`merge`].
+    Catalogue,
+}
+
+/// Which class a table belongs to. Unknown tables are treated as catalogue, which is the
+/// cautious answer: it resolves by clock rather than refusing, so a table added on the
+/// web before it exists here still syncs instead of silently dropping.
+pub fn class_of(table: &str) -> RecordClass {
+    match table {
+        "invoices" | "invoice_lines" | "credit_notes" | "credit_note_lines" | "payments"
+        | "stock_movements" | "purchases" | "purchase_lines" => RecordClass::Ledger,
+        _ => RecordClass::Catalogue,
+    }
+}
+
+/// Where a row sits in the logical clock.
+///
+/// Not a wall clock. Two tills and a web server do not agree on the time, and NTP is not
+/// a thing a hardware shop runs. What this gives is a *total order that both ends compute
+/// identically* — which is all a merge needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stamp {
+    /// Milliseconds since the epoch, as the writing node saw it. Milliseconds rather than
+    /// seconds because two edits to one customer inside the same second are ordinary, and
+    /// a clock that cannot separate them falls through to the tie-break far too often.
+    pub updated_at_ms: i64,
+    /// The node that wrote it. The tie-break, and the reason this ordering is total:
+    /// node ids are unique, so no two distinct writes can compare equal.
+    pub origin_node: String,
+}
+
+impl Stamp {
+    pub fn new(updated_at_ms: i64, origin_node: impl Into<String>) -> Self {
+        Self { updated_at_ms, origin_node: origin_node.into() }
+    }
+}
+
+impl PartialOrd for Stamp {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Stamp {
+    /// Time first, then node id.
+    ///
+    /// The node tie-break is not arbitrary dressing: without it, two nodes that wrote in
+    /// the same millisecond would each keep their own version and the two databases would
+    /// stay different forever, each believing it had converged. With it, both sides pick
+    /// the same winner without asking a server, because both are comparing the same two
+    /// strings.
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.updated_at_ms
+            .cmp(&other.updated_at_ms)
+            .then_with(|| self.origin_node.cmp(&other.origin_node))
+    }
+}
+
+/// What to do with an incoming row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Decision {
+    /// Write it. Either we have never seen it, or it is newer than what we hold.
+    Accept,
+    /// Keep ours. Theirs is older.
+    Keep,
+    /// Ours already is theirs. Not an error — a batch is retried whenever a response is
+    /// lost, so seeing the same row twice is the normal case, not the exceptional one.
+    AlreadyHave,
+    /// Not allowed, and the reason. The row is dropped and the operator is told.
+    Refuse(&'static str),
+}
+
+/// Decides one row.
+///
+/// `local` is `None` when we hold no such row — which covers both "never seen" and
+/// "deleted here", because the caller checks tombstones first and passes the tombstone's
+/// stamp as `local` when there is one. That is what stops a deleted customer being
+/// resurrected by a till that was offline when the deletion happened and still holds the
+/// old row: the tombstone is newer, so the stale insert loses.
+pub fn merge(table: &str, local: Option<&Stamp>, incoming: &Stamp, op: SyncOp) -> Decision {
+    match (class_of(table), local) {
+        // Nothing here yet. Take whatever it is — including a deletion, which is recorded
+        // as a tombstone so that a late-arriving insert of the same row loses to it.
+        (_, None) => Decision::Accept,
+
+        // A ledger row we already hold. It cannot have changed, because nothing edits
+        // one, so this is a replay and there is nothing to do.
+        (RecordClass::Ledger, Some(_)) => match op {
+            SyncOp::Insert | SyncOp::Update => Decision::AlreadyHave,
+            // Refusing rather than obeying. A bill, a payment or a stock movement is the
+            // shop's evidence of what happened; if it was wrong the remedy is a credit
+            // note or an adjustment, each of which is its own ledger row and leaves the
+            // original standing. A sync that could erase one would make the books
+            // depend on whatever the network last delivered.
+            SyncOp::Delete => Decision::Refuse(
+                "a ledger record cannot be deleted by sync — issue a credit note or an \
+                 adjustment instead",
+            ),
+        },
+
+        // A catalogue row we already hold. Later wins; equal means it is ours already.
+        (RecordClass::Catalogue, Some(ours)) => match incoming.cmp(ours) {
+            std::cmp::Ordering::Greater => Decision::Accept,
+            std::cmp::Ordering::Less => Decision::Keep,
+            std::cmp::Ordering::Equal => Decision::AlreadyHave,
+        },
+    }
+}
+
+/* ============================================================ applying a pull
+ *
+ * The other half of going both ways: taking a row the far end wrote and putting it here.
+ *
+ * This deliberately does NOT go through the ordinary write paths. `create_customer` and
+ * friends validate, allocate numbers, recompute balances and — crucially — write to the
+ * change log. Running a pulled row through them would queue it straight back to the
+ * server, which would hand it to the next node, which would queue it again: the row would
+ * circulate forever, growing a log entry on every hop. So an applied row is written
+ * directly, under the uid the far end gave it, and nothing is logged.
+ */
+
+/// One row as the far end sent it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RemoteRow {
+    /// The server's own sequence number. Monotonic across every node, and what the cursor
+    /// counts — not a timestamp, because the ordering that matters for "have I seen this"
+    /// is the server's, while the ordering that matters for "which is newer" is the
+    /// logical clock below.
+    pub server_seq: i64,
+    pub table_name: String,
+    pub uid: String,
+    pub op: String,
+    pub updated_at_ms: i64,
+    pub origin_node: String,
+    pub payload: serde_json::Value,
+}
+
+impl RemoteRow {
+    pub fn stamp(&self) -> Stamp {
+        Stamp::new(self.updated_at_ms, self.origin_node.clone())
+    }
+
+    pub fn sync_op(&self) -> std::result::Result<SyncOp, String> {
+        match self.op.as_str() {
+            "insert" => Ok(SyncOp::Insert),
+            "update" => Ok(SyncOp::Update),
+            "delete" => Ok(SyncOp::Delete),
+            other => Err(format!("unknown op {other:?}")),
+        }
+    }
+}
+
+/// What a pull asks for.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullRequest {
+    pub node_id: String,
+    /// The highest `server_seq` this node has applied. The server returns what comes
+    /// after it. Starts at 0, which asks for everything.
+    pub cursor: i64,
+}
+
+/// What a pull answers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PullResponse {
+    pub rows: Vec<RemoteRow>,
+    /// The server's highest sequence as of this answer. The node stores it only once
+    /// every row in `rows` has been applied, so an interrupted pull is simply repeated.
+    pub cursor: i64,
+    /// Whether more is waiting. A till that has been off for a week pulls in pages
+    /// rather than in one request that times out.
+    #[serde(default)]
+    pub more: bool,
+}
+
+/// What became of one applied row, for the operator and for the tests.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Applied {
+    pub uid: String,
+    pub table_name: String,
+    pub decision: Decision,
 }
 
 /// Doubling backoff, capped.

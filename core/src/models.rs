@@ -664,9 +664,16 @@ pub struct SyncQueueRow {
     pub id: i64,
     pub table_name: String,
     pub row_id: i64,
+    /// The row's global identity, which is what the far end keys on. `None` only for
+    /// entries queued before 014 and already sent.
+    pub uid: Option<String>,
     pub op: String,
     pub payload_json: String,
     pub created_at: String,
+    /// The logical clock this write sits at. See `sync::Stamp`.
+    pub updated_at_ms: i64,
+    /// Which node wrote it. The merge's tie-break, and the echo check.
+    pub origin_node: String,
     pub synced_at: Option<String>,
 }
 
@@ -676,6 +683,9 @@ pub struct SyncQueueRow {
 pub enum SyncOp {
     Insert,
     Update,
+    /// Only ever written for a catalogue row, and only when nothing in the ledger refers
+    /// to it. See `sync::merge`.
+    Delete,
 }
 
 impl SyncOp {
@@ -683,6 +693,7 @@ impl SyncOp {
         match self {
             SyncOp::Insert => "insert",
             SyncOp::Update => "update",
+            SyncOp::Delete => "delete",
         }
     }
 }
