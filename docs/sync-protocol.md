@@ -2,6 +2,12 @@
 
 What the Office Console POSTs, and what the back office has to answer.
 
+> **This document covers the push direction only.** Pull — the back office handing changes
+> *down* to a till, so that a customer entered on the web appears at the counter — is in
+> [`sync-two-way.md`](sync-two-way.md), along with the global ids, tombstones and merge
+> rule it needs. Everything below still holds; two-way adds to it rather than replacing
+> it, and `op` now admits a third value, `delete`.
+
 > **This contract is not derived from an Ecto schema.** The Back-Office Web (stage 2) does
 > not exist yet — there is no Elixir in this repository — so there was nothing to match
 > field-for-field against. What follows is the shape the desktop *actually sends*, pinned
