@@ -608,6 +608,29 @@ pub fn set_sync_token(token: String, state: State<'_, AppState>) -> Result<SyncV
     sync_status(state)
 }
 
+/// Stores the signing secret the back office issued for this node, beside its token.
+/// Owner-only.
+///
+/// Kept exactly like the token: in this node's own `settings` table and nowhere else, and
+/// never returned to the frontend — `sync_status` says only whether one is set. With a
+/// secret stored, every push and pull is signed; a back office that requires signing
+/// refuses anything else. An empty value clears it.
+#[tauri::command]
+pub fn set_sync_signing_secret(
+    secret: String,
+    state: State<'_, AppState>,
+) -> Result<SyncView, String> {
+    require_owner(&state)?;
+    let secret = secret.trim().to_string();
+
+    state.db().set_setting(sync::SIGNING_SECRET_KEY, &secret).map_err(|e| e.to_string())?;
+    if let Some(handle) = state.sync() {
+        handle.signing_changed(!secret.is_empty());
+        handle.sync_now();
+    }
+    sync_status(state)
+}
+
 /// Points this node at a back office. Owner-only: where a shop's invoices are sent is not
 /// a cashier's decision.
 ///

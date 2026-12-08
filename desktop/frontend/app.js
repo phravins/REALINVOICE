@@ -5714,8 +5714,23 @@
           : "None entered yet",
     ]);
 
+    rows.push([
+      "Signing",
+      view.signing_set ? "On — every request is signed" : "Off — requests are not signed",
+    ]);
+
     if (view.last_batch > 0 && view.last_success) {
       rows.push(["Last batch", view.last_batch + " record(s)"]);
+    }
+    if (view.last_pulled > 0) {
+      rows.push(["Last received", view.last_pulled + " record(s) from the back office"]);
+    }
+    if (view.pull_deferred > 0) {
+      rows.push(["Waiting", view.pull_deferred +
+        " record(s) waiting for a customer or item still on its way"]);
+    }
+    if (view.pull_refused > 0) {
+      rows.push(["Not applied", view.pull_refused + " record(s) this till cannot take"]);
     }
     if (view.last_error) {
       rows.push(["Last problem", view.last_error]);
@@ -5819,7 +5834,37 @@
       });
   }
 
+  function saveSigningSecret(event) {
+    if (event) event.preventDefault();
+    if (!invoke) return bridgeMissing("set_sync_signing_secret");
+
+    var box = $("sync-signing-secret");
+    var button = $("signing-save");
+    button.disabled = true;
+    setMsg("signing-msg", "Saving…", false);
+
+    invoke("set_sync_signing_secret", { secret: box.value })
+      .then(function (view) {
+        button.disabled = false;
+        // Cleared straight away, like the token: a secret left in a text box is a secret
+        // anyone at the counter can read.
+        box.value = "";
+        setMsg("signing-msg", view.signing_set ? "Saved." : "Cleared.", false);
+        status(view.signing_set ? "Signing secret saved for this till."
+                                       : "Signing secret cleared.");
+        syncState = view;
+        paintBadge(view);
+        renderSyncPage(view);
+        setTimeout(refreshSync, 1500);
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("signing-msg", errText(err), true);
+      });
+  }
+
   $("token-form").addEventListener("submit", saveToken);
+  $("signing-form").addEventListener("submit", saveSigningSecret);
   $("sync-now").addEventListener("click", syncNow);
   $("endpoint-form").addEventListener("submit", saveEndpoint);
   // The badge is a shortcut to the page that explains it.

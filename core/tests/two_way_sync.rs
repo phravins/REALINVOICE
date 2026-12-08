@@ -880,3 +880,89 @@ fn a_bill_cannot_be_deleted_at_all() {
     let err = till.db().delete_catalogue_row("invoices", 1, None).unwrap_err();
     assert!(err.to_string().contains("credit note"), "got: {err}");
 }
+
+/* ======================================================= the office cancels a bill */
+
+#[test]
+fn a_bill_the_office_cancels_is_marked_cancelled_here_and_only_once() {
+    let till = Node::new("POS-01");
+    let (invoice_id, invoice_uid) = {
+        let mut db = till.db();
+        let c = db.create_customer(&new_customer("Sri Balaji Traders", "9840012345")).unwrap();
+        let i = db.upsert_item(&new_item("CEM-OPC-53", 410.0)).unwrap();
+        let saved = db
+            .create_invoice(&NewInvoice {
+                customer_id: c.id,
+                date: None,
+                payment_type: "cash".into(),
+                invoice_discount_type: Default::default(),
+                invoice_discount_value: 0.0,
+                created_by_user_id: None,
+                lines: vec![NewInvoiceLine {
+                    item_id: i.id,
+                    qty: 1.0,
+                    rate: None,
+                    tax_rate: None,
+                    discount_type: Default::default(),
+                    discount_value: 0.0,
+                }],
+            })
+            .unwrap();
+        let conn = rusqlite::Connection::open(&till.path).unwrap();
+        let uid: String = conn
+            .query_row("SELECT uid FROM invoices WHERE id = ?1", [saved.id], |r| r.get(0))
+            .unwrap();
+        (saved.id, uid)
+    };
+    assert_eq!(till.db().invoice_cancellation(invoice_id).unwrap(), None);
+    let queued_before = till.db().pending_sync_count().unwrap();
+
+    // The server sends the event under the invoice's own uid.
+    let cancellation = |reason: &str, ms: i64| RemoteRow {
+        server_seq: 900,
+        table_name: "invoice_cancellations".into(),
+        uid: invoice_uid.clone(),
+        op: "insert".into(),
+        updated_at_ms: ms,
+        origin_node: "CLOUD".into(),
+        payload: serde_json::json!({
+            "uid": invoice_uid,
+            "invoice_uid": invoice_uid,
+            "cancelled_at": "2026-12-08T11:00:00Z",
+            "reason": reason,
+        }),
+    };
+
+    let out = till.apply_all(&[cancellation("Billed twice", 5_000)]);
+    assert_eq!(out[0].decision, Decision::Accept);
+    let (at, why) = till.db().invoice_cancellation(invoice_id).unwrap().expect("cancelled");
+    assert_eq!(at, "2026-12-08T11:00:00Z");
+    assert_eq!(why.as_deref(), Some("Billed twice"));
+
+    // A replay changes nothing, and nothing is queued back to the server.
+    let out = till.apply_all(&[cancellation("Billed twice", 5_000)]);
+    assert_eq!(out[0].decision, Decision::AlreadyHave);
+    assert_eq!(till.db().pending_sync_count().unwrap(), queued_before, "nothing echoed back");
+
+    // A later copy with another reason does not rewrite the first cancellation.
+    till.apply_all(&[cancellation("Something else", 9_000)]);
+    let (_, why) = till.db().invoice_cancellation(invoice_id).unwrap().unwrap();
+    assert_eq!(why.as_deref(), Some("Billed twice"));
+}
+
+#[test]
+fn a_cancellation_for_a_bill_this_till_never_had_is_not_an_error() {
+    let till = Node::new("POS-01");
+    let uid = "00000000-0000-4000-8000-00000000c0de".to_string();
+    let out = till.apply_all(&[RemoteRow {
+        server_seq: 1,
+        table_name: "invoice_cancellations".into(),
+        uid: uid.clone(),
+        op: "insert".into(),
+        updated_at_ms: 1,
+        origin_node: "CLOUD".into(),
+        payload: serde_json::json!({"uid": uid, "invoice_uid": uid, "reason": "x"}),
+    }]);
+    // Accepted, so the cursor moves past it; there was simply nothing to mark.
+    assert_eq!(out[0].decision, Decision::Accept);
+}

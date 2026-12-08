@@ -251,7 +251,32 @@ ends cannot disagree about what is safe to remove.
 On the desktop it is `delete_record`, owner-only, and it syncs immediately rather than
 waiting for the next tick.
 
+## When the office cancels a bill
+
+A tax invoice is never deleted. When the owner cancels one of this till's bills in the back
+office, the next pull carries an `invoice_cancellations` row — not a table, an event — with
+the invoice's uid, when and why:
+
+```json
+{ "table_name": "invoice_cancellations", "uid": "<invoice uid>", "op": "insert",
+  "payload": { "invoice_uid": "…", "invoice_no": "RI-2026-0001",
+               "cancelled_at": "2026-12-08T11:00:00Z", "reason": "Billed twice" } }
+```
+
+It is applied by setting `invoices.cancelled_at` and `cancel_reason` (migration 015) on the
+bill with that uid. The first cancellation stands; a replay is "already have"; a bill this
+till never held is accepted and ignored, so the cursor moves past it. Only the till that
+issued the bill is sent it.
+
 ## Still to do
+
+- **Cancelled bills still count** in this till's own reports and totals. The bill is marked
+  (`Db::invoice_cancellation`), but the sales, GST and payment-mix queries do not yet
+  exclude it; that needs its own pass over every invoice query.
+- **The same mobile on two tills.** `customers.mobile` is unique here, so a customer that
+  another till entered under a mobile this till already has under a different record is
+  refused on pull (counted as "not applied"). Merging two records for one person is a
+  decision for a person, not for the sync.
 
 - **`quotation_lines`** is the one table not in `SYNC_TABLES`; it was not pushed under the
   one-way protocol either.

@@ -1215,6 +1215,24 @@
               <span class="text-xs text-fg-secondary" id="token-msg" aria-live="polite"></span>
             </form>
           </div>
+
+          <div class="flex flex-col gap-2">
+            <h2 class="text-lg font-semibold tracking-tight">Signing secret</h2>
+            <p class="max-w-prose text-sm text-fg-secondary">The back office issues a
+              signing secret with the token. Saved here, it signs everything this till
+              sends, so the token alone is not enough to send in this till's name. Like the
+              token, it stays on this computer and is never shown again.</p>
+
+            <form class="flex flex-wrap items-end gap-3" id="signing-form" autocomplete="off">
+              <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-fg-secondary">Signing secret
+                <input id="sync-signing-secret" type="password" spellcheck="false"
+                       autocomplete="off" placeholder="paste the signing secret from the back office"
+                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+              </label>
+              <button type="submit" id="signing-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Save secret</button>
+              <span class="text-xs text-fg-secondary" id="signing-msg" aria-live="polite"></span>
+            </form>
+          </div>
         </div>
       </section>
 

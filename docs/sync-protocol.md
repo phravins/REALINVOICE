@@ -8,12 +8,13 @@ What the Office Console POSTs, and what the back office has to answer.
 > rule it needs. Everything below still holds; two-way adds to it rather than replacing
 > it, and `op` now admits a third value, `delete`.
 
-> **This contract is not derived from an Ecto schema.** The Back-Office Web (stage 2) does
-> not exist yet — there is no Elixir in this repository — so there was nothing to match
-> field-for-field against. What follows is the shape the desktop *actually sends*, pinned
-> by tests in `core/tests/invoice_flow.rs`. Stage 2 should be built against this document;
-> if its schemas end up differing, this is the side that is already in production on real
-> tills, and the migration cost falls on whichever side moves.
+> **The back office that answers this is RealInvoice Web** (`phravins/realinvoice-web`),
+> at `https://<your back office>/api/sync/v2` — that is the address to enter on the Sync
+> screen; pull goes to `/api/sync/v2/pull` beside it. It was built against this document
+> (its own copy is `docs/SYNC_PROTOCOL.md` there, section "v2"). Register the till in the
+> back office under **the same name as this till's node id**: the back office stamps every
+> row with the name of the till that authenticated, and the merge's tie-break compares
+> those names on every node, so the two must be the same string.
 
 ## The request
 
@@ -32,6 +33,32 @@ It is stored in that node's own SQLite `settings` table, never in source and nev
 file that could be committed. The desktop never renders it back — the Sync screen shows
 only whether one is set and its last four characters.
 
+### Signing
+
+When the back office issued a **signing secret** with the token and it is saved on the Sync
+screen, every request — push and pull — carries three more headers:
+
+```
+x-ri-timestamp: 1765180800            # Unix seconds
+x-ri-nonce: Xb7Q2kR9mT4vW1nP8sL3dF6h  # 24 random [A-Za-z0-9], new every request
+x-ri-signature: 957ad6fc…             # lowercase hex
+```
+
+`x-ri-signature` is HMAC-SHA256, keyed with the secret, of
+
+```
+METHOD \n PATH \n QUERY \n TIMESTAMP \n NONCE \n hex(SHA-256(body))
+```
+
+— `POST`, the URL's path (`/api/sync/v2/pull`), its query string (empty), and the body
+exactly as sent. The back office refuses a stale timestamp, a reused nonce and a wrong
+signature with 401, which stops the worker like a wrong token does. `sync.rs` pins a
+signature computed by the back office's own code, so the two cannot drift silently.
+
+The secret is stored like the token — in this node's `settings` table only, never shown
+again. Without one the till sends unsigned requests, which a back office set to require
+signing refuses.
+
 ## The body
 
 ```json
@@ -45,7 +72,10 @@ only whether one is set and its last four characters.
       "row_id": 1,
       "op": "insert",
       "recorded_at": "2026-09-13 16:39:48",
-      "payload": { "...": "the whole record" }
+      "uid": "9f1c2a7e-…",
+      "updated_at_ms": 1765200000123,
+      "origin_node": "POS-01",
+      "payload": { "uid": "9f1c2a7e-…", "...": "the whole record" }
     }
   ]
 }
@@ -60,7 +90,10 @@ only whether one is set and its last four characters.
 | `rows[].row_id` | The record's primary key on that node. |
 | `rows[].op` | `insert` or `update`. |
 | `rows[].recorded_at` | When the write happened locally, `YYYY-MM-DD HH:MM:SS`, local time. |
-| `rows[].payload` | The full record as a JSON **object**, keys matching the column names. |
+| `rows[].uid` | The record's **global** id, the same on every node. Also inside `payload`. Absent only for a row queued before migration 014. |
+| `rows[].updated_at_ms` | The write's stamp time, milliseconds. With `origin_node`, what the merge compares (see `sync-two-way.md`). |
+| `rows[].origin_node` | The node that wrote it. The back office uses the authenticated node instead and keeps this only to check against. |
+| `rows[].payload` | The full record as a JSON **object**, keys matching the column names. Each foreign key travels with its parent's uid beside it: `customer_id` with `customer_id_uid`, `item_id` with `item_id_uid`, and so on for every parent in `SYNC_TABLES`. |
 
 ### Two properties the far end can rely on
 
@@ -270,7 +303,7 @@ marks a batch all or nothing.
 | Batch size | 50 rows |
 | Backoff | doubles from the poll interval, capped at 5 minutes |
 | Request timeout | 20s |
-| After a 401 | stopped, until a token is saved or Sync Now is pressed |
+| After a 401 | stopped, until a token (or signing secret) is saved or Sync Now is pressed |
 
 Backoff starts at the poll interval rather than at zero, so one failure costs one ordinary
 poll and only a run of them backs further off. A till that has been offline overnight

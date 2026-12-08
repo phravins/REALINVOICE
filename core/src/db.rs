@@ -4391,6 +4391,18 @@ impl Db {
         let decision = merge(&row.table_name, held.as_ref(), &row.stamp(), op);
 
         if decision == Decision::Accept {
+            // Not a table but an event about one: the office cancelled one of this till's
+            // bills. It changes two columns on the invoice and nothing else.
+            if row.table_name == crate::sync::INVOICE_CANCELLATIONS {
+                self.apply_cancellation(row)?;
+                self.remember_applied(row)?;
+                return Ok(Applied {
+                    uid: row.uid.clone(),
+                    table_name: row.table_name.clone(),
+                    decision,
+                });
+            }
+
             let Some(spec) = crate::sync::spec_for(&row.table_name) else {
                 return Ok(Applied {
                     uid: row.uid.clone(),
@@ -4412,26 +4424,65 @@ impl Db {
                     decision: Decision::Deferred(missing),
                 });
             }
-            // Remembered so a replayed page is cheap, and so the cursor can move.
-            self.conn.execute(
-                "INSERT INTO sync_applied (uid, table_name, server_seq, updated_at_ms, origin_node)
-                 VALUES (?1, ?2, ?3, ?4, ?5)
-                 ON CONFLICT (table_name, uid) DO UPDATE
-                   SET server_seq = excluded.server_seq,
-                       updated_at_ms = excluded.updated_at_ms,
-                       origin_node = excluded.origin_node,
-                       applied_at = datetime('now')",
-                params![
-                    row.uid,
-                    row.table_name,
-                    row.server_seq,
-                    row.updated_at_ms,
-                    row.origin_node
-                ],
-            )?;
+            self.remember_applied(row)?;
         }
 
         Ok(Applied { uid: row.uid.clone(), table_name: row.table_name.clone(), decision })
+    }
+
+    /// Remembered so a replayed page is cheap, and so the cursor can move.
+    fn remember_applied(&mut self, row: &RemoteRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sync_applied (uid, table_name, server_seq, updated_at_ms, origin_node)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (table_name, uid) DO UPDATE
+               SET server_seq = excluded.server_seq,
+                   updated_at_ms = excluded.updated_at_ms,
+                   origin_node = excluded.origin_node,
+                   applied_at = datetime('now')",
+            params![row.uid, row.table_name, row.server_seq, row.updated_at_ms, row.origin_node],
+        )?;
+        Ok(())
+    }
+
+    /// Marks a bill cancelled because the back office cancelled it.
+    ///
+    /// The invoice is found by its uid, which is the only name for it both ends share. A
+    /// bill this till does not hold is not an error — the cancellation is remembered all
+    /// the same, so a replay is a no-op — and a bill already marked keeps the first
+    /// cancellation's time and reason rather than taking a later copy's.
+    fn apply_cancellation(&mut self, row: &RemoteRow) -> Result<()> {
+        let invoice_uid = row
+            .payload
+            .get("invoice_uid")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| CoreError::Invalid("a cancellation must name its invoice".into()))?;
+        let cancelled_at = row.payload.get("cancelled_at").and_then(|v| v.as_str());
+        let reason = row.payload.get("reason").and_then(|v| v.as_str());
+
+        self.conn.execute(
+            "UPDATE invoices
+                SET cancelled_at = COALESCE(?2, datetime('now')), cancel_reason = ?3
+              WHERE uid = ?1 AND cancelled_at IS NULL",
+            params![invoice_uid, cancelled_at, reason],
+        )?;
+        Ok(())
+    }
+
+    /// When and why the back office cancelled a bill, if it did.
+    pub fn invoice_cancellation(
+        &self,
+        invoice_id: i64,
+    ) -> Result<Option<(String, Option<String>)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT cancelled_at, cancel_reason FROM invoices
+                  WHERE id = ?1 AND cancelled_at IS NOT NULL",
+                [invoice_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
     }
 
     /// Writes one pulled row, whatever table it is for.

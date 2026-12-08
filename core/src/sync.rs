@@ -59,6 +59,10 @@ pub const MAX_BACKOFF_SECONDS: u64 = 300;
 /// default and no fallback. A node with no token does not sync.
 pub const ENDPOINT_KEY: &str = "sync.endpoint";
 pub const TOKEN_KEY: &str = "sync.token";
+/// The secret this node signs its requests with, issued by the back office alongside the
+/// token. Optional: a node without one sends unsigned requests, which a back office that
+/// requires signing refuses.
+pub const SIGNING_SECRET_KEY: &str = "sync.signing_secret";
 
 /// How the worker is configured.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,6 +134,9 @@ pub struct SyncStatus {
     /// rejected credential every ten seconds is noise at both ends. Cleared when a new
     /// token is saved, or when somebody presses Sync Now.
     pub token_rejected: bool,
+    /// Whether a signing secret is stored. Never the secret itself.
+    #[serde(default)]
+    pub signing_set: bool,
     /// How often the worker polls when healthy, so the UI can decide what "recent" means
     /// without hardcoding a number the worker owns.
     pub poll_seconds: u64,
@@ -153,6 +160,7 @@ impl SyncStatus {
             token_set: !config.token.trim().is_empty(),
             token_hint: token_hint(&config.token),
             token_rejected: false,
+            signing_set: false,
             poll_seconds: config.poll_interval.as_secs().max(1),
         }
     }
@@ -189,14 +197,32 @@ pub struct SyncEnvelopeRow {
     pub op: String,
     pub recorded_at: String,
     pub payload: serde_json::Value,
+    /// The row's global identity, the key every node files it under. Also copied into
+    /// `payload`. Absent only for a row queued before migration 014.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<String>,
+    /// The write's place in the logical clock (see [`Stamp`]). The far end compares it
+    /// with what it holds, so a stale edit cannot overwrite a newer one.
+    #[serde(default)]
+    pub updated_at_ms: i64,
+    /// The node that wrote it. The back office takes the authenticated node instead;
+    /// this is sent so the two can be checked against each other.
+    #[serde(default)]
+    pub origin_node: String,
 }
 
 impl SyncEnvelopeRow {
     /// Fails only if a queued payload is not valid JSON, which would mean something wrote
     /// the queue without going through `enqueue`.
     fn from_row(row: &SyncQueueRow) -> std::result::Result<Self, String> {
-        let payload: serde_json::Value = serde_json::from_str(&row.payload_json)
+        let mut payload: serde_json::Value = serde_json::from_str(&row.payload_json)
             .map_err(|e| format!("queue row {} holds invalid JSON: {e}", row.id))?;
+        // The stored payload is the record as its struct serialises, which does not carry
+        // the uid. Without it in the payload too, a far end that reads only the payload
+        // would file the row under an identity of its own invention.
+        if let (Some(uid), Some(object)) = (&row.uid, payload.as_object_mut()) {
+            object.entry("uid").or_insert_with(|| serde_json::Value::String(uid.clone()));
+        }
         Ok(Self {
             id: row.id,
             table_name: row.table_name.clone(),
@@ -204,6 +230,9 @@ impl SyncEnvelopeRow {
             op: row.op.clone(),
             recorded_at: row.created_at.clone(),
             payload,
+            uid: row.uid.clone(),
+            updated_at_ms: row.updated_at_ms,
+            origin_node: row.origin_node.clone(),
         })
     }
 }
@@ -547,6 +576,11 @@ pub const SYNC_TABLES: &[TableSpec] = &[
     },
 ];
 
+/// The back office's cancellation of one of this node's invoices. Not a table: an event
+/// the pull carries, applied by stamping the invoice it names. Catalogue-class by
+/// [`class_of`], so a replay merges to "already have".
+pub const INVOICE_CANCELLATIONS: &str = "invoice_cancellations";
+
 pub fn spec_for(table: &str) -> Option<&'static TableSpec> {
     SYNC_TABLES.iter().find(|s| s.table == table)
 }
@@ -554,6 +588,101 @@ pub fn spec_for(table: &str) -> Option<&'static TableSpec> {
 /// Where a table sits in the apply order, for sorting a page.
 pub fn apply_rank(table: &str) -> usize {
     SYNC_TABLES.iter().position(|s| s.table == table).unwrap_or(usize::MAX)
+}
+
+/* ================================================================ request signing
+ *
+ * The back office can require every request to be signed, so a token copied off a till
+ * is not enough on its own to push rows in that till's name. The rule is the back
+ * office's (`RealinvoiceCloud.Connectivity.Signature`), restated here exactly:
+ *
+ *   x-ri-signature = hex(HMAC-SHA256(secret,
+ *       METHOD \n PATH \n QUERY \n TIMESTAMP \n NONCE \n hex(SHA-256(body))))
+ *
+ * The body hash is part of what is signed, so the bytes hashed must be the bytes sent:
+ * the worker serialises the body once and sends that buffer.
+ */
+
+/// The string that is signed.
+pub fn signing_canonical(
+    method: &str,
+    path: &str,
+    query: &str,
+    timestamp: i64,
+    nonce: &str,
+    body: &[u8],
+) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "{}\n{}\n{}\n{}\n{}\n{}",
+        method.to_uppercase(),
+        path,
+        query,
+        timestamp,
+        nonce,
+        hex(&Sha256::digest(body))
+    )
+}
+
+/// Lowercase hex HMAC-SHA256 of `message` under `secret`.
+pub fn sign(secret: &str, message: &str) -> String {
+    hex(&hmac_sha256(secret.as_bytes(), message.as_bytes()))
+}
+
+/// HMAC (RFC 2104) over SHA-256, written out rather than pulled in as another crate: it
+/// is ten lines, and `sha2` is already in the build.
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    const BLOCK: usize = 64;
+
+    let mut block = [0u8; BLOCK];
+    if key.len() > BLOCK {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+
+    let mut inner = Sha256::new();
+    inner.update(block.map(|b| b ^ 0x36));
+    inner.update(message);
+    let inner = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(block.map(|b| b ^ 0x5c));
+    outer.update(inner);
+    outer.finalize().into()
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The path and query of a URL, as the server sees them: `/api/sync/v2/pull` and `""`.
+pub fn path_and_query(url: &str) -> (String, String) {
+    let after_scheme = url.split_once("://").map(|(_, rest)| rest).unwrap_or(url);
+    let path_and_query = after_scheme.find('/').map(|i| &after_scheme[i..]).unwrap_or("/");
+    let without_fragment = path_and_query.split('#').next().unwrap_or("/");
+    match without_fragment.split_once('?') {
+        Some((path, query)) => (path.to_string(), query.to_string()),
+        None => (without_fragment.to_string(), String::new()),
+    }
+}
+
+/// The three headers that sign a POST of `body` to `url`.
+pub fn signature_headers(
+    secret: &str,
+    url: &str,
+    body: &[u8],
+    timestamp: i64,
+    nonce: &str,
+) -> [(&'static str, String); 3] {
+    let (path, query) = path_and_query(url);
+    let canonical = signing_canonical("POST", &path, &query, timestamp, nonce, body);
+    [
+        ("x-ri-timestamp", timestamp.to_string()),
+        ("x-ri-nonce", nonce.to_string()),
+        ("x-ri-signature", sign(secret, &canonical)),
+    ]
 }
 
 /// Doubling backoff, capped.
@@ -611,6 +740,15 @@ impl SyncHandle {
     /// Takes the token only to derive the hint and forget it. The handle keeps no
     /// credential: the worker reads the stored one at the top of each attempt, so there is
     /// no second copy to leak or to go stale.
+    /// Records whether a signing secret is now stored. Like the token, the secret itself
+    /// never reaches the handle.
+    pub fn signing_changed(&self, set: bool) {
+        let mut status = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        status.signing_set = set;
+        status.last_error = None;
+        status.consecutive_failures = 0;
+    }
+
     pub fn token_changed(&self, token: &str) {
         let mut status = self.status.lock().unwrap_or_else(|p| p.into_inner());
         status.token_set = !token.trim().is_empty();
@@ -705,7 +843,7 @@ mod worker {
     ) -> Outcome {
         // Read the endpoint every time rather than caching it: the Sync screen can change
         // it while the worker is running, and the next attempt should use the new one.
-        let (endpoint, token, pending, batch) = {
+        let (endpoint, token, secret, pending, batch) = {
             let db = db.lock().unwrap_or_else(|p| p.into_inner());
             let endpoint = db
                 .get_setting(ENDPOINT_KEY)
@@ -714,9 +852,10 @@ mod worker {
                 .unwrap_or_else(|| config.endpoint.clone());
             let token =
                 db.get_setting(TOKEN_KEY).ok().flatten().unwrap_or_else(|| config.token.clone());
+            let secret = db.get_setting(SIGNING_SECRET_KEY).ok().flatten().unwrap_or_default();
             let pending = db.pending_sync_count().unwrap_or(0);
             let batch = db.next_sync_batch(config.batch_size).unwrap_or_default();
-            (endpoint, token, pending, batch)
+            (endpoint, token, secret, pending, batch)
         };
 
         set(handle, |s| {
@@ -725,6 +864,7 @@ mod worker {
             s.configured = !endpoint.trim().is_empty();
             s.token_set = !token.trim().is_empty();
             s.token_hint = token_hint(&token);
+            s.signing_set = !secret.trim().is_empty();
         });
 
         if endpoint.trim().is_empty() {
@@ -772,13 +912,8 @@ mod worker {
         };
         let ids = body.ids();
 
-        let sent = client
-            .post(&endpoint)
-            .header("authorization", format!("Bearer {token}"))
-            .header("x-realinvoice-node", &config.node_id)
-            .json(&body)
-            .send()
-            .await;
+        let sent =
+            post_json(client, &endpoint, &token, &secret, &config.node_id, &body).send().await;
 
         match sent {
             Ok(response) if response.status().is_success() => {
@@ -801,7 +936,7 @@ mod worker {
                 // Then the other direction, in the same cycle. Pulling only after a
                 // successful push keeps the ordering a shop would expect: what this till
                 // did is on the server before it starts taking what everyone else did.
-                pull(db, config, client, handle, &endpoint, &token).await;
+                pull(db, config, client, handle, &endpoint, &token, &secret).await;
                 Outcome::Sent
             }
             Ok(response) if response.status() == reqwest::StatusCode::UNAUTHORIZED => {
@@ -811,11 +946,17 @@ mod worker {
                 // forever, so the worker disables itself and says why.
                 set(handle, |s| {
                     s.token_rejected = true;
-                    s.last_error = Some(
+                    // With a signing secret stored, a wrong secret is refused exactly
+                    // like a wrong token, so the message names both.
+                    s.last_error = Some(if secret.trim().is_empty() {
                         "the back office rejected this till's token — enter the one issued \
                          for this node"
-                            .to_string(),
-                    );
+                            .to_string()
+                    } else {
+                        "the back office rejected this till's token or signing secret — \
+                         enter the pair issued for this node"
+                            .to_string()
+                    });
                     s.consecutive_failures = s.consecutive_failures.saturating_add(1);
                 });
                 Outcome::Rejected
@@ -872,6 +1013,7 @@ mod worker {
         handle: &SyncHandle,
         endpoint: &str,
         token: &str,
+        secret: &str,
     ) {
         // A page at a time, and never forever: a server that always says `more` must not
         // be able to hold the worker in this loop and starve the push side.
@@ -882,13 +1024,10 @@ mod worker {
             };
 
             let request = PullRequest { node_id: config.node_id.clone(), cursor };
-            let answered = client
-                .post(pull_url(endpoint))
-                .header("authorization", format!("Bearer {token}"))
-                .header("x-realinvoice-node", &config.node_id)
-                .json(&request)
-                .send()
-                .await;
+            let answered =
+                post_json(client, &pull_url(endpoint), token, secret, &config.node_id, &request)
+                    .send()
+                    .await;
 
             let response = match answered {
                 Ok(r) if r.status().is_success() => match r.json::<PullResponse>().await {
@@ -970,6 +1109,42 @@ mod worker {
         }
     }
 
+    /// A JSON POST with this node's credentials, signed when a signing secret is stored.
+    ///
+    /// The body is serialised here, once, and that buffer is both hashed and sent: a
+    /// signature over one serialisation and a body from another would never verify.
+    fn post_json<T: Serialize>(
+        client: &reqwest::Client,
+        url: &str,
+        token: &str,
+        secret: &str,
+        node_id: &str,
+        body: &T,
+    ) -> reqwest::RequestBuilder {
+        let bytes = serde_json::to_vec(body).unwrap_or_default();
+        let mut request = client
+            .post(url)
+            .header("authorization", format!("Bearer {token}"))
+            .header("x-realinvoice-node", node_id)
+            .header("content-type", "application/json");
+
+        let secret = secret.trim();
+        if !secret.is_empty() {
+            let timestamp = chrono::Utc::now().timestamp();
+            for (name, value) in signature_headers(secret, url, &bytes, timestamp, &nonce()) {
+                request = request.header(name, value);
+            }
+        }
+        request.body(bytes)
+    }
+
+    /// 24 random characters, as the back office's nonce rule asks (16–64 of
+    /// `[A-Za-z0-9_-]`). Fresh for every request, so a captured request cannot be replayed.
+    fn nonce() -> String {
+        use rand::Rng;
+        rand::rng().sample_iter(rand::distr::Alphanumeric).take(24).map(char::from).collect()
+    }
+
     /// `/pull` beside whatever the push endpoint is, without doubling a slash.
     fn pull_url(endpoint: &str) -> String {
         format!("{}/pull", endpoint.trim_end_matches('/'))
@@ -1011,6 +1186,90 @@ mod tests {
         assert_eq!(backoff_for(40, poll, max), max);
         // No overflow panic on an absurd failure count.
         assert_eq!(backoff_for(u32::MAX, poll, max), max);
+    }
+
+    /// Vectors produced by the back office's own `Signature.canonical/6` and `sign/2`.
+    /// If these drift, every signed request is refused, so they are pinned here.
+    #[test]
+    fn a_signature_matches_the_back_office_byte_for_byte() {
+        let body = br#"{"node_id":"POS-01","cursor":0}"#;
+        let canonical = signing_canonical(
+            "post",
+            "/api/sync/v2/pull",
+            "",
+            1_765_180_800,
+            "abcdefghijklmnopqrstuvwx",
+            body,
+        );
+        assert_eq!(
+            canonical,
+            "POST\n/api/sync/v2/pull\n\n1765180800\nabcdefghijklmnopqrstuvwx\n\
+             1135ea21bb0df1e93e626ed9433cd95848e16627ab132dd3c93b031ece45297c"
+        );
+        assert_eq!(
+            sign("sec_test_6f1d2c", &canonical),
+            "957ad6fcd9ba31e9cd17205f59c1c117edaff54173b488428fc4b9553a74e6de"
+        );
+        // A secret longer than SHA-256's block is hashed first, as RFC 2104 says.
+        assert_eq!(
+            sign(&"k".repeat(100), "message"),
+            "1c28735416d320163f56f81bdbb83d651eed508d184e6b8b03662740a533293e"
+        );
+    }
+
+    #[test]
+    fn the_signed_path_is_the_one_the_server_sees() {
+        assert_eq!(
+            path_and_query("https://office.example.com/api/sync/v2/pull"),
+            ("/api/sync/v2/pull".to_string(), String::new())
+        );
+        assert_eq!(
+            path_and_query("http://localhost:4000/api/sync/v2?x=1#frag"),
+            ("/api/sync/v2".to_string(), "x=1".to_string())
+        );
+        assert_eq!(path_and_query("https://office.example.com"), ("/".to_string(), String::new()));
+
+        let headers = signature_headers(
+            "sec_test_6f1d2c",
+            "https://office.example.com/api/sync/v2/pull",
+            br#"{"node_id":"POS-01","cursor":0}"#,
+            1_765_180_800,
+            "abcdefghijklmnopqrstuvwx",
+        );
+        assert_eq!(headers[0], ("x-ri-timestamp", "1765180800".to_string()));
+        assert_eq!(headers[1], ("x-ri-nonce", "abcdefghijklmnopqrstuvwx".to_string()));
+        assert_eq!(
+            headers[2].1,
+            "957ad6fcd9ba31e9cd17205f59c1c117edaff54173b488428fc4b9553a74e6de"
+        );
+    }
+
+    #[test]
+    fn the_envelope_carries_the_row_identity_and_its_stamp() {
+        let queued = SyncQueueRow {
+            id: 41,
+            table_name: "customers".into(),
+            row_id: 7,
+            uid: Some("9b2f0c1e-0000-4000-8000-000000000007".into()),
+            op: "insert".into(),
+            payload_json: r#"{"id":7,"name":"Sri Balaji Traders"}"#.into(),
+            created_at: "2026-12-08 10:14:58".into(),
+            updated_at_ms: 1_765_168_498_123,
+            origin_node: "POS-01".into(),
+            synced_at: None,
+        };
+
+        let batch = SyncBatch::build("POS-01", &[queued]).unwrap();
+        let row = &batch.rows[0];
+        assert_eq!(row.uid.as_deref(), Some("9b2f0c1e-0000-4000-8000-000000000007"));
+        assert_eq!(row.updated_at_ms, 1_765_168_498_123);
+        assert_eq!(row.origin_node, "POS-01");
+        // In the payload too, for a far end that reads only the record.
+        assert_eq!(row.payload["uid"], "9b2f0c1e-0000-4000-8000-000000000007");
+
+        let json = serde_json::to_value(&batch).unwrap();
+        assert_eq!(json["rows"][0]["uid"], "9b2f0c1e-0000-4000-8000-000000000007");
+        assert_eq!(json["rows"][0]["updated_at_ms"], 1_765_168_498_123_i64);
     }
 
     #[test]
