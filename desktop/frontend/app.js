@@ -5720,6 +5720,22 @@
     if (view.last_error) {
       rows.push(["Last problem", view.last_error]);
     }
+    if (view.last_pulled > 0) {
+      rows.push(["Last received", view.last_pulled + " record(s)"]);
+    }
+    if (view.pull_deferred > 0) {
+      // Not a fault: these are offered again on the next pull, and the cursor has not
+      // moved past them. Said plainly so it does not read as data gone missing.
+      rows.push([
+        "Waiting for related records",
+        view.pull_deferred + " record(s) — they will arrive on the next sync",
+      ]);
+    }
+    if (view.last_collision) {
+      // The one sync outcome a person has to settle themselves, so it gets its own row
+      // and the full message rather than a count.
+      rows.push(["Needs attention", view.last_collision]);
+    }
     if (view.token_rejected) {
       // Deliberately not "retrying": the worker has stopped, and saying otherwise would
       // leave somebody waiting for a recovery that is never coming on its own.

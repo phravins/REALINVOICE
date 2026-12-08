@@ -880,3 +880,467 @@ fn a_bill_cannot_be_deleted_at_all() {
     let err = till.db().delete_catalogue_row("invoices", 1, None).unwrap_err();
     assert!(err.to_string().contains("credit note"), "got: {err}");
 }
+
+/* ====================================== the catalogue tables that 014 left behind
+ *
+ * `price_lists` and `item_prices` were declared synced and were not: the first had no
+ * call site that queued it, and the second had no uid at all, so an inbound row looked
+ * itself up by a column that did not exist. `quotation_lines` was not declared at all,
+ * which meant a quotation crossed as a header with nothing under it — an empty quote,
+ * which is worse than no quote, because it looks like one.
+ *
+ * These are the tests that say otherwise.
+ */
+
+use realinvoice_core::models::QuotationFilter;
+use realinvoice_core::{ItemPrice, NewQuotation};
+
+fn new_quote(customer_id: i64, lines: Vec<NewInvoiceLine>) -> NewQuotation {
+    NewQuotation {
+        customer_id: Some(customer_id),
+        date: None,
+        valid_until: None,
+        place_of_supply: None,
+        invoice_discount_type: Default::default(),
+        invoice_discount_value: 0.0,
+        notes: None,
+        created_by_user_id: None,
+        lines,
+    }
+}
+
+/// The quote with this number, as the given node holds it.
+fn quote_on(node: &Node, quote_no: &str) -> realinvoice_core::QuotationDetail {
+    let mut db = node.db();
+    let summary = db
+        .list_quotations(&QuotationFilter::default())
+        .unwrap()
+        .into_iter()
+        .find(|q| q.quotation.quote_no == quote_no)
+        .expect("the node has the quote");
+    db.get_quotation(summary.quotation.id).unwrap().expect("its detail")
+}
+
+#[test]
+fn a_price_list_created_on_one_node_appears_on_the_other() {
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    web.db().create_price_list("Wholesale").unwrap();
+
+    let applied = till.apply_all(&page(&web));
+    assert!(
+        applied.iter().any(|a| a.table_name == "price_lists" && a.decision == Decision::Accept),
+        "{applied:?}"
+    );
+    assert!(
+        till.db().price_lists().unwrap().iter().any(|l| l.name == "Wholesale"),
+        "the till should have the list now"
+    );
+}
+
+#[test]
+fn moving_the_default_flag_moves_it_on_the_other_node_too() {
+    // Two rows change when the default moves. If only the new one crossed, the far end
+    // would hold two flagged lists — and its own partial unique index would then reject
+    // the row that was meant to be the news.
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    // 'Retail' is the default every node starts with, from migration 007.
+    let retail = web.db().default_price_list().unwrap();
+    let wholesale = web.db().create_price_list("Wholesale").unwrap();
+    till.apply_all(&page(&web));
+
+    web.db().set_default_price_list(wholesale.id).unwrap();
+    let applied = till.apply_all(&page(&web));
+    assert!(
+        applied.iter().any(|a| a.table_name == "price_lists"),
+        "the move should have crossed: {applied:?}"
+    );
+    let _ = retail;
+
+    let flagged: Vec<String> = till
+        .db()
+        .price_lists()
+        .unwrap()
+        .into_iter()
+        .filter(|l| l.is_default)
+        .map(|l| l.name)
+        .collect();
+    assert_eq!(flagged, vec!["Wholesale".to_string()], "exactly one default, and the right one");
+}
+
+#[test]
+fn a_rate_on_a_price_list_crosses_with_its_item_and_its_list() {
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    let list = web.db().create_price_list("Wholesale").unwrap();
+    let item = web.db().upsert_item(&new_item("BOLT-8", 100.0)).unwrap();
+    web.db()
+        .set_item_prices(item.id, &[ItemPrice { item_id: item.id, price_list_id: list.id, rate: 88.0 }])
+        .unwrap();
+
+    let applied = till.apply_all(&page(&web));
+    assert!(
+        applied.iter().any(|a| a.table_name == "item_prices" && a.decision == Decision::Accept),
+        "the rate should have been accepted: {applied:?}"
+    );
+
+    // And it landed against the right list and the right item — which is the whole point
+    // of resolving the two parents by uid rather than by the sender's integer ids.
+    let till_item = till.db().search_item("BOLT-8").unwrap().remove(0);
+    let row = till
+        .db()
+        .item_prices(till_item.id)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.price_list.name == "Wholesale")
+        .expect("the Wholesale row");
+    assert_eq!(row.rate, Some(88.0));
+}
+
+#[test]
+fn correcting_a_rate_sends_one_changed_row_and_not_a_new_one() {
+    // The reason `set_item_prices` writes a difference instead of wiping and rewriting.
+    // A wipe would give the row a fresh uid on every save, so the far end would collect
+    // a tombstone and a new row each time anybody opened the form — for a number that
+    // had not changed.
+    let web = Node::new(WEB);
+
+    let list = web.db().create_price_list("Wholesale").unwrap();
+    let item = web.db().upsert_item(&new_item("NUT-8", 50.0)).unwrap();
+    let priced = |rate: f64| ItemPrice { item_id: item.id, price_list_id: list.id, rate };
+
+    web.db().set_item_prices(item.id, &[priced(44.0)]).unwrap();
+    let after_first = web
+        .outbox()
+        .into_iter()
+        .find(|r| r.table_name == "item_prices")
+        .expect("the rate was queued");
+
+    let sent: Vec<i64> = web.db().pending_sync_rows().unwrap().iter().map(|r| r.id).collect();
+    web.db().mark_synced(&sent).unwrap();
+
+    // Saving the same number again is not news.
+    web.db().set_item_prices(item.id, &[priced(44.0)]).unwrap();
+    assert!(
+        web.outbox().iter().all(|r| r.table_name != "item_prices"),
+        "re-saving an unchanged rate should queue nothing"
+    );
+
+    // Correcting it is one update, under the same identity.
+    web.db().set_item_prices(item.id, &[priced(40.0)]).unwrap();
+    let corrections: Vec<RemoteRow> =
+        web.outbox().into_iter().filter(|r| r.table_name == "item_prices").collect();
+    assert_eq!(corrections.len(), 1, "one row, not a delete and an insert: {corrections:?}");
+    assert_eq!(corrections[0].op, "update");
+    assert_eq!(corrections[0].uid, after_first.uid, "the rate keeps its identity");
+}
+
+#[test]
+fn withdrawing_a_rate_tombstones_it_rather_than_leaving_it_behind() {
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    let list = web.db().create_price_list("Wholesale").unwrap();
+    let item = web.db().upsert_item(&new_item("WASHER-8", 10.0)).unwrap();
+    web.db()
+        .set_item_prices(item.id, &[ItemPrice { item_id: item.id, price_list_id: list.id, rate: 8.0 }])
+        .unwrap();
+    till.apply_all(&page(&web));
+
+    let till_item = till.db().search_item("WASHER-8").unwrap().remove(0);
+    assert!(
+        till.db().item_prices(till_item.id).unwrap().iter().any(|r| r.rate == Some(8.0)),
+        "the till has the rate before it is withdrawn"
+    );
+
+    // Clearing the box on the form.
+    web.db().set_item_prices(item.id, &[]).unwrap();
+    let applied = till.apply_all(&page(&web));
+    assert!(
+        applied.iter().any(|a| a.table_name == "item_prices" && a.decision == Decision::Accept),
+        "the withdrawal should have been accepted: {applied:?}"
+    );
+
+    assert!(
+        till.db().item_prices(till_item.id).unwrap().iter().all(|r| r.rate.is_none()),
+        "a withdrawn rate must not go on being billed on the other node"
+    );
+}
+
+#[test]
+fn a_quotation_crosses_with_the_lines_that_make_up_its_total() {
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    let customer = web.db().create_customer(&new_customer("Vel Hardware", "9840055555")).unwrap();
+    let item = web.db().upsert_item(&new_item("PIPE-1", 250.0)).unwrap();
+    let quote = web
+        .db()
+        .create_quotation(&new_quote(
+            customer.id,
+            vec![NewInvoiceLine {
+                item_id: item.id,
+                qty: 4.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        ))
+        .unwrap();
+    assert_eq!(quote.lines.len(), 1);
+
+    till.apply_all(&page(&web));
+
+    let detail = quote_on(&till, &quote.quotation.quote_no);
+    assert_eq!(detail.lines.len(), 1, "a quote with no lines is not a quote");
+    assert_eq!(detail.lines[0].qty, 4.0);
+    assert_eq!(detail.quotation.grand_total, quote.quotation.grand_total);
+}
+
+#[test]
+fn editing_a_quotation_replaces_its_lines_on_the_other_node_too() {
+    // The failure this guards: the old lines are deleted locally but the far end is only
+    // told about the new ones, so it ends up holding both sets and quoting a total
+    // nobody offered.
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    let customer = web.db().create_customer(&new_customer("Vel Hardware", "9840055555")).unwrap();
+    let item = web.db().upsert_item(&new_item("PIPE-1", 250.0)).unwrap();
+    let line = |qty: f64| NewInvoiceLine {
+        item_id: item.id,
+        qty,
+        rate: None,
+        tax_rate: None,
+        discount_type: Default::default(),
+        discount_value: 0.0,
+    };
+
+    let quote = web
+        .db()
+        .create_quotation(&new_quote(customer.id, vec![line(4.0)]))
+        .unwrap();
+    till.apply_all(&page(&web));
+
+    web.db()
+        .update_quotation(quote.quotation.id, &new_quote(customer.id, vec![line(9.0)]))
+        .unwrap();
+    till.apply_all(&page(&web));
+
+    let detail = quote_on(&till, &quote.quotation.quote_no);
+    assert_eq!(
+        detail.lines.len(),
+        1,
+        "one line, not the old one and the new one: {:?}",
+        detail.lines
+    );
+    assert_eq!(detail.lines[0].qty, 9.0, "and it is the edited one");
+}
+
+/* ========================================= one real thing, recorded on both nodes
+ *
+ * Two ways the same real record ends up with two identities, and they need different
+ * answers.
+ *
+ * A row every node is SHIPPED — the 'Retail' price list from migration 007 — is the same
+ * row by construction. Reconciling it after the fact cannot be made to work, because the
+ * first thing that crosses may be a rename, which arrives under a name the other node
+ * has never held and matches nothing. So the shipped row is given one fixed uid that
+ * every node writes rather than generates.
+ *
+ * A row two nodes each KEYED IN — item BOLT-M8 added at both shops while the office was
+ * unreachable — genuinely has two identities, and only the natural key both operators
+ * typed can connect them. That is what the alias table is for.
+ */
+
+#[test]
+fn a_rename_of_the_shipped_list_reaches_the_other_node() {
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    let web_retail = web.db().default_price_list().unwrap();
+    let till_retail = till.db().default_price_list().unwrap();
+    let uid_of = |node: &Node, id: i64| -> String {
+        rusqlite::Connection::open(&node.path)
+            .unwrap()
+            .query_row("SELECT uid FROM price_lists WHERE id = ?1", [id], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(
+        uid_of(&web, web_retail.id),
+        uid_of(&till, till_retail.id),
+        "the shipped list is one record, so both nodes file it under one uid"
+    );
+
+    web.db().rename_price_list(web_retail.id, "Counter Sales").unwrap();
+    let applied = till.apply_all(&page(&web));
+    assert!(
+        applied.iter().any(|a| a.table_name == "price_lists" && a.decision == Decision::Accept),
+        "the rename should have been taken: {applied:?}"
+    );
+
+    let lists = till.db().price_lists().unwrap();
+    assert_eq!(
+        lists.iter().filter(|l| l.name == "Counter Sales").count(),
+        1,
+        "renamed, not duplicated: {lists:?}"
+    );
+    assert!(
+        !lists.iter().any(|l| l.name == "Retail"),
+        "and the old name is gone rather than sitting beside the new one: {lists:?}"
+    );
+}
+
+#[test]
+fn an_item_both_tills_added_separately_becomes_one_row() {
+    // No seed data involved: two shops key in the same product code on a morning when
+    // the back office is unreachable. They are the same product.
+    let west = Node::new("POS-WEST");
+    let east = Node::new("POS-EAST");
+
+    west.db().upsert_item(&new_item("BOLT-M8", 12.0)).unwrap();
+    east.db().upsert_item(&new_item("BOLT-M8", 15.0)).unwrap();
+
+    let applied = east.apply_all(&page(&west));
+    assert!(
+        applied.iter().any(|a| a.table_name == "items"),
+        "the item should have been recognised, not dropped: {applied:?}"
+    );
+
+    let found = east.db().search_item("BOLT-M8").unwrap();
+    assert_eq!(found.len(), 1, "one product, not two: {found:?}");
+}
+
+#[test]
+fn the_alias_holds_so_later_edits_go_to_the_same_row() {
+    // The first arrival is what discovers the two identities. Everything after it has to
+    // follow the same route, or the second edit would try to insert all over again —
+    // and this time under a description the natural key no longer recognises.
+    let west = Node::new("POS-WEST");
+    let east = Node::new("POS-EAST");
+
+    west.db().upsert_item(&new_item("BOLT-M8", 12.0)).unwrap();
+    east.db().upsert_item(&new_item("BOLT-M8", 15.0)).unwrap();
+    east.apply_all(&page(&west));
+
+    let sent: Vec<i64> = west.db().pending_sync_rows().unwrap().iter().map(|r| r.id).collect();
+    west.db().mark_synced(&sent).unwrap();
+
+    // A correction that changes nothing the natural key is built from.
+    let mut fixed = new_item("BOLT-M8", 13.5);
+    fixed.description = "Hex bolt M8, zinc".into();
+    west.db().upsert_item(&fixed).unwrap();
+
+    let applied = east.apply_all(&page(&west));
+    assert!(
+        applied.iter().all(|a| !matches!(a.decision, Decision::Collision(_))),
+        "the second edit must follow the alias: {applied:?}"
+    );
+
+    let found = east.db().search_item("BOLT-M8").unwrap();
+    assert_eq!(found.len(), 1, "still one product, not two: {found:?}");
+    assert_eq!(found[0].description, "Hex bolt M8, zinc", "and it took the correction");
+}
+
+#[test]
+fn a_child_pointing_at_the_far_ends_copy_lands_against_ours() {
+    // The parent-side half of the same problem. A rate arriving from the west names the
+    // west's own uid for BOLT-M8, which this node has never issued. It has to resolve
+    // through the alias to the item this node holds, or the rate would be deferred for
+    // a parent that is sitting right there under another identity.
+    let west = Node::new("POS-WEST");
+    let east = Node::new("POS-EAST");
+
+    let theirs = west.db().upsert_item(&new_item("BOLT-M8", 12.0)).unwrap();
+    east.db().upsert_item(&new_item("BOLT-M8", 15.0)).unwrap();
+    east.apply_all(&page(&west));
+    let sent: Vec<i64> = west.db().pending_sync_rows().unwrap().iter().map(|r| r.id).collect();
+    west.db().mark_synced(&sent).unwrap();
+
+    let list = west.db().default_price_list().unwrap();
+    west.db()
+        .set_item_prices(
+            theirs.id,
+            &[ItemPrice { item_id: theirs.id, price_list_id: list.id, rate: 10.5 }],
+        )
+        .unwrap();
+
+    let applied = east.apply_all(&page(&west));
+    let stuck: Vec<_> = applied
+        .iter()
+        .filter(|a| matches!(a.decision, Decision::Deferred(_) | Decision::Collision(_)))
+        .collect();
+    assert!(stuck.is_empty(), "the rate should have landed, not waited: {stuck:?}");
+
+    let ours = east.db().search_item("BOLT-M8").unwrap().remove(0);
+    let rows = east.db().item_prices(ours.id).unwrap();
+    assert!(
+        rows.iter().any(|r| r.rate == Some(10.5)),
+        "against the item this node holds: {rows:?}"
+    );
+}
+
+#[test]
+fn two_bills_issued_the_same_number_are_refused_rather_than_fused() {
+    // The other half of the rule. A catalogue row with a matching natural key is the same
+    // thing; a bill with a matching number is a DIFFERENT bill, because both nodes number
+    // from 0001 independently. Merging them would make the books depend on whichever
+    // arrived second, so it is refused — and the operator is told which number clashed
+    // rather than being left with a silent gap in the ledger.
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    let bill = |node: &Node, mobile: &str, code: &str, rate: f64| {
+        let mut db = node.db();
+        let c = db.create_customer(&new_customer("Somebody", mobile)).unwrap();
+        let i = db.upsert_item(&new_item(code, rate)).unwrap();
+        db.create_invoice(&NewInvoice {
+            customer_id: c.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: i.id,
+                qty: 1.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .expect("bill it")
+    };
+
+    let theirs = bill(&web, "9840011111", "WEB-ITEM", 100.0);
+    let ours = bill(&till, "9840022222", "TILL-ITEM", 900.0);
+    assert_eq!(
+        theirs.invoice_no, ours.invoice_no,
+        "both nodes number from the start of the series, which is the collision"
+    );
+
+    let applied = till.apply_all(&page(&web));
+    let clash = applied
+        .iter()
+        .find(|a| a.table_name == "invoices")
+        .expect("the invoice was considered");
+    match &clash.decision {
+        Decision::Collision(why) => {
+            assert!(
+                why.contains(&ours.invoice_no),
+                "the message should name the number that clashed, got: {why}"
+            );
+        }
+        other => panic!("expected a collision, got {other:?}"),
+    }
+
+    // And our own bill is untouched: still ours, still for what we billed.
+    let mine = till.db().get_invoice(ours.id).unwrap().expect("our bill");
+    assert_eq!(mine.grand_total, ours.grand_total, "our ledger is not rewritten");
+}

@@ -656,11 +656,14 @@ impl Db {
 
         let first = self.default_price_list().is_err();
 
-        self.conn.execute(
+        let tx = self.conn.transaction()?;
+        tx.execute(
             "INSERT INTO price_lists (name, is_default) VALUES (?1, ?2)",
             params![name, first],
         )?;
-        let id = self.conn.last_insert_rowid();
+        let id = tx.last_insert_rowid();
+        enqueue_row(&tx, "price_lists", id, SyncOp::Insert)?;
+        tx.commit()?;
 
         self.get_price_list(id)?
             .ok_or_else(|| CoreError::NotFound(format!("price list {id} after insert")))
@@ -683,7 +686,11 @@ impl Db {
             }
         }
 
-        self.conn.execute("UPDATE price_lists SET name = ?1 WHERE id = ?2", params![name, id])?;
+        let tx = self.conn.transaction()?;
+        tx.execute("UPDATE price_lists SET name = ?1 WHERE id = ?2", params![name, id])?;
+        enqueue_row(&tx, "price_lists", id, SyncOp::Update)?;
+        tx.commit()?;
+
         self.get_price_list(id)?.ok_or_else(|| CoreError::NotFound(format!("price list {id}")))
     }
 
@@ -697,9 +704,22 @@ impl Db {
     pub fn set_default_price_list(&mut self, id: i64) -> Result<PriceList> {
         self.require_price_list(id)?;
 
+        // Which list is losing the flag, read before it is cleared. Both rows changed,
+        // so both are queued: sending only the new default would leave the far end with
+        // two flagged lists, and its own partial unique index would then reject the one
+        // that was meant to be the news.
+        let previous: Option<i64> = self
+            .conn
+            .query_row("SELECT id FROM price_lists WHERE is_default = 1", [], |r| r.get(0))
+            .optional()?;
+
         let tx = self.conn.transaction()?;
         tx.execute("UPDATE price_lists SET is_default = 0 WHERE is_default = 1", [])?;
         tx.execute("UPDATE price_lists SET is_default = 1 WHERE id = ?1", [id])?;
+        if let Some(old) = previous.filter(|old| *old != id) {
+            enqueue_row(&tx, "price_lists", old, SyncOp::Update)?;
+        }
+        enqueue_row(&tx, "price_lists", id, SyncOp::Update)?;
         tx.commit()?;
 
         self.get_price_list(id)?.ok_or_else(|| CoreError::NotFound(format!("price list {id}")))
@@ -792,6 +812,12 @@ impl Db {
     /// clearing a box on the form means "fall back to the base rate" and not "keep
     /// whatever was there before". All of it in one transaction: a half-applied price
     /// table is a shop billing the wrong number for however long it takes to notice.
+    ///
+    /// Written as a difference against what is already stored, rather than as a wipe and
+    /// a rewrite. A wipe is simpler locally and wrong once this syncs: every row would
+    /// get a fresh identity each time anybody opened the price form and pressed save,
+    /// so the far end would accumulate a tombstone and a new row per save for a rate
+    /// that never changed. Correcting one number should cross as one changed row.
     pub fn set_item_prices(&mut self, item_id: i64, prices: &[ItemPrice]) -> Result<()> {
         self.get_item(item_id)?.ok_or_else(|| CoreError::NotFound(format!("item {item_id}")))?;
 
@@ -805,14 +831,61 @@ impl Db {
             self.require_price_list(price.price_list_id)?;
         }
 
-        let tx = self.conn.transaction()?;
-        tx.execute("DELETE FROM item_prices WHERE item_id = ?1", [item_id])?;
-        for price in prices {
-            tx.execute(
-                "INSERT INTO item_prices (item_id, price_list_id, rate) VALUES (?1, ?2, ?3)",
-                params![item_id, price.price_list_id, gst::round_money(price.rate)],
+        // `(id, price_list_id, uid, rate)` for what is stored now.
+        let existing: Vec<(i64, i64, Option<String>, f64)> = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, price_list_id, uid, rate FROM item_prices WHERE item_id = ?1",
             )?;
+            let rows = stmt
+                .query_map([item_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+
+        let tx = self.conn.transaction()?;
+        let node = node_of(&tx)?;
+
+        // Lists the form no longer prices. Each goes, with a tombstone: a node that
+        // pulled only the rows that remain would keep the withdrawn rate and go on
+        // billing it.
+        for (row_id, list_id, uid, _) in &existing {
+            if prices.iter().any(|p| p.price_list_id == *list_id) {
+                continue;
+            }
+            if let Some(uid) = uid {
+                tombstone(&tx, "item_prices", *row_id, uid, &node, Some("price withdrawn"))?;
+            }
+            tx.execute("DELETE FROM item_prices WHERE id = ?1", [*row_id])?;
         }
+
+        for price in prices {
+            let rate = gst::round_money(price.rate);
+            match existing.iter().find(|(_, list_id, _, _)| *list_id == price.price_list_id) {
+                // Already priced on this list: the row keeps its identity and its number
+                // is corrected in place. Compared on the rounded values, because that is
+                // what is billed — a stored rate from before rounding was applied should
+                // not read as a change on every save.
+                Some((row_id, _, _, was)) if gst::round_money(*was) == rate => {
+                    let _ = row_id;
+                }
+                Some((row_id, _, _, _)) => {
+                    tx.execute(
+                        "UPDATE item_prices SET rate = ?1 WHERE id = ?2",
+                        params![rate, row_id],
+                    )?;
+                    enqueue_row(&tx, "item_prices", *row_id, SyncOp::Update)?;
+                }
+                None => {
+                    tx.execute(
+                        "INSERT INTO item_prices (item_id, price_list_id, rate)
+                         VALUES (?1, ?2, ?3)",
+                        params![item_id, price.price_list_id, rate],
+                    )?;
+                    let row_id = tx.last_insert_rowid();
+                    enqueue_row(&tx, "item_prices", row_id, SyncOp::Insert)?;
+                }
+            }
+        }
+
         tx.commit()?;
         Ok(())
     }
@@ -2588,6 +2661,24 @@ impl Db {
             Self::write_quotation_status(&tx, id, settled, None)?;
         }
 
+        // An edited quote is a new set of lines, not an amended one — the rows have no
+        // identity that survives the edit, since a line is only ever read by its
+        // position in the quote. So the old set is tombstoned and the new set inserted.
+        // Without the tombstones a node that pulled the edit would hold both sets and
+        // quote a total nobody offered.
+        let node = node_of(&tx)?;
+        let doomed: Vec<(i64, Option<String>)> = {
+            let mut stmt =
+                tx.prepare("SELECT id, uid FROM quotation_lines WHERE quotation_id = ?1")?;
+            let rows = stmt.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        for (row_id, uid) in &doomed {
+            if let Some(uid) = uid {
+                tombstone(&tx, "quotation_lines", *row_id, uid, &node, Some("quotation edited"))?;
+            }
+        }
+
         tx.execute("DELETE FROM quotation_lines WHERE quotation_id = ?1", [id])?;
         Self::write_quotation_lines(&tx, id, &priced, &totals)?;
 
@@ -2680,6 +2771,16 @@ impl Db {
                     computed.taxable_value,
                 ],
             )?;
+
+            // Queued here rather than at the two call sites, so the create path and the
+            // edit path cannot end up disagreeing about whether lines cross.
+            //
+            // These may reach the far end before the quotation header does, if the two
+            // land in different pages of a pull. That is handled there: a row whose
+            // parent is missing is deferred and offered again, and the cursor does not
+            // move past it.
+            let row_id = tx.last_insert_rowid();
+            enqueue_row(tx, "quotation_lines", row_id, SyncOp::Insert)?;
         }
         Ok(())
     }
@@ -4387,21 +4488,44 @@ impl Db {
     pub fn apply_remote(&mut self, row: &RemoteRow) -> Result<Applied> {
         let _guard = ApplyGuard::enter();
         let op = row.sync_op().map_err(CoreError::Invalid)?;
-        let held = self.held_stamp(&row.table_name, &row.uid)?;
-        let decision = merge(&row.table_name, held.as_ref(), &row.stamp(), op);
 
-        if decision == Decision::Accept {
-            let Some(spec) = crate::sync::spec_for(&row.table_name) else {
+        let Some(spec) = crate::sync::spec_for(&row.table_name) else {
+            return Ok(Applied {
+                uid: row.uid.clone(),
+                table_name: row.table_name.clone(),
+                decision: Decision::Refuse("this node does not sync that table"),
+            });
+        };
+
+        // WHICH local row this is about, before asking whether to take it. Not always the
+        // one the sender's uid names: a record created independently on both nodes has
+        // two uids, and the stamp that decides the merge belongs to the row we actually
+        // hold, not to the uid we have never seen.
+        let target = match self.identify(spec, row, op)? {
+            Identified::Uid(uid) => uid,
+            Identified::WaitingFor(parent) => {
                 return Ok(Applied {
                     uid: row.uid.clone(),
                     table_name: row.table_name.clone(),
-                    decision: Decision::Refuse("this node does not sync that table"),
+                    decision: Decision::Deferred(parent),
                 });
-            };
+            }
+            Identified::Clashes(what) => {
+                return Ok(Applied {
+                    uid: row.uid.clone(),
+                    table_name: row.table_name.clone(),
+                    decision: Decision::Collision(what),
+                });
+            }
+        };
 
+        let held = self.held_stamp(&row.table_name, &target)?;
+        let decision = merge(&row.table_name, held.as_ref(), &row.stamp(), op);
+
+        if decision == Decision::Accept {
             if op == SyncOp::Delete {
-                self.apply_delete(&row.table_name, row)?;
-            } else if let Some(missing) = self.apply_row(spec, row)? {
+                self.apply_delete(&row.table_name, &target, row)?;
+            } else if let Some(missing) = self.apply_row(spec, &target, row)? {
                 // A child whose parent has not arrived is held back, not dropped. The
                 // server orders a page parents-first, but a page boundary can still fall
                 // between the two — so the row waits for the next pull rather than
@@ -4422,7 +4546,10 @@ impl Db {
                        origin_node = excluded.origin_node,
                        applied_at = datetime('now')",
                 params![
-                    row.uid,
+                    // Filed under the uid this node uses, which is what `held_stamp`
+                    // reads back. Recording the sender's instead would make a replayed
+                    // page look new whenever the two differ.
+                    target,
                     row.table_name,
                     row.server_seq,
                     row.updated_at_ms,
@@ -4432,6 +4559,135 @@ impl Db {
         }
 
         Ok(Applied { uid: row.uid.clone(), table_name: row.table_name.clone(), decision })
+    }
+
+    /// Which local row an arriving row is about, or why it cannot be placed.
+    ///
+    /// Three answers, and the order they are tried in matters:
+    ///
+    ///  1. An alias we have already recorded. Once two identities are known to mean one
+    ///     record, every later row under either uid goes to the same place.
+    ///  2. A live row under the sender's own uid. The ordinary case, and the only one
+    ///     that happens at all once a shop has been running a while.
+    ///  3. A live row under the same natural key but a different uid. This is the same
+    ///     real thing, recorded twice: the shipped 'Retail' price list that every node
+    ///     seeds for itself, or an item both tills added while the office was off. The
+    ///     two uids are aliased and ours stays canonical — for a catalogue row. For a
+    ///     ledger row the same natural key means two documents issued one number, and
+    ///     that is refused rather than merged.
+    ///
+    /// Nothing is aliased for a delete: a tombstone carries a uid and a reason, not a
+    /// natural key, so there is nothing to recognise it by beyond an alias already held.
+    fn identify(
+        &mut self,
+        spec: &crate::sync::TableSpec,
+        row: &RemoteRow,
+        op: SyncOp,
+    ) -> Result<Identified> {
+        let table = spec.table;
+        let canonical = self.canonical_uid(table, &row.uid)?;
+
+        // Already known under this uid, by alias or directly.
+        if canonical != row.uid || self.row_id_by_uid(table, &canonical)?.is_some() {
+            return Ok(Identified::Uid(canonical));
+        }
+        if spec.natural_key.is_empty() || op == SyncOp::Delete {
+            return Ok(Identified::Uid(canonical));
+        }
+
+        let Some(payload) = row.payload.as_object() else {
+            return Ok(Identified::Uid(canonical));
+        };
+
+        // The key, as values this node can compare. A key column that is a foreign key —
+        // `item_prices` is keyed on its two parents — is matched on the LOCAL id, which
+        // is why the parents have to be resolved before the key can be built at all.
+        let mut wheres: Vec<String> = Vec::new();
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+        for column in spec.natural_key {
+            let value = match spec.parents.iter().find(|(c, _)| c == column) {
+                Some((_, parent)) => {
+                    let Some(parent_uid) = payload.get(&format!("{column}_uid")).and_then(|v| v.as_str())
+                    else {
+                        // No parent uid sent: nothing to match on, so fall through to the
+                        // ordinary insert and let the constraint speak if it must.
+                        return Ok(Identified::Uid(canonical));
+                    };
+                    let parent_canonical = self.canonical_uid(parent, parent_uid)?;
+                    match self.row_id_by_uid(parent, &parent_canonical)? {
+                        Some(id) => rusqlite::types::Value::Integer(id),
+                        None => return Ok(Identified::WaitingFor((*parent).to_string())),
+                    }
+                }
+                None => match payload.get(*column) {
+                    Some(v) if !v.is_null() => json_to_sql(v),
+                    _ => return Ok(Identified::Uid(canonical)),
+                },
+            };
+            wheres.push(format!("{column} = ?{}", wheres.len() + 1));
+            values.push(value);
+        }
+
+        // Columns come from SYNC_TABLES, never from the payload's keys, so none of this
+        // is anything a sender chose.
+        let sql = format!(
+            "SELECT uid FROM {table} WHERE {} AND uid IS NOT NULL",
+            wheres.join(" AND ")
+        );
+        let params: Vec<&dyn rusqlite::ToSql> =
+            values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+        let theirs: Option<String> =
+            self.conn.query_row(&sql, params.as_slice(), |r| r.get(0)).optional()?;
+
+        let Some(ours) = theirs else {
+            return Ok(Identified::Uid(canonical));
+        };
+
+        if crate::sync::class_of(table) == crate::sync::RecordClass::Ledger {
+            let shown = spec
+                .natural_key
+                .iter()
+                .filter_map(|c| payload.get(*c).map(|v| format!("{c} {v}")))
+                .collect::<Vec<_>>()
+                .join(", ");
+            return Ok(Identified::Clashes(format!(
+                "another {table} record here already has {shown} — two documents cannot \
+                 share one number, so this one was not taken"
+            )));
+        }
+
+        self.conn.execute(
+            "INSERT INTO uid_aliases (table_name, alias_uid, canonical_uid)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT (table_name, alias_uid) DO UPDATE
+               SET canonical_uid = excluded.canonical_uid",
+            params![table, row.uid, ours],
+        )?;
+        Ok(Identified::Uid(ours))
+    }
+
+    /// The uid this node files a record under, which is the one it was sent under unless
+    /// an alias says otherwise.
+    fn canonical_uid(&self, table: &str, uid: &str) -> Result<String> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT canonical_uid FROM uid_aliases
+                  WHERE table_name = ?1 AND alias_uid = ?2",
+                params![table, uid],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or_else(|| uid.to_string()))
+    }
+
+    fn row_id_by_uid(&self, table: &str, uid: &str) -> Result<Option<i64>> {
+        Ok(self
+            .conn
+            .query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), params![uid], |r| {
+                r.get(0)
+            })
+            .optional()?)
     }
 
     /// Writes one pulled row, whatever table it is for.
@@ -4446,6 +4702,7 @@ impl Db {
     fn apply_row(
         &mut self,
         spec: &crate::sync::TableSpec,
+        target: &str,
         row: &RemoteRow,
     ) -> Result<Option<String>> {
         let Some(payload) = row.payload.as_object() else {
@@ -4460,14 +4717,10 @@ impl Db {
             // Absent or null means a nullable foreign key, or a sender that predates
             // the uid fields. Either way there is nothing to resolve and nothing to set.
             if let Some(parent_uid) = payload.get(&key).and_then(|v| v.as_str()) {
-                let id: Option<i64> = self
-                    .conn
-                    .query_row(
-                        &format!("SELECT id FROM {parent} WHERE uid = ?1"),
-                        params![parent_uid],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
+                // Through the alias map: a child that points at the far end's 'Retail'
+                // has to land against the 'Retail' row this node actually holds.
+                let parent_canonical = self.canonical_uid(parent, parent_uid)?;
+                let id = self.row_id_by_uid(parent, &parent_canonical)?;
                 match id {
                     Some(id) => resolved.push((column, id)),
                     None => return Ok(Some((*parent).to_string())),
@@ -4507,12 +4760,27 @@ impl Db {
         }
 
         let table = spec.table;
-        let existing: Option<i64> = self
-            .conn
-            .query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), params![row.uid], |r| {
-                r.get(0)
-            })
-            .optional()?;
+        let existing = self.row_id_by_uid(table, target)?;
+
+        // A flag only one row may hold has to be taken from whoever holds it, in this
+        // same transaction. Two nodes each have exactly one default price list, and if
+        // they are not the same list then writing the arriving one straight in is
+        // rejected by the partial unique index — and the row is lost rather than merged.
+        // Cleared before the write and set by it, in that order, which is the same order
+        // `set_default_price_list` uses for the same reason.
+        for column in spec.exclusive {
+            let claimed = names
+                .iter()
+                .position(|n| n == column)
+                .and_then(|i| values.get(i))
+                .is_some_and(|v| matches!(v, rusqlite::types::Value::Integer(1)));
+            if claimed {
+                self.conn.execute(
+                    &format!("UPDATE {table} SET {column} = 0 WHERE {column} = 1"),
+                    [],
+                )?;
+            }
+        }
 
         // Insert or update is decided by what is here, not by what the far end called
         // it: a node that missed the insert and received only a later update must still
@@ -4539,7 +4807,7 @@ impl Db {
                 let mut cols = names.clone();
                 cols.push("uid".to_string());
                 let mut vals = values.clone();
-                vals.push(rusqlite::types::Value::Text(row.uid.clone()));
+                vals.push(rusqlite::types::Value::Text(target.to_string()));
                 let holes: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
                 let params: Vec<&dyn rusqlite::ToSql> =
                     vals.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
@@ -4554,7 +4822,7 @@ impl Db {
             }
         }
 
-        self.after_apply(spec.table, &row.uid)?;
+        self.after_apply(spec.table, target)?;
         Ok(None)
     }
 
@@ -4671,29 +4939,9 @@ impl Db {
             return Err(CoreError::Invalid(blocker));
         }
 
-        let node = self.get_setting("node_id")?.unwrap_or_default();
         let tx = self.conn.transaction()?;
-
-        // Queued BEFORE the row goes: `enqueue` reads the row's uid off the table, and
-        // in a moment there will be no row to read it from.
-        enqueue(
-            &tx,
-            table,
-            id,
-            SyncOp::Delete,
-            &serde_json::json!({ "uid": uid, "reason": reason }),
-        )?;
-
-        tx.execute(
-            "INSERT INTO deletes (table_name, uid, deleted_at_ms, origin_node, reason)
-             VALUES (?1, ?2, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), ?3, ?4)
-             ON CONFLICT (table_name, uid) DO UPDATE
-               SET deleted_at_ms = excluded.deleted_at_ms,
-                   origin_node = excluded.origin_node,
-                   reason = excluded.reason",
-            params![table, uid, node, reason],
-        )?;
-
+        let node = node_of(&tx)?;
+        tombstone(&tx, table, id, &uid, &node, reason)?;
         tx.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
         tx.commit()?;
         Ok(())
@@ -4729,7 +4977,7 @@ impl Db {
     ///
     /// The tombstone is written whether or not the row is here: a node that never had it
     /// still has to remember that it is gone, or a later stale copy would bring it back.
-    fn apply_delete(&mut self, table: &str, row: &RemoteRow) -> Result<()> {
+    fn apply_delete(&mut self, table: &str, target: &str, row: &RemoteRow) -> Result<()> {
         self.conn.execute(
             "INSERT INTO deletes (table_name, uid, deleted_at_ms, origin_node, reason)
              VALUES (?1, ?2, ?3, ?4, ?5)
@@ -4738,7 +4986,7 @@ impl Db {
                    origin_node = excluded.origin_node",
             params![
                 table,
-                row.uid,
+                target,
                 row.updated_at_ms,
                 row.origin_node,
                 row.payload.get("reason").and_then(|v| v.as_str())
@@ -4751,10 +4999,7 @@ impl Db {
         // refused for the same reason.
         // Checked by the same function the local delete uses, so the two cannot
         // disagree about what is safe to remove.
-        let local_id: Option<i64> = self
-            .conn
-            .query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), [&row.uid], |r| r.get(0))
-            .optional()?;
+        let local_id = self.row_id_by_uid(table, target)?;
         if let Some(id) = local_id {
             if self.ledger_reference(table, id)?.is_none() {
                 self.conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
@@ -4762,6 +5007,17 @@ impl Db {
         }
         Ok(())
     }
+}
+
+/// Which local row an arriving row turned out to be about.
+enum Identified {
+    /// File it under this uid.
+    Uid(String),
+    /// A parent has not arrived, so the row cannot even be identified yet, let alone
+    /// written. Named so the caller can say what it is waiting for.
+    WaitingFor(String),
+    /// Its natural key belongs to a different record here.
+    Clashes(String),
 }
 
 /// Floating-point slack when comparing a credited quantity against what remains.
@@ -4936,6 +5192,114 @@ fn json_to_sql(value: &serde_json::Value) -> rusqlite::types::Value {
         serde_json::Value::String(s) => Value::Text(s.clone()),
         other => Value::Text(other.to_string()),
     }
+}
+
+/// The node id, read off the transaction.
+///
+/// Read here rather than taken as an argument because the callers that need it hold a
+/// transaction borrowed from `self.conn`, which rules out calling `get_setting` at the
+/// point of use. Passing it in instead would mean every caller remembering to fetch it
+/// first, and one that forgot would write a tombstone attributed to nobody.
+fn node_of(tx: &Transaction<'_>) -> Result<String> {
+    Ok(tx
+        .query_row("SELECT value FROM settings WHERE key = 'node_id'", [], |r| r.get(0))
+        .optional()?
+        .unwrap_or_default())
+}
+
+/// One row as a JSON object, keyed by its own column names.
+///
+/// The alternative is hand-writing a payload per table, which is how the two halves of
+/// sync drift apart: a migration adds a column, the apply path picks it up from
+/// `PRAGMA table_info` without being told, and the send path keeps omitting it until
+/// somebody notices a field that never crosses. Reading the row back out of the table it
+/// was just written to means the payload is the row, by construction.
+fn row_as_json(
+    tx: &Transaction<'_>,
+    table_name: &str,
+    row_id: i64,
+) -> Result<serde_json::Value> {
+    // `table_name` is a literal at every call site, never anything a user typed. It
+    // cannot be bound: SQLite takes parameters for values, not for identifiers.
+    let mut stmt = tx.prepare(&format!("SELECT * FROM {table_name} WHERE id = ?1"))?;
+    let names: Vec<String> = stmt.column_names().into_iter().map(str::to_string).collect();
+    let mut rows = stmt.query(params![row_id])?;
+    let Some(row) = rows.next()? else {
+        return Err(CoreError::NotFound(format!("{table_name} {row_id}")));
+    };
+
+    let mut map = serde_json::Map::with_capacity(names.len());
+    for (i, name) in names.iter().enumerate() {
+        map.insert(name.clone(), sql_to_json(row.get_ref(i)?));
+    }
+    Ok(serde_json::Value::Object(map))
+}
+
+fn sql_to_json(value: rusqlite::types::ValueRef<'_>) -> serde_json::Value {
+    use rusqlite::types::ValueRef;
+    match value {
+        ValueRef::Null => serde_json::Value::Null,
+        ValueRef::Integer(i) => serde_json::Value::from(i),
+        // A rate that cannot be represented goes as null rather than as a wrong number.
+        ValueRef::Real(f) => serde_json::Number::from_f64(f)
+            .map_or(serde_json::Value::Null, serde_json::Value::Number),
+        ValueRef::Text(t) => serde_json::Value::String(String::from_utf8_lossy(t).into_owned()),
+        // Nothing synced stores a blob. If something ever does, it needs a considered
+        // encoding rather than whatever `to_string` would produce.
+        ValueRef::Blob(_) => serde_json::Value::Null,
+    }
+}
+
+/// Queues a row by reading its own columns back out of the table.
+fn enqueue_row(
+    tx: &Transaction<'_>,
+    table_name: &str,
+    row_id: i64,
+    op: SyncOp,
+) -> Result<()> {
+    // Checked before the read so an apply does not pay for a payload it will discard.
+    if APPLYING_REMOTE.with(|f| f.get()) {
+        return Ok(());
+    }
+    let payload = row_as_json(tx, table_name, row_id)?;
+    enqueue(tx, table_name, row_id, op, &payload)
+}
+
+/// Records a deletion: the outbound entry and the local tombstone.
+///
+/// The caller does the `DELETE` itself, and must do it *after* calling this — `enqueue`
+/// reads the row's uid off the table, so once the row is gone there is nothing left to
+/// read it from.
+///
+/// Shared by every delete path so they cannot disagree about what a deletion looks like.
+/// A path that wrote one and not the other would be a row that comes back on the next
+/// pull, or a row that vanishes everywhere with no record of why.
+fn tombstone(
+    tx: &Transaction<'_>,
+    table_name: &str,
+    row_id: i64,
+    uid: &str,
+    node: &str,
+    reason: Option<&str>,
+) -> Result<()> {
+    enqueue(
+        tx,
+        table_name,
+        row_id,
+        SyncOp::Delete,
+        &serde_json::json!({ "uid": uid, "reason": reason }),
+    )?;
+
+    tx.execute(
+        "INSERT INTO deletes (table_name, uid, deleted_at_ms, origin_node, reason)
+         VALUES (?1, ?2, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), ?3, ?4)
+         ON CONFLICT (table_name, uid) DO UPDATE
+           SET deleted_at_ms = excluded.deleted_at_ms,
+               origin_node = excluded.origin_node,
+               reason = excluded.reason",
+        params![table_name, uid, node, reason],
+    )?;
+    Ok(())
 }
 
 /// Queues a change for a later stage to send. Always called inside the transaction that
