@@ -1344,3 +1344,67 @@ fn two_bills_issued_the_same_number_are_refused_rather_than_fused() {
     let mine = till.db().get_invoice(ours.id).unwrap().expect("our bill");
     assert_eq!(mine.grand_total, ours.grand_total, "our ledger is not rewritten");
 }
+
+#[test]
+fn deleting_a_price_list_takes_its_rates_with_it_on_both_nodes() {
+    // The schema says ON DELETE CASCADE, and that is not what makes this work: foreign
+    // keys are off, and a cascade would delete rows without queueing anything, so the far
+    // end would keep its copies and go on pricing from a list that is gone here. Each
+    // dependent is tombstoned in its own right.
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    let list = web.db().create_price_list("Wholesale").unwrap();
+    let item = web.db().upsert_item(&new_item("ANGLE-25", 300.0)).unwrap();
+    web.db()
+        .set_item_prices(
+            item.id,
+            &[ItemPrice { item_id: item.id, price_list_id: list.id, rate: 265.0 }],
+        )
+        .unwrap();
+    till.apply_all(&page(&web));
+
+    let till_item = till.db().search_item("ANGLE-25").unwrap().remove(0);
+    assert!(
+        till.db()
+            .item_prices(till_item.id)
+            .unwrap()
+            .iter()
+            .any(|r| r.price_list.name == "Wholesale" && r.rate == Some(265.0)),
+        "the till is pricing from the list before it goes"
+    );
+
+    web.db().delete_catalogue_row("price_lists", list.id, Some("discontinued")).unwrap();
+
+    // The rate went locally, and as its own queued deletion rather than silently.
+    let queued: Vec<String> = web
+        .outbox()
+        .into_iter()
+        .filter(|r| r.op == "delete")
+        .map(|r| r.table_name)
+        .collect();
+    assert!(
+        queued.contains(&"item_prices".to_string()),
+        "the rate needs a deletion of its own: {queued:?}"
+    );
+    assert!(queued.contains(&"price_lists".to_string()), "{queued:?}");
+
+    till.apply_all(&page(&web));
+
+    let lists = till.db().price_lists().unwrap();
+    assert!(!lists.iter().any(|l| l.name == "Wholesale"), "the list is gone: {lists:?}");
+
+    // And nothing is left pricing from it. Read straight from the table, because the
+    // ordinary reader joins price_lists and so cannot see an orphan at all — which is
+    // exactly how an orphan would go unnoticed.
+    let orphans: i64 = rusqlite::Connection::open(&till.path)
+        .unwrap()
+        .query_row(
+            "SELECT count(*) FROM item_prices
+              WHERE price_list_id NOT IN (SELECT id FROM price_lists)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(orphans, 0, "a rate pointing at a list that no longer exists");
+}

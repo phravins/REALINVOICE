@@ -3719,6 +3719,12 @@
   function renderLedger(ledger) {
     var buyer = ledger.customer;
     $("lg-name").textContent = buyer.name;
+    // Offered to an owner whatever this customer's history is. A customer who has been
+    // billed cannot go, but that rule lives in core and core says so by name — hiding
+    // the button here would mean keeping a second copy of the rule, and somebody would
+    // then wonder why the action is missing rather than being told why it is refused.
+    $("lg-delete").hidden = !isOwner();
+    setMsg("lg-msg", "", false);
     $("lg-meta").textContent =
       buyer.mobile + " · GSTIN " + (buyer.gstin || "unregistered") +
       " · place of supply " + buyer.place_of_supply +
@@ -3777,6 +3783,12 @@
   }
 
   $("lg-back").addEventListener("click", closeLedger);
+
+  $("lg-delete").addEventListener("click", function () {
+    if (!openLedger) return;
+    var buyer = openLedger.customer;
+    deleteRecord("customers", buyer.id, buyer.name, "lg-msg", closeLedger);
+  });
 
   $("lg-limit-save").addEventListener("click", function () {
     if (!invoke || !openLedger) return;
@@ -3927,7 +3939,15 @@
           "</td>" +
           '<td class="py-2 text-right"><button type="button" data-rename="' + index +
           '" class="text-xs text-fg-secondary underline-offset-2 hover:underline ' +
-          'hover:text-base-content">Rename</button></td>' +
+          'hover:text-base-content">Rename</button>' +
+          // The default is not offered: there is no way to clear the flag without naming
+          // a replacement, which is what keeps "exactly one default" from decaying into
+          // "none". Make another list the default first, then this one can go.
+          (list.is_default || !isOwner()
+            ? ""
+            : '<button type="button" data-delete="' + index +
+              '" class="ml-3 text-xs text-error underline-offset-2 hover:underline">Delete</button>') +
+          "</td>" +
           "</tr>"
         );
       })
@@ -3971,7 +3991,20 @@
   $("pl-rows").addEventListener("click", function (event) {
     var makeDefault = event.target.closest("[data-default]");
     var rename = event.target.closest("[data-rename]");
+    var remove = event.target.closest("[data-delete]");
     if (!invoke) return;
+
+    if (remove) {
+      var doomed = priceLists[Number(remove.dataset.delete)];
+      if (!doomed) return;
+      return deleteRecord(
+        "price_lists",
+        doomed.id,
+        "the " + doomed.name + " price list",
+        "pl-msg",
+        reloadPriceLists
+      );
+    }
 
     if (makeDefault) {
       var chosen = priceLists[Number(makeDefault.dataset.default)];
@@ -4326,6 +4359,11 @@
     // shelf, and only an owner may correct a count.
     $("it-adjust").hidden = !(existing && tracked && isOwner());
     adjustTarget = existing || null;
+    // Nothing to delete until there is a saved row, and then only for an owner. Whether
+    // this particular item CAN go — it cannot once it has been sold — is core's answer,
+    // given by name when the button is pressed.
+    formItem = existing || null;
+    $("it-delete").hidden = !(existing && isOwner());
     showStockFields(tracked);
     // The code is the key core matches on, so changing it while editing would quietly
     // create a second item rather than rename this one.
@@ -4435,6 +4473,47 @@
   function isOwner() {
     return !!user && user.role === "owner";
   }
+
+  /**
+   * Deletes one catalogue record, everywhere.
+   *
+   * One helper for every screen that offers this, because the dangerous part is not the
+   * call — it is the sentence shown before it, and three screens writing their own would
+   * end up promising three different things.
+   *
+   * What core will and will not allow is NOT re-checked here. A customer who has been
+   * billed, an item that has been sold, a price list somebody is billed from: core
+   * refuses those and the error names the reason, so the screen shows what it was told
+   * rather than keeping a second copy of the rule that could drift from the first.
+   *
+   * `msgId` gets the outcome. `onDone` runs only on success.
+   */
+  function deleteRecord(table, id, describe, msgId, onDone) {
+    if (!invoke) return bridgeMissing("delete_record");
+    if (!isOwner()) {
+      return setMsg(msgId, "Only an owner can delete records.", true);
+    }
+    if (!window.confirm(
+      "Delete " + describe + "?\n\n" +
+      "It is removed from every till and from the back office, not just this screen. " +
+      "This cannot be undone."
+    )) {
+      return;
+    }
+
+    setMsg(msgId, "Deleting…", false);
+    invoke("delete_record", { table: table, id: id, reason: null })
+      .then(function () {
+        setMsg(msgId, describe + " deleted.", false);
+        if (onDone) onDone();
+      })
+      .catch(function (err) {
+        setMsg(msgId, errText(err), true);
+      });
+  }
+
+  /** The saved item the form is editing, or null when it is adding a new one. */
+  var formItem = null;
 
   /** The item the adjustment overlay is about, set when the form opens. */
   var adjustTarget = null;
@@ -4649,6 +4728,15 @@
     showItemForm(false);
   });
   $("item-form").addEventListener("submit", saveItem);
+
+  $("it-delete").addEventListener("click", function () {
+    if (!formItem) return;
+    var gone = formItem;
+    deleteRecord("items", gone.id, gone.item_code, "it-msg", function () {
+      showItemForm(false);
+      loadCatalogue();
+    });
+  });
 
   // Scanning into the box fills it in rather than saving the item: the barcode is one
   // field of several, and the Enter a scanner sends would otherwise submit a half-filled

@@ -4941,6 +4941,31 @@ impl Db {
 
         let tx = self.conn.transaction()?;
         let node = node_of(&tx)?;
+
+        // The rows that only exist because this one does, removed here rather than left
+        // to the schema's ON DELETE CASCADE.
+        //
+        // The cascade would not fire: `PRAGMA foreign_keys` is off, which is SQLite's
+        // default and has never been turned on here. Even with it on, a cascade is the
+        // wrong mechanism for this — it deletes rows without queueing anything, so the
+        // far end would keep its copies and go on pricing from a list that is gone here.
+        // Each dependent gets its own tombstone, which is what makes the deletion
+        // reproduce rather than merely happen.
+        for (child, column) in DEPENDENTS.iter().filter(|(p, _, _)| *p == table).map(|(_, c, k)| (c, k)) {
+            let doomed: Vec<(i64, Option<String>)> = {
+                let mut stmt =
+                    tx.prepare(&format!("SELECT id, uid FROM {child} WHERE {column} = ?1"))?;
+                let rows = stmt.query_map(params![id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+                rows.collect::<rusqlite::Result<_>>()?
+            };
+            for (child_id, child_uid) in &doomed {
+                if let Some(child_uid) = child_uid {
+                    tombstone(&tx, child, *child_id, child_uid, &node, reason)?;
+                }
+                tx.execute(&format!("DELETE FROM {child} WHERE id = ?1"), params![child_id])?;
+            }
+        }
+
         tombstone(&tx, table, id, &uid, &node, reason)?;
         tx.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
         tx.commit()?;
@@ -5019,6 +5044,17 @@ enum Identified {
     /// Its natural key belongs to a different record here.
     Clashes(String),
 }
+
+/// `(parent table, child table, the child's foreign key)` for rows that have no meaning
+/// once their parent is gone.
+///
+/// Only catalogue parents appear here, because only a catalogue row can be deleted at
+/// all. A ledger row's children are never orphaned by a delete that cannot happen.
+const DEPENDENTS: &[(&str, &str, &str)] = &[
+    ("price_lists", "item_prices", "price_list_id"),
+    ("items", "item_prices", "item_id"),
+    ("quotations", "quotation_lines", "quotation_id"),
+];
 
 /// Floating-point slack when comparing a credited quantity against what remains.
 ///
