@@ -4385,23 +4385,32 @@ impl Db {
     /// else is reported as refused rather than guessed at, so an unknown table is visible
     /// instead of silently dropped.
     pub fn apply_remote(&mut self, row: &RemoteRow) -> Result<Applied> {
+        let _guard = ApplyGuard::enter();
         let op = row.sync_op().map_err(CoreError::Invalid)?;
         let held = self.held_stamp(&row.table_name, &row.uid)?;
         let decision = merge(&row.table_name, held.as_ref(), &row.stamp(), op);
 
         if decision == Decision::Accept {
-            match row.table_name.as_str() {
-                "customers" => self.apply_customer(row, op)?,
-                "items" => self.apply_item(row, op)?,
-                _ => {
-                    return Ok(Applied {
-                        uid: row.uid.clone(),
-                        table_name: row.table_name.clone(),
-                        decision: Decision::Refuse(
-                            "this node cannot apply that table yet — see docs/sync-protocol.md",
-                        ),
-                    })
-                }
+            let Some(spec) = crate::sync::spec_for(&row.table_name) else {
+                return Ok(Applied {
+                    uid: row.uid.clone(),
+                    table_name: row.table_name.clone(),
+                    decision: Decision::Refuse("this node does not sync that table"),
+                });
+            };
+
+            if op == SyncOp::Delete {
+                self.apply_delete(&row.table_name, row)?;
+            } else if let Some(missing) = self.apply_row(spec, row)? {
+                // A child whose parent has not arrived is held back, not dropped. The
+                // server orders a page parents-first, but a page boundary can still fall
+                // between the two — so the row waits for the next pull rather than
+                // vanishing with nobody the wiser.
+                return Ok(Applied {
+                    uid: row.uid.clone(),
+                    table_name: row.table_name.clone(),
+                    decision: Decision::Deferred(missing),
+                });
             }
             // Remembered so a replayed page is cheap, and so the cursor can move.
             self.conn.execute(
@@ -4425,94 +4434,295 @@ impl Db {
         Ok(Applied { uid: row.uid.clone(), table_name: row.table_name.clone(), decision })
     }
 
-    /// Writes a pulled customer. Insert or update is decided by what is here, not by what
-    /// the far end called it: a node that missed the insert and received only a later
-    /// update must still end up with the row.
-    fn apply_customer(&mut self, row: &RemoteRow, op: SyncOp) -> Result<()> {
-        if op == SyncOp::Delete {
-            return self.apply_delete("customers", row);
-        }
-        let p = &row.payload;
-        let name = p.get("name").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let mobile = p.get("mobile").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        if name.trim().is_empty() || mobile.trim().is_empty() {
-            return Err(CoreError::Invalid("a customer needs a name and a mobile".into()));
-        }
-        let gstin = p.get("gstin").and_then(|v| v.as_str()).map(str::to_string);
-        let pos = p.get("place_of_supply").and_then(|v| v.as_str()).unwrap_or("TN").to_string();
-        let credit_limit = p.get("credit_limit").and_then(|v| v.as_f64());
+    /// Writes one pulled row, whatever table it is for.
+    ///
+    /// Columns are read from the database rather than listed in code: a migration that
+    /// adds a field gets it synced without anybody remembering to come back here, and a
+    /// field the far end sends that we do not have is ignored rather than crashing a
+    /// till on a version skew.
+    ///
+    /// Returns `Some(table)` when a parent has not arrived yet, so the caller can hold
+    /// the row back instead of writing a child that points at nothing.
+    fn apply_row(
+        &mut self,
+        spec: &crate::sync::TableSpec,
+        row: &RemoteRow,
+    ) -> Result<Option<String>> {
+        let Some(payload) = row.payload.as_object() else {
+            return Err(CoreError::Invalid("a payload must be a JSON object".into()));
+        };
 
+        // Resolve every parent first. If one is missing there is no point writing
+        // anything, and a half-written child is worse than a deferred one.
+        let mut resolved: Vec<(&str, i64)> = Vec::new();
+        for (column, parent) in spec.parents {
+            let key = format!("{column}_uid");
+            // Absent or null means a nullable foreign key, or a sender that predates
+            // the uid fields. Either way there is nothing to resolve and nothing to set.
+            if let Some(parent_uid) = payload.get(&key).and_then(|v| v.as_str()) {
+                let id: Option<i64> = self
+                    .conn
+                    .query_row(
+                        &format!("SELECT id FROM {parent} WHERE uid = ?1"),
+                        params![parent_uid],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                match id {
+                    Some(id) => resolved.push((column, id)),
+                    None => return Ok(Some((*parent).to_string())),
+                }
+            }
+        }
+
+        let columns = self.columns_of(spec.table)?;
+        let mut names: Vec<String> = Vec::new();
+        let mut values: Vec<rusqlite::types::Value> = Vec::new();
+
+        for (name, value) in payload {
+            // Skip what is not a column here, what this node owns, the key the far end
+            // numbered in its own sequence, and the parent columns — those come from the
+            // resolution above, not from the sender's integers.
+            if !columns.contains(name)
+                || name == "id"
+                || name == "uid"
+                || spec.local_only.contains(&name.as_str())
+                || spec.parents.iter().any(|(c, _)| c == name)
+            {
+                continue;
+            }
+            names.push(name.clone());
+            values.push(json_to_sql(value));
+        }
+        for (column, id) in &resolved {
+            names.push((*column).to_string());
+            values.push(rusqlite::types::Value::Integer(*id));
+        }
+
+        if names.is_empty() {
+            return Err(CoreError::Invalid(format!(
+                "nothing to write for {}: the payload has no column this node knows",
+                spec.table
+            )));
+        }
+
+        let table = spec.table;
         let existing: Option<i64> = self
             .conn
-            .query_row("SELECT id FROM customers WHERE uid = ?1", [&row.uid], |r| r.get(0))
+            .query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), params![row.uid], |r| {
+                r.get(0)
+            })
             .optional()?;
 
+        // Insert or update is decided by what is here, not by what the far end called
+        // it: a node that missed the insert and received only a later update must still
+        // end up with the row.
         match existing {
             Some(id) => {
+                let sets: Vec<String> =
+                    names.iter().enumerate().map(|(i, n)| format!("{n} = ?{}", i + 1)).collect();
+                let mut params: Vec<&dyn rusqlite::ToSql> =
+                    values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
+                params.push(&id);
                 self.conn.execute(
-                    "UPDATE customers
-                        SET name = ?1, mobile = ?2, gstin = ?3, place_of_supply = ?4,
-                            credit_limit = ?5
-                      WHERE id = ?6",
-                    params![name, mobile, gstin, pos, credit_limit, id],
+                    &format!(
+                        "UPDATE {table} SET {} WHERE id = ?{}",
+                        sets.join(", "),
+                        names.len() + 1
+                    ),
+                    params.as_slice(),
                 )?;
             }
             None => {
-                // uid is supplied, so the trigger leaves it alone and the row keeps the
-                // identity it has on every other node.
+                // The uid is supplied, so the trigger leaves it alone and the row keeps
+                // the identity it has on every other node.
+                let mut cols = names.clone();
+                cols.push("uid".to_string());
+                let mut vals = values.clone();
+                vals.push(rusqlite::types::Value::Text(row.uid.clone()));
+                let holes: Vec<String> = (1..=cols.len()).map(|i| format!("?{i}")).collect();
+                let params: Vec<&dyn rusqlite::ToSql> =
+                    vals.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
                 self.conn.execute(
-                    "INSERT INTO customers (uid, name, mobile, gstin, place_of_supply, credit_limit)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                    params![row.uid, name, mobile, gstin, pos, credit_limit],
+                    &format!(
+                        "INSERT INTO {table} ({}) VALUES ({})",
+                        cols.join(", "),
+                        holes.join(", ")
+                    ),
+                    params.as_slice(),
                 )?;
             }
+        }
+
+        self.after_apply(spec.table, &row.uid)?;
+        Ok(None)
+    }
+
+    /// The columns a table actually has, read from the schema.
+    fn columns_of(&self, table: &str) -> Result<std::collections::HashSet<String>> {
+        let mut stmt = self.conn.prepare(&format!("PRAGMA table_info({table})"))?;
+        let names = stmt.query_map([], |r| r.get::<_, String>(1))?;
+        Ok(names.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Figures that are derived from the row just written, and so have to move with it.
+    ///
+    /// The owners of those figures are called rather than the arithmetic being repeated
+    /// here — one function per derived number, which is the rule everywhere else in this
+    /// file. They log their writes, which is right when a cashier causes them; the apply
+    /// guard is what keeps that from echoing back out.
+    fn after_apply(&mut self, table: &str, uid: &str) -> Result<()> {
+        match table {
+            // Money against a bill changes what the bill still owes.
+            "payments" => {
+                let invoice_id: Option<i64> = self
+                    .conn
+                    .query_row(
+                        "SELECT invoice_id FROM payments WHERE uid = ?1",
+                        params![uid],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .flatten();
+                if let Some(invoice_id) = invoice_id {
+                    let tx = self.conn.transaction()?;
+                    Self::refresh_invoice_balance(&tx, invoice_id)?;
+                    tx.commit()?;
+                }
+            }
+            // So does a credit note against it.
+            "credit_notes" => {
+                let invoice_id: Option<i64> = self
+                    .conn
+                    .query_row(
+                        "SELECT original_invoice_id FROM credit_notes WHERE uid = ?1",
+                        params![uid],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                if let Some(invoice_id) = invoice_id {
+                    let tx = self.conn.transaction()?;
+                    Self::refresh_invoice_balance(&tx, invoice_id)?;
+                    tx.commit()?;
+                }
+            }
+            // Stock moved somewhere, and it is the same shop's shelves. The quantity
+            // column is never taken from a pulled ITEM — that is this node's own running
+            // total — but it is moved by a pulled MOVEMENT, which is the thing that
+            // actually happened.
+            "stock_movements" => {
+                let moved: Option<(i64, f64)> = self
+                    .conn
+                    .query_row(
+                        "SELECT item_id, quantity_change FROM stock_movements WHERE uid = ?1",
+                        params![uid],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .optional()?;
+                if let Some((item_id, change)) = moved {
+                    self.conn.execute(
+                        "UPDATE items
+                            SET stock_quantity = COALESCE(stock_quantity, 0) + ?1
+                          WHERE id = ?2 AND is_stock_tracked = 1",
+                        params![change, item_id],
+                    )?;
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
 
-    fn apply_item(&mut self, row: &RemoteRow, op: SyncOp) -> Result<()> {
-        if op == SyncOp::Delete {
-            return self.apply_delete("items", row);
+    /// Deletes a catalogue row here and tells every other node.
+    ///
+    /// A deletion that is only local is worse than no deletion at all: the next pull
+    /// brings the row straight back, and nobody can work out why. So the tombstone is
+    /// written and queued in the same transaction as the removal — the same rule every
+    /// other write in this file follows.
+    ///
+    /// Refused outright when the ledger still points at the row. A customer with bills
+    /// or an item that has been sold is named by a record of something that happened,
+    /// and removing it would orphan that record. The remedy is to stop using it, not to
+    /// erase it.
+    pub fn delete_catalogue_row(
+        &mut self,
+        table: &str,
+        id: i64,
+        reason: Option<&str>,
+    ) -> Result<()> {
+        if crate::sync::spec_for(table).is_none() {
+            return Err(CoreError::Invalid(format!("{table} is not a table this node syncs")));
         }
-        let p = &row.payload;
-        let code = p.get("item_code").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        if code.trim().is_empty() {
-            return Err(CoreError::Invalid("an item needs an item_code".into()));
+        if crate::sync::class_of(table) == crate::sync::RecordClass::Ledger {
+            return Err(CoreError::Invalid(format!(
+                "{table} records what happened and cannot be deleted — issue a credit note \
+                 or an adjustment instead"
+            )));
         }
-        let description =
-            p.get("description").and_then(|v| v.as_str()).unwrap_or_default().to_string();
-        let rate = p.get("rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let tax_rate = p.get("tax_rate").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        let uom = p.get("uom").and_then(|v| v.as_str()).unwrap_or("NOS").to_string();
-        let barcode = p.get("barcode").and_then(|v| v.as_str()).map(str::to_string);
 
-        let existing: Option<i64> = self
+        let uid: String = self
             .conn
-            .query_row("SELECT id FROM items WHERE uid = ?1", [&row.uid], |r| r.get(0))
-            .optional()?;
+            .query_row(&format!("SELECT uid FROM {table} WHERE id = ?1"), params![id], |r| r.get(0))
+            .optional()?
+            .flatten()
+            .ok_or_else(|| CoreError::NotFound(format!("{table} {id}")))?;
 
-        match existing {
-            Some(id) => {
-                // `stock_quantity` is deliberately absent. It is this node's own running
-                // total of its own stock movements; taking the far end's would overwrite
-                // what is actually on these shelves with what is on somebody else's.
-                self.conn.execute(
-                    "UPDATE items
-                        SET item_code = ?1, description = ?2, rate = ?3, tax_rate = ?4,
-                            uom = ?5, barcode = ?6
-                      WHERE id = ?7",
-                    params![code, description, rate, tax_rate, uom, barcode, id],
-                )?;
-            }
-            None => {
-                self.conn.execute(
-                    "INSERT INTO items (uid, item_code, description, rate, tax_rate, uom, barcode)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-                    params![row.uid, code, description, rate, tax_rate, uom, barcode],
-                )?;
-            }
+        if let Some(blocker) = self.ledger_reference(table, id)? {
+            return Err(CoreError::Invalid(blocker));
         }
+
+        let node = self.get_setting("node_id")?.unwrap_or_default();
+        let tx = self.conn.transaction()?;
+
+        // Queued BEFORE the row goes: `enqueue` reads the row's uid off the table, and
+        // in a moment there will be no row to read it from.
+        enqueue(
+            &tx,
+            table,
+            id,
+            SyncOp::Delete,
+            &serde_json::json!({ "uid": uid, "reason": reason }),
+        )?;
+
+        tx.execute(
+            "INSERT INTO deletes (table_name, uid, deleted_at_ms, origin_node, reason)
+             VALUES (?1, ?2, CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER), ?3, ?4)
+             ON CONFLICT (table_name, uid) DO UPDATE
+               SET deleted_at_ms = excluded.deleted_at_ms,
+                   origin_node = excluded.origin_node,
+                   reason = excluded.reason",
+            params![table, uid, node, reason],
+        )?;
+
+        tx.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
+        tx.commit()?;
         Ok(())
+    }
+
+    /// Why this row cannot go, or `None` when it can.
+    ///
+    /// Shared by the local delete and the pulled one so that the two cannot disagree
+    /// about what is safe to remove.
+    fn ledger_reference(&self, table: &str, id: i64) -> Result<Option<String>> {
+        let (sql, what) = match table {
+            "customers" => (
+                "SELECT count(*) FROM invoices WHERE customer_id = ?1",
+                "this customer has been billed",
+            ),
+            "items" => (
+                "SELECT (SELECT count(*) FROM invoice_lines WHERE item_id = ?1)
+                      + (SELECT count(*) FROM credit_note_lines WHERE item_id = ?1)
+                      + (SELECT count(*) FROM stock_movements WHERE item_id = ?1)",
+                "this item has been sold or its stock has moved",
+            ),
+            "price_lists" => (
+                "SELECT count(*) FROM customers WHERE price_list_id = ?1",
+                "customers are billed from this list",
+            ),
+            _ => return Ok(None),
+        };
+        let used: i64 = self.conn.query_row(sql, params![id], |r| r.get(0))?;
+        Ok((used > 0).then(|| format!("{what}, so it cannot be deleted")))
     }
 
     /// Records a tombstone and removes the row, if it is safe to remove.
@@ -4539,23 +4749,16 @@ impl Db {
         // ledger. Removing it would orphan a record of something that happened, so the
         // tombstone stands and the row stays — the far end's own delete should have been
         // refused for the same reason.
-        let referenced: i64 = match table {
-            "customers" => self.conn.query_row(
-                "SELECT count(*) FROM invoices WHERE customer_id =
-                   (SELECT id FROM customers WHERE uid = ?1)",
-                [&row.uid],
-                |r| r.get(0),
-            )?,
-            "items" => self.conn.query_row(
-                "SELECT count(*) FROM invoice_lines WHERE item_id =
-                   (SELECT id FROM items WHERE uid = ?1)",
-                [&row.uid],
-                |r| r.get(0),
-            )?,
-            _ => 0,
-        };
-        if referenced == 0 {
-            self.conn.execute(&format!("DELETE FROM {table} WHERE uid = ?1"), [&row.uid])?;
+        // Checked by the same function the local delete uses, so the two cannot
+        // disagree about what is safe to remove.
+        let local_id: Option<i64> = self
+            .conn
+            .query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), [&row.uid], |r| r.get(0))
+            .optional()?;
+        if let Some(id) = local_id {
+            if self.ledger_reference(table, id)?.is_none() {
+                self.conn.execute(&format!("DELETE FROM {table} WHERE id = ?1"), params![id])?;
+            }
         }
         Ok(())
     }
@@ -4677,6 +4880,64 @@ fn insert_line(
     Ok(id)
 }
 
+/* ----------------------------------------------------- suppressing the log
+ *
+ * While a pulled row is being applied, nothing this node does may be logged.
+ *
+ * The reason is the echo: a logged pull would be pushed back to the server, handed to
+ * the next node, logged again — the row would circulate forever, growing an entry per
+ * hop. The apply path writes its own rows directly and so avoids this by construction,
+ * but it also has to call the owners of the derived figures — `refresh_invoice_balance`
+ * when a payment arrives, `apply_stock_movement` when stock moves — and those log, as
+ * they should when a cashier is the one causing the write.
+ *
+ * A flag threaded through twenty call sites would be forgotten by the twenty-first. A
+ * thread-local set for the duration of the apply is not: it covers every helper those
+ * owners call, however deep, and it cannot be left on because the guard restores it on
+ * drop even if the apply returns early with an error.
+ *
+ * `Db` is used behind a Mutex and one call at a time, so "this thread" and "this apply"
+ * are the same thing.
+ */
+thread_local! {
+    static APPLYING_REMOTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Suppresses change-log writes until it is dropped.
+struct ApplyGuard(bool);
+
+impl ApplyGuard {
+    fn enter() -> Self {
+        Self(APPLYING_REMOTE.with(|f| f.replace(true)))
+    }
+}
+
+impl Drop for ApplyGuard {
+    fn drop(&mut self) {
+        APPLYING_REMOTE.with(|f| f.set(self.0));
+    }
+}
+
+/// A JSON value as something SQLite can store.
+///
+/// Anything structured is stored as its JSON text rather than being rejected: a column
+/// this node reads as a string is none the worse for it, and refusing would strand the
+/// whole row over a field nobody here uses.
+fn json_to_sql(value: &serde_json::Value) -> rusqlite::types::Value {
+    use rusqlite::types::Value;
+    match value {
+        serde_json::Value::Null => Value::Null,
+        serde_json::Value::Bool(b) => Value::Integer(i64::from(*b)),
+        serde_json::Value::Number(n) => n
+            .as_i64()
+            .map(Value::Integer)
+            .or_else(|| n.as_f64().map(Value::Real))
+            .unwrap_or(Value::Null),
+        serde_json::Value::String(s) => Value::Text(s.clone()),
+        other => Value::Text(other.to_string()),
+    }
+}
+
 /// Queues a change for a later stage to send. Always called inside the transaction that
 /// makes the change it describes.
 fn enqueue<T: Serialize>(
@@ -4686,6 +4947,12 @@ fn enqueue<T: Serialize>(
     op: SyncOp,
     payload: &T,
 ) -> Result<()> {
+    // A row this node is only copying from the far end is not news to anybody. Checked
+    // first so an apply costs nothing beyond the write it actually wanted.
+    if APPLYING_REMOTE.with(|f| f.get()) {
+        return Ok(());
+    }
+
     let payload_json = serde_json::to_string(payload)?;
 
     // The row's global identity, copied into the log so the far end has something to key
@@ -4702,6 +4969,42 @@ fn enqueue<T: Serialize>(
         })
         .optional()?
         .flatten();
+
+    // Each foreign key's UID goes out beside its integer id. The far end cannot do
+    // anything with our integer — it numbers its own rows — so without this a pulled
+    // invoice line would have nowhere to attach. Table-driven from SYNC_TABLES, which
+    // the apply path reads too, so the two directions cannot disagree about who the
+    // parents are.
+    let payload_json = match crate::sync::spec_for(table_name) {
+        Some(spec) if !spec.parents.is_empty() => {
+            let mut value: serde_json::Value = serde_json::from_str(&payload_json)?;
+            if let Some(map) = value.as_object_mut() {
+                for (column, parent) in spec.parents {
+                    let parent_id = map.get(*column).and_then(|v| v.as_i64());
+                    let parent_uid: Option<String> = match parent_id {
+                        Some(id) => tx
+                            .query_row(
+                                &format!("SELECT uid FROM {parent} WHERE id = ?1"),
+                                params![id],
+                                |r| r.get(0),
+                            )
+                            .optional()?
+                            .flatten(),
+                        None => None,
+                    };
+                    map.insert(
+                        format!("{column}_uid"),
+                        match parent_uid {
+                            Some(u) => serde_json::Value::String(u),
+                            None => serde_json::Value::Null,
+                        },
+                    );
+                }
+            }
+            serde_json::to_string(&value)?
+        }
+        _ => payload_json,
+    };
 
     tx.execute(
         "INSERT INTO sync_queue (table_name, row_id, uid, op, payload_json)

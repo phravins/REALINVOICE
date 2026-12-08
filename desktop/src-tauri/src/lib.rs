@@ -72,6 +72,7 @@ pub fn run() {
             commands::adjust_stock,
             commands::count_items,
             commands::save_item,
+            commands::delete_record,
             commands::create_custom_item,
             commands::clear_demo_data,
             commands::price_lists,

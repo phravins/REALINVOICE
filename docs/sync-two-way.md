@@ -180,14 +180,81 @@ A row's current stamp is the **newer of** its `sync_queue` entry and its `sync_a
 entry. A row that was pulled and then edited here has both, and the local edit is later.
 Reading only one of the two is a bug that shows up as a replayed page being applied twice.
 
-## Not done yet
+## The cycle
 
-- **Apply is implemented for `customers` and `items`.** Any other table reports
-  `Refuse("this node cannot apply that table yet")` rather than guessing — visible instead
-  of silently dropped. The remaining tables are mechanical: the merge and the echo guard
-  already cover them.
-- **The HTTP pull loop is not wired.** The types (`PullRequest`, `PullResponse`,
-  `RemoteRow`), the cursor and the apply path exist and are tested; the worker in
-  `sync.rs` still only pushes.
-- **`price_lists`, `item_prices` and `quotation_lines` are still not pushed**, as under the
-  one-way protocol.
+The worker polls every **2 seconds** and does **push, then pull** in one pass. Pulling
+only after a successful push keeps the ordering a shop expects: what this till did is on
+the server before it starts taking what everyone else did.
+
+A pull pages until the server says `more: false`, to a cap of 20 pages per cycle — a till
+that has been off for a week catches up over several cycles rather than one request that
+times out, and a server that always claims there is more cannot starve the push side.
+
+Three things the loop will not do:
+
+- **Move the cursor on a partial page.** It advances only once every row is in *and*
+  nothing is still waiting for a parent. A deferred row has to be offered again, and the
+  cursor is the only thing that would bring it back.
+- **Turn the badge red on a back office that has not built `/pull` yet.** A 404 is
+  silently fine; a till whose push works is not broken.
+- **Fail the cycle because the pull failed.** The push already succeeded and the cursor
+  has not moved, so nothing is lost by stopping early.
+
+`sync_status` reports `last_pulled`, `pull_deferred` and `pull_refused`, so the Sync
+screen can say what actually happened rather than just "synced".
+
+## Which tables, and what travels with them
+
+All thirteen sync. `SYNC_TABLES` in `core/src/sync.rs` is the single declaration, read by
+**both** directions — `enqueue` uses it to write each foreign key's UID alongside its
+integer id, and the apply path uses it to turn those UIDs back into local ids. Declaring
+it once is what stops the two halves disagreeing about who the parents are.
+
+Columns are **not** declared. They are read from the schema with `PRAGMA table_info`, so a
+migration that adds a field gets it synced without anybody remembering to come back, and a
+field the far end sends that this node does not have is ignored rather than crashing a
+till on a version skew.
+
+Two kinds of column are never taken from a pulled row:
+
+| Column | Why |
+| --- | --- |
+| `items.stock_quantity` | this node's own running total of its own shelves |
+| `invoices.sync_status`, `payments.sync_status` | whether *this* node has pushed the row |
+| `*.created_by_user_id` | users are not synced — replicating password hashes off a till is a worse idea than losing who keyed a purchase in |
+| `id` | the local integer key; the row is matched by `uid` |
+
+### Figures that move with the fact that caused them
+
+Applying a row is not always just a row. A pulled **payment** or **credit note** changes
+what its invoice still owes; a pulled **stock movement** moves the shelf count. The apply
+path calls the owners of those figures rather than repeating the arithmetic — one function
+per derived number, the rule everywhere else in the codebase.
+
+Those owners log their writes, as they should when a cashier causes them. A thread-local
+guard held for the duration of an apply suppresses that, so a pulled row cannot echo back
+out through a figure it happened to move. A flag threaded through twenty call sites would
+be forgotten by the twenty-first; the guard covers every helper, however deep, and
+restores itself on drop even when the apply returns an error.
+
+## Deleting
+
+`delete_catalogue_row` writes the tombstone, queues the deletion and removes the row **in
+one transaction**. A deletion that is only local is worse than no deletion: the next pull
+brings the row straight back and nobody can work out why.
+
+It is refused when the ledger still points at the row — a customer who has been billed, an
+item that has been sold or whose stock has moved, a price list customers are billed from.
+The error names the reason. A pulled deletion is checked by the same function, so the two
+ends cannot disagree about what is safe to remove.
+
+On the desktop it is `delete_record`, owner-only, and it syncs immediately rather than
+waiting for the next tick.
+
+## Still to do
+
+- **`quotation_lines`** is the one table not in `SYNC_TABLES`; it was not pushed under the
+  one-way protocol either.
+- **`clear_demo_data`** removes rows without writing tombstones, so clearing demo data on
+  one node does not clear it on another. Harmless today — it runs before a shop has a
+  second node — but it should emit tombstones like any other deletion.

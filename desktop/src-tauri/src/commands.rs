@@ -1053,6 +1053,32 @@ pub struct NewItemPayload {
     pub barcode: Option<String>,
 }
 
+/// Deletes a catalogue record here and tells every other node.
+///
+/// Owner-only. A deletion is one of the few things on this console that cannot be undone
+/// from the screen that did it, and it travels: a cashier removing a customer on a whim
+/// would remove them from the back office and from every other till.
+///
+/// Core refuses anything the ledger still points at, so a customer who has been billed
+/// or an item that has been sold comes back as an error naming the reason rather than
+/// leaving a bill pointing at nothing.
+#[tauri::command]
+pub fn delete_record(
+    table: String,
+    id: i64,
+    reason: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    require_owner(&state)?;
+    state.db().delete_catalogue_row(&table, id, reason.as_deref()).map_err(|e| e.to_string())?;
+    // A deletion is the kind of thing somebody wants to see land, so it does not wait
+    // for the next tick.
+    if let Some(handle) = state.sync() {
+        handle.sync_now();
+    }
+    Ok(())
+}
+
 /// Adds an item, or updates the one that already has that code.
 ///
 /// Editing is the same call as adding because core keys items on `item_code`: a shop
