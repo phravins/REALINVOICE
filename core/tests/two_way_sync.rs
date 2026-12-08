@@ -567,3 +567,316 @@ fn the_cursor_only_moves_once_a_page_is_in() {
     till.db().set_sync_cursor(417).unwrap();
     assert_eq!(till.db().sync_cursor().unwrap(), 417);
 }
+
+/* ============================================ a whole bill crossing the wire
+ *
+ * The catalogue tests above prove the merge. These prove the apply: an invoice is not
+ * one row, it is a customer, an item, the bill, its lines and the money against it, each
+ * naming the last by a uid that means nothing to the receiving node's own numbering.
+ */
+
+use realinvoice_core::{NewInvoice, NewInvoiceLine, NewItem, NewPayment};
+
+fn new_item(code: &str, rate: f64) -> NewItem {
+    NewItem {
+        item_code: code.into(),
+        description: format!("{code} description"),
+        rate,
+        tax_rate: 18.0,
+        uom: "NOS".into(),
+        custom: false,
+        is_stock_tracked: false,
+        low_stock_threshold: None,
+        barcode: None,
+    }
+}
+
+/// Everything one node has written, in the order a server would hand it back.
+fn page(from: &Node) -> Vec<RemoteRow> {
+    let mut rows = from.outbox();
+    rows.sort_by_key(|r| (realinvoice_core::sync::apply_rank(&r.table_name), r.server_seq));
+    rows
+}
+
+#[test]
+fn a_whole_invoice_crosses_with_its_lines_and_lands_on_the_right_records() {
+    let web = Node::new("WEB");
+    let till = Node::new("POS-01");
+
+    // The till already has rows of its own, so its integer ids cannot accidentally
+    // line up with the web's.
+    till.db().create_customer(&new_customer("Decoy", "9000000001")).unwrap();
+    till.db().upsert_item(&new_item("DECOY-1", 10.0)).unwrap();
+    till.db().upsert_item(&new_item("DECOY-2", 20.0)).unwrap();
+
+    // The web bills somebody.
+    let (cust, item) = {
+        let mut db = web.db();
+        let c = db.create_customer(&new_customer("Sri Balaji Traders", "9840012345")).unwrap();
+        let i = db.upsert_item(&new_item("CEM-OPC-53", 410.0)).unwrap();
+        db.create_invoice(&NewInvoice {
+            customer_id: c.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: i.id,
+                qty: 3.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .expect("bill it");
+        (c, i)
+    };
+
+    let out = till.apply_all(&page(&web));
+    let stuck: Vec<_> = out.iter().filter(|a| !matches!(a.decision, Decision::Accept)).collect();
+    assert!(stuck.is_empty(), "everything should land: {stuck:?}");
+
+    // The bill is here, attached to the right customer — found by uid, not by the web's
+    // integer id, which belongs to a different row on this node.
+    let conn = rusqlite::Connection::open(&till.path).unwrap();
+    let (billed_to, total): (String, f64) = conn
+        .query_row(
+            "SELECT c.name, i.grand_total
+               FROM invoices i JOIN customers c ON c.id = i.customer_id
+              ORDER BY i.id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(billed_to, "Sri Balaji Traders", "attached to the right customer");
+    assert!((total - 1451.4).abs() < 0.01, "1230 + 18% = 1451.40, got {total}");
+
+    // And the line points at the right item, by the same route.
+    let (code, qty): (String, f64) = conn
+        .query_row(
+            "SELECT it.item_code, l.qty
+               FROM invoice_lines l JOIN items it ON it.id = l.item_id
+              ORDER BY l.id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(code, "CEM-OPC-53");
+    assert_eq!(qty, 3.0);
+
+    // The web's integer ids are not the till's.
+    let here = till.customer_named("9840012345").unwrap();
+    assert_ne!(here.id, cust.id, "the till numbered the customer itself");
+    let _ = item;
+}
+
+#[test]
+fn a_child_whose_parent_has_not_arrived_waits_instead_of_vanishing() {
+    // A page boundary can fall between a parent and its child. Dropping the child would
+    // lose a line off a bill, silently.
+    let till = Node::new("POS-01");
+    let orphan = RemoteRow {
+        server_seq: 1,
+        table_name: "invoice_lines".into(),
+        uid: "11111111-1111-4111-a111-111111111111".into(),
+        op: "insert".into(),
+        updated_at_ms: 1_700_000_000_000,
+        origin_node: "WEB".into(),
+        payload: serde_json::json!({
+            "invoice_id_uid": "22222222-2222-4222-a222-222222222222",
+            "item_id_uid": "33333333-3333-4333-a333-333333333333",
+            "qty": 1.0, "rate": 10.0, "tax_rate": 18.0, "line_total": 10.0
+        }),
+    };
+    let out = till.apply_all(&[orphan]);
+    match &out[0].decision {
+        Decision::Deferred(waiting_on) => assert_eq!(waiting_on, "invoices"),
+        other => panic!("expected a deferral, got {other:?}"),
+    }
+    let lines: i64 = rusqlite::Connection::open(&till.path)
+        .unwrap()
+        .query_row("SELECT count(*) FROM invoice_lines", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(lines, 0, "nothing half-written");
+}
+
+#[test]
+fn money_pulled_against_a_bill_moves_what_the_bill_owes() {
+    // The derived figure has to travel with the fact that caused it, or the till shows a
+    // customer owing money they have already paid.
+    let web = Node::new("WEB");
+    let till = Node::new("POS-01");
+
+    let invoice_id = {
+        let mut db = web.db();
+        let c = db.create_customer(&new_customer("Kaveri Hardware", "9791045678")).unwrap();
+        let i = db.upsert_item(&new_item("TMT-12MM", 620.0)).unwrap();
+        let inv = db
+            .create_invoice(&NewInvoice {
+                customer_id: c.id,
+                date: None,
+                payment_type: "credit".into(),
+                invoice_discount_type: Default::default(),
+                invoice_discount_value: 0.0,
+                created_by_user_id: None,
+                lines: vec![NewInvoiceLine {
+                    item_id: i.id,
+                    qty: 1.0,
+                    rate: None,
+                    tax_rate: None,
+                    discount_type: Default::default(),
+                    discount_value: 0.0,
+                }],
+            })
+            .unwrap();
+        db.record_payment(&NewPayment {
+            customer_id: c.id,
+            invoice_id: Some(inv.id),
+            amount: inv.grand_total,
+            payment_method: "cash".into(),
+            date: None,
+            notes: None,
+            created_by_user_id: None,
+        })
+        .expect("settle it");
+        inv.id
+    };
+    let _ = invoice_id;
+
+    till.apply_all(&page(&web));
+
+    let (paid, due, status): (f64, f64, String) = rusqlite::Connection::open(&till.path)
+        .unwrap()
+        .query_row(
+            "SELECT amount_paid, amount_due, payment_status FROM invoices ORDER BY id DESC LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap();
+    assert!(paid > 0.0, "the payment came across");
+    assert!(due.abs() < 0.01, "and the bill shows settled, got {due} due");
+    assert_eq!(status, "paid");
+}
+
+#[test]
+fn an_applied_bill_is_not_pushed_back_out() {
+    // The echo, now across a whole bill and the derived figures it drags with it:
+    // refresh_invoice_balance logs its writes, as it should when a cashier causes them.
+    let web = Node::new("WEB");
+    let till = Node::new("POS-01");
+    {
+        let mut db = web.db();
+        let c = db.create_customer(&new_customer("Echo Test", "9000000888")).unwrap();
+        let i = db.upsert_item(&new_item("ECHO-1", 100.0)).unwrap();
+        let inv = db
+            .create_invoice(&NewInvoice {
+                customer_id: c.id,
+                date: None,
+                payment_type: "cash".into(),
+                invoice_discount_type: Default::default(),
+                invoice_discount_value: 0.0,
+                created_by_user_id: None,
+                lines: vec![NewInvoiceLine {
+                    item_id: i.id,
+                    qty: 2.0,
+                    rate: None,
+                    tax_rate: None,
+                    discount_type: Default::default(),
+                    discount_value: 0.0,
+                }],
+            })
+            .unwrap();
+        db.record_payment(&NewPayment {
+            customer_id: c.id,
+            invoice_id: Some(inv.id),
+            amount: 50.0,
+            payment_method: "cash".into(),
+            date: None,
+            notes: None,
+            created_by_user_id: None,
+        })
+        .unwrap();
+    }
+
+    let before = till.db().pending_sync_count().unwrap();
+    till.apply_all(&page(&web));
+    let after = till.db().pending_sync_count().unwrap();
+    assert_eq!(before, after, "applying a whole bill must log nothing");
+}
+
+/* ===================================================== deleting, and it staying deleted */
+
+#[test]
+fn deleting_here_tells_the_other_node() {
+    let till = Node::new("POS-01");
+    let web = Node::new("WEB");
+
+    let id = till.db().create_customer(&new_customer("Wrong Entry", "9000000321")).unwrap().id;
+    web.apply_all(&page(&till));
+    assert!(web.customer_named("9000000321").is_some(), "the web has it");
+
+    // Clear what has already been pushed, so the outbox below is just the deletion.
+    {
+        let db = till.db();
+        let ids: Vec<i64> = db.pending_sync_rows().unwrap().iter().map(|r| r.id).collect();
+        let mut db = till.db();
+        db.mark_synced(&ids).unwrap();
+    }
+
+    till.db().delete_catalogue_row("customers", id, Some("keyed in twice")).expect("delete");
+    assert!(till.customer_named("9000000321").is_none(), "gone here");
+
+    let out = page(&till);
+    assert!(out.iter().any(|r| r.op == "delete"), "a deletion was queued: {out:?}");
+    web.apply_all(&out);
+    assert!(web.customer_named("9000000321").is_none(), "and gone there");
+}
+
+#[test]
+fn a_customer_who_has_been_billed_cannot_be_deleted() {
+    // The ledger names them. Removing them would orphan a record of something that
+    // happened, and the books would stop adding up.
+    let till = Node::new("POS-01");
+    let id = {
+        let mut db = till.db();
+        let c = db.create_customer(&new_customer("Real Customer", "9000000654")).unwrap();
+        let i = db.upsert_item(&new_item("THING-1", 50.0)).unwrap();
+        db.create_invoice(&NewInvoice {
+            customer_id: c.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: i.id,
+                qty: 1.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .unwrap();
+        c.id
+    };
+
+    let refused = till.db().delete_catalogue_row("customers", id, None);
+    match refused {
+        Err(e) => assert!(
+            e.to_string().contains("has been billed"),
+            "the reason should name the problem, got: {e}"
+        ),
+        Ok(()) => panic!("a billed customer must not be deletable"),
+    }
+    assert!(till.customer_named("9000000654").is_some(), "still here");
+}
+
+#[test]
+fn a_bill_cannot_be_deleted_at_all() {
+    let till = Node::new("POS-01");
+    let err = till.db().delete_catalogue_row("invoices", 1, None).unwrap_err();
+    assert!(err.to_string().contains("credit note"), "got: {err}");
+}

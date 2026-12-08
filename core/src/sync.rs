@@ -37,7 +37,14 @@ use crate::models::{SyncOp, SyncQueueRow};
 pub const DEFAULT_BATCH_SIZE: usize = 50;
 
 /// How often the worker looks for work when everything is healthy.
-pub const DEFAULT_POLL_SECONDS: u64 = 10;
+pub const DEFAULT_POLL_SECONDS: u64 = 2;
+
+/// How many pages one pull will take before letting the push side have a turn.
+///
+/// A till that has been off for a week catches up over several cycles rather than one
+/// long one, and a server that always claims there is more cannot hold the worker here
+/// and starve everything else.
+pub const MAX_PULL_PAGES: usize = 20;
 
 /// The ceiling on backoff. Long enough to stop hammering a dead endpoint, short enough
 /// that a till which has been offline overnight recovers on its own within minutes of the
@@ -87,6 +94,15 @@ impl SyncConfig {
 /// What the badge and the Sync screen read. Cheap to clone; never holds the database.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SyncStatus {
+    /// Rows taken from the back office on the last pull.
+    pub last_pulled: u32,
+    /// Rows held back because a parent had not arrived. Not an error: they are offered
+    /// again on the next pull, and the cursor does not move past them.
+    pub pull_deferred: u32,
+    /// Rows the merge would not take. A ledger row the far end tried to delete, or a
+    /// table this node does not sync. Worth showing, because it means the two ends
+    /// disagree about something.
+    pub pull_refused: u32,
     pub endpoint: String,
     pub node_id: String,
     /// Rows still waiting, as of the last poll.
@@ -122,6 +138,9 @@ pub struct SyncStatus {
 impl SyncStatus {
     fn new(config: &SyncConfig) -> Self {
         Self {
+            last_pulled: 0,
+            pull_deferred: 0,
+            pull_refused: 0,
             endpoint: config.endpoint.clone(),
             node_id: config.node_id.clone(),
             pending: 0,
@@ -314,6 +333,10 @@ pub enum Decision {
     AlreadyHave,
     /// Not allowed, and the reason. The row is dropped and the operator is told.
     Refuse(&'static str),
+    /// The row names a parent that has not arrived yet, so it waits for the next pull.
+    /// Carries the table it is waiting on. Not an error: the server orders a page
+    /// parents-first, but a page boundary can still fall between a parent and its child.
+    Deferred(String),
 }
 
 /// Decides one row.
@@ -424,6 +447,113 @@ pub struct Applied {
     pub uid: String,
     pub table_name: String,
     pub decision: Decision,
+}
+
+/* ================================================== what each synced table is
+ *
+ * One declaration, read by both directions.
+ *
+ * Going out, `enqueue` uses `parents` to write each foreign key's UID alongside its
+ * integer id, because the far end cannot do anything with our integer. Coming in, the
+ * apply path uses the same list to turn those UIDs back into local ids. Declaring it
+ * once is what keeps the two halves from disagreeing — a parent added to one and not the
+ * other is a row that silently fails to land.
+ *
+ * Columns are NOT listed. They are read from the database with `PRAGMA table_info`, so a
+ * migration that adds a field gets it synced without anybody remembering to come back
+ * here. What is listed is only what cannot be derived: who the parents are, and which
+ * columns belong to this node alone.
+ */
+pub struct TableSpec {
+    pub table: &'static str,
+    /// `(our column, the table it points at)`. The payload carries `<column>_uid`.
+    pub parents: &'static [(&'static str, &'static str)],
+    /// Columns never taken from a pulled row, because they mean something different here
+    /// than they do there.
+    pub local_only: &'static [&'static str],
+}
+
+/// Every table that syncs, with the two things that cannot be read off the schema.
+///
+/// Order matters: a page is applied in this order, so a parent is written before the
+/// child that points at it.
+pub const SYNC_TABLES: &[TableSpec] = &[
+    TableSpec { table: "price_lists", parents: &[], local_only: &[] },
+    TableSpec { table: "customers", parents: &[("price_list_id", "price_lists")], local_only: &[] },
+    TableSpec {
+        table: "items",
+        parents: &[],
+        // This node's own count of its own shelves. Taking the far end's would overwrite
+        // what is actually here with what is somewhere else; stock moves by movements,
+        // and those sync as their own rows.
+        local_only: &["stock_quantity"],
+    },
+    TableSpec {
+        table: "item_prices",
+        parents: &[("item_id", "items"), ("price_list_id", "price_lists")],
+        local_only: &[],
+    },
+    TableSpec {
+        table: "invoices",
+        parents: &[("customer_id", "customers")],
+        // Whether THIS node has pushed the row yet. Nothing to do with the far end.
+        local_only: &["sync_status"],
+    },
+    TableSpec {
+        table: "invoice_lines",
+        parents: &[("invoice_id", "invoices"), ("item_id", "items")],
+        local_only: &[],
+    },
+    TableSpec {
+        table: "payments",
+        parents: &[("customer_id", "customers"), ("invoice_id", "invoices")],
+        local_only: &["sync_status", "created_by_user_id"],
+    },
+    TableSpec {
+        table: "credit_notes",
+        parents: &[("original_invoice_id", "invoices")],
+        local_only: &["sync_status"],
+    },
+    TableSpec {
+        table: "credit_note_lines",
+        parents: &[
+            ("credit_note_id", "credit_notes"),
+            ("invoice_line_id", "invoice_lines"),
+            ("item_id", "items"),
+        ],
+        local_only: &[],
+    },
+    TableSpec {
+        table: "purchases",
+        parents: &[],
+        // Users are deliberately not synced — replicating password hashes off a till is
+        // a worse idea than losing who keyed a purchase in.
+        local_only: &["created_by_user_id"],
+    },
+    TableSpec {
+        table: "purchase_lines",
+        parents: &[("purchase_id", "purchases"), ("item_id", "items")],
+        local_only: &[],
+    },
+    TableSpec {
+        table: "stock_movements",
+        parents: &[("item_id", "items")],
+        local_only: &["created_by_user_id"],
+    },
+    TableSpec {
+        table: "quotations",
+        parents: &[("customer_id", "customers")],
+        local_only: &["created_by_user_id"],
+    },
+];
+
+pub fn spec_for(table: &str) -> Option<&'static TableSpec> {
+    SYNC_TABLES.iter().find(|s| s.table == table)
+}
+
+/// Where a table sits in the apply order, for sorting a page.
+pub fn apply_rank(table: &str) -> usize {
+    SYNC_TABLES.iter().position(|s| s.table == table).unwrap_or(usize::MAX)
 }
 
 /// Doubling backoff, capped.
@@ -667,6 +797,11 @@ mod worker {
                     s.last_error = None;
                     s.consecutive_failures = 0;
                 });
+
+                // Then the other direction, in the same cycle. Pulling only after a
+                // successful push keeps the ordering a shop would expect: what this till
+                // did is on the server before it starts taking what everyone else did.
+                pull(db, config, client, handle, &endpoint, &token).await;
                 Outcome::Sent
             }
             Ok(response) if response.status() == reqwest::StatusCode::UNAUTHORIZED => {
@@ -720,6 +855,124 @@ mod worker {
     fn set(handle: &SyncHandle, edit: impl FnOnce(&mut SyncStatus)) {
         let mut status = handle.status.lock().unwrap_or_else(|p| p.into_inner());
         edit(&mut status);
+    }
+
+    /// Takes everything the back office has for this node and applies it.
+    ///
+    /// Pages until the server says there is no more, because a till that has been off
+    /// for a week cannot have its catch-up delivered in one request that times out.
+    ///
+    /// A failure here does not fail the cycle. The push already succeeded, and the rows
+    /// that did not arrive will arrive next time — the cursor has not moved, so nothing
+    /// is lost by stopping early.
+    async fn pull(
+        db: &Arc<Mutex<Db>>,
+        config: &SyncConfig,
+        client: &reqwest::Client,
+        handle: &SyncHandle,
+        endpoint: &str,
+        token: &str,
+    ) {
+        // A page at a time, and never forever: a server that always says `more` must not
+        // be able to hold the worker in this loop and starve the push side.
+        for _ in 0..MAX_PULL_PAGES {
+            let cursor = {
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                db.sync_cursor().unwrap_or(0)
+            };
+
+            let request = PullRequest { node_id: config.node_id.clone(), cursor };
+            let answered = client
+                .post(pull_url(endpoint))
+                .header("authorization", format!("Bearer {token}"))
+                .header("x-realinvoice-node", &config.node_id)
+                .json(&request)
+                .send()
+                .await;
+
+            let response = match answered {
+                Ok(r) if r.status().is_success() => match r.json::<PullResponse>().await {
+                    Ok(body) => body,
+                    Err(err) => {
+                        set(handle, |s| {
+                            s.last_error = Some(format!(
+                                "the back office sent a page this till could not read: {err}"
+                            ));
+                        });
+                        return;
+                    }
+                },
+                // A back office that has not implemented pull yet answers 404. That is
+                // not a fault on this till, and it must not turn the badge red on a shop
+                // whose push is working perfectly.
+                Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => return,
+                Ok(r) => {
+                    let status = r.status();
+                    set(handle, |s| {
+                        s.last_error = Some(format!("pull answered {status}"));
+                    });
+                    return;
+                }
+                Err(err) => {
+                    set(handle, |s| s.last_error = Some(describe(&err)));
+                    return;
+                }
+            };
+
+            let (applied, deferred, refused) = {
+                let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
+
+                // Parents before children. The server is asked to order a page this way
+                // and a well-behaved one does, but a page that arrives out of order
+                // should cost a re-sort rather than a lost line.
+                let mut rows = response.rows.clone();
+                rows.sort_by_key(|r| apply_rank(&r.table_name));
+
+                let mut applied = 0u32;
+                let mut deferred = 0u32;
+                let mut refused = 0u32;
+                for row in &rows {
+                    match db.apply_remote(row) {
+                        Ok(a) => match a.decision {
+                            Decision::Accept => applied += 1,
+                            Decision::Deferred(_) => deferred += 1,
+                            Decision::Refuse(_) => refused += 1,
+                            Decision::Keep | Decision::AlreadyHave => {}
+                        },
+                        Err(_) => refused += 1,
+                    }
+                }
+
+                // The cursor moves only once the whole page is in, and only when nothing
+                // is still waiting for a parent. A deferred row has to be offered again,
+                // and the cursor is the only thing that would bring it back.
+                if deferred == 0 {
+                    let _ = db.set_sync_cursor(response.cursor);
+                }
+                (applied, deferred, refused)
+            };
+
+            set(handle, |s| {
+                s.last_pulled = applied;
+                s.pull_deferred = deferred;
+                s.pull_refused = refused;
+                if applied > 0 || deferred > 0 || refused > 0 {
+                    s.last_success = Some(now());
+                }
+            });
+
+            // Stop when the server says that is everything, and stop anyway if a row is
+            // waiting for a parent — asking for the next page would only move further
+            // past the parent it needs.
+            if !response.more || deferred > 0 {
+                return;
+            }
+        }
+    }
+
+    /// `/pull` beside whatever the push endpoint is, without doubling a slash.
+    fn pull_url(endpoint: &str) -> String {
+        format!("{}/pull", endpoint.trim_end_matches('/'))
     }
 
     fn now() -> String {
