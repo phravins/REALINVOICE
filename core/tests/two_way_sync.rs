@@ -1408,3 +1408,37 @@ fn deleting_a_price_list_takes_its_rates_with_it_on_both_nodes() {
         .unwrap();
     assert_eq!(orphans, 0, "a rate pointing at a list that no longer exists");
 }
+
+#[test]
+fn clearing_the_demo_data_clears_it_on_the_other_node_too() {
+    // Both nodes ship the same sample content, and both push it, so the two copies of
+    // 'Sri Balaji Traders' are one record by mobile number. A clear that removed rows
+    // locally without saying so would leave the other node holding them — and the next
+    // pull would bring the samples straight back, with nobody able to work out why.
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+
+    realinvoice_core::seed::seed_demo_data(&mut web.db()).unwrap();
+    realinvoice_core::seed::seed_demo_data(&mut till.db()).unwrap();
+    till.apply_all(&page(&web));
+    let sent: Vec<i64> = web.db().pending_sync_rows().unwrap().iter().map(|r| r.id).collect();
+    web.db().mark_synced(&sent).unwrap();
+
+    let sample = realinvoice_core::seed::demo_customers()[0].mobile.clone();
+    assert!(till.customer_named(&sample).is_some(), "the till has the sample to begin with");
+
+    let cleared = web.db().clear_demo_data().unwrap();
+    assert!(cleared.customers_removed > 0, "the web cleared something");
+
+    // The clear travelled as deletions rather than as silence.
+    let deletions: Vec<String> =
+        web.outbox().into_iter().filter(|r| r.op == "delete").map(|r| r.table_name).collect();
+    assert!(deletions.contains(&"customers".to_string()), "{deletions:?}");
+    assert!(deletions.contains(&"items".to_string()), "{deletions:?}");
+
+    till.apply_all(&page(&web));
+    assert!(
+        till.customer_named(&sample).is_none(),
+        "a clear on one node has to clear the other, or the samples come back"
+    );
+}

@@ -1203,57 +1203,65 @@ impl Db {
         let demo_mobiles: Vec<String> =
             crate::seed::demo_customers().into_iter().map(|c| c.mobile).collect();
 
-        let tx = self.conn.transaction()?;
-        let mut items_removed = 0usize;
-        let mut items_kept = 0usize;
-        let mut customers_removed = 0usize;
-        let mut customers_kept = 0usize;
+        // Every removal goes through `delete_catalogue_row`, which is what makes this
+        // clear STICK across nodes.
+        //
+        // It used to be a handful of raw DELETEs, with a comment explaining that nothing
+        // needed queueing because sample content was never real business data the back
+        // office had been told about. That was true of the one-way protocol and is not
+        // true now. `seed` writes these rows through `upsert_item` and `create_customer`
+        // like any other, so they are queued and pushed like any other — and because
+        // items and customers are matched on their natural keys, one node's demo
+        // 'Sri Balaji Traders' and another's are the same record. Clearing one side
+        // without a tombstone leaves the other side holding it, and the next pull brings
+        // it straight back with nobody able to work out why.
+        //
+        // Going through the shared path also means the rule about what may go is the
+        // same rule used everywhere else. The hand-written guards here checked invoice
+        // and credit-note lines but not stock movements, so a demo item somebody had
+        // counted could be deleted out from under its own adjustment. And an item's
+        // prices now leave with it instead of being orphaned.
+        //
+        // The cost is that this is no longer one transaction: each row's own deletion is
+        // atomic, but a crash halfway leaves some demo rows behind. That is a clear that
+        // can simply be run again, which is a better trade than a clear that silently
+        // undoes itself on the next sync.
+        let mut cleared = DemoDataCleared {
+            items_removed: 0,
+            items_kept: 0,
+            customers_removed: 0,
+            customers_kept: 0,
+        };
 
         for code in &demo_items {
-            let removed = tx.execute(
-                "DELETE FROM items
-                  WHERE item_code = ?1
-                    AND id NOT IN (SELECT item_id FROM invoice_lines)
-                    AND id NOT IN (SELECT item_id FROM credit_note_lines)",
-                [code],
-            )?;
-            if removed > 0 {
-                items_removed += removed;
-            } else {
-                let exists: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM items WHERE item_code = ?1",
-                    [code],
-                    |row| row.get(0),
-                )?;
-                items_kept += exists as usize;
+            let found: Option<i64> = self
+                .conn
+                .query_row("SELECT id FROM items WHERE item_code = ?1", [code], |r| r.get(0))
+                .optional()?;
+            let Some(id) = found else { continue };
+            match self.delete_catalogue_row("items", id, Some("demo data cleared")) {
+                Ok(()) => cleared.items_removed += 1,
+                // Refused because the ledger points at it. That is "kept", not an error:
+                // anything already billed stays, which is the promise the screen makes.
+                Err(CoreError::Invalid(_)) => cleared.items_kept += 1,
+                Err(other) => return Err(other),
             }
         }
 
         for mobile in &demo_mobiles {
-            let removed = tx.execute(
-                "DELETE FROM customers
-                  WHERE mobile = ?1
-                    AND id NOT IN (SELECT customer_id FROM invoices)",
-                [mobile],
-            )?;
-            if removed > 0 {
-                customers_removed += removed;
-            } else {
-                let exists: i64 = tx.query_row(
-                    "SELECT COUNT(*) FROM customers WHERE mobile = ?1",
-                    [mobile],
-                    |row| row.get(0),
-                )?;
-                customers_kept += exists as usize;
+            let found: Option<i64> = self
+                .conn
+                .query_row("SELECT id FROM customers WHERE mobile = ?1", [mobile], |r| r.get(0))
+                .optional()?;
+            let Some(id) = found else { continue };
+            match self.delete_catalogue_row("customers", id, Some("demo data cleared")) {
+                Ok(()) => cleared.customers_removed += 1,
+                Err(CoreError::Invalid(_)) => cleared.customers_kept += 1,
+                Err(other) => return Err(other),
             }
         }
 
-        // Nothing is queued for sync. These rows were never real business data — they are
-        // sample content this node shipped with — and telling the back office to delete
-        // them would be telling it about records it should never have been sent.
-        tx.commit()?;
-
-        Ok(DemoDataCleared { items_removed, items_kept, customers_removed, customers_kept })
+        Ok(cleared)
     }
 
     pub fn get_item(&self, id: i64) -> Result<Option<Item>> {

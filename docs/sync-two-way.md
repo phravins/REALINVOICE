@@ -308,9 +308,6 @@ waiting for the next tick.
 - **Per-node invoice series.** Two nodes both numbering from `0001` collide on every bill.
   The collision is now reported rather than silently dropped, but reporting is not fixing:
   each node needs its own prefix, or the numbers have to be allocated by the back office.
-- **`clear_demo_data`** removes rows without writing tombstones, so clearing demo data on
-  one node does not clear it on another. Harmless today — it runs before a shop has a
-  second node — but it should emit tombstones like any other deletion.
 - **Retention.** `deletes` and `sync_applied` grow without bound. Both are small per row,
   but neither is ever pruned.
 - **The server half.** `/pull` does not exist on the Phoenix side yet, so nothing has been
