@@ -26,6 +26,17 @@
 @source "../../frontend/app.js";
 @source "../../frontend/ui.js";
 
+/* ------------------------------------------------------- the shared design system
+
+   RealInvoice is one product with two runtimes: this console (Rust, Tauri) and
+   REALINVOICE-WEB (Elixir, Phoenix). The runtime is the only thing allowed to differ, so
+   every colour, radius, control height and type step is declared once in design-system/
+   and imported by both, byte for byte. Nothing below may define one of its own.
+
+   See design-system/README.md for the contract and docs/parity.md for what must match. */
+@import "../../../design-system/tokens.css";
+@import "../../../design-system/components.css";
+
 /* Heroicons v2 as `hero-*` mask classes — a CSS class, not an inline SVG and not a JS
    import. The vendored set is curated; see the plugin's own note to add one. */
 @plugin "../vendor/heroicons.js";
@@ -128,20 +139,15 @@
      primary     what the row says          light     a section label
      secondary   what labels it             extraLight  a disabled control
      tertiary    what heads the column */
+/* The console's own names for the ink ramp, kept because four hundred call sites use
+   them, but no longer carrying values of their own: they are aliases onto the shared
+   tokens, so the two runtimes cannot drift apart by one repository editing a hex. */
 :root {
-  --fg-primary: #333333; /* gray12 */
-  --fg-secondary: #666666; /* gray11 */
-  --fg-tertiary: #999999; /* gray9  */
-  --fg-light: #b3b3b3; /* gray8  */
-  --fg-extra-light: #cccccc; /* gray7  */
-}
-
-:root[data-theme="dark"] {
-  --fg-primary: #ebebeb; /* gray12 */
-  --fg-secondary: #b3b3b3; /* gray11 */
-  --fg-tertiary: #818181; /* gray9  */
-  --fg-light: #666666; /* gray8  */
-  --fg-extra-light: #4c4c4c; /* gray7  */
+  --fg-primary: var(--color-ink);
+  --fg-secondary: var(--color-ink-2);
+  --fg-tertiary: var(--color-ink-3);
+  --fg-light: var(--color-ink-4);
+  --fg-extra-light: var(--color-line-strong);
 }
 
 /* daisyUI itself. Vendored, and with the 35 stock themes off — the two below are the
@@ -155,17 +161,17 @@
   default: false;
   prefersdark: true;
   color-scheme: "dark";
-  /* The same four rungs on Twenty's dark scale. gray1 is the page, gray2 the chrome —
-     they are two points apart on purpose, because a dark UI that separates its panels by
-     more than that reads as a stack of cards rather than one surface. */
-  --color-base-100: #171717; /* gray1 — background.primary   */
-  --color-base-200: #1b1b1b; /* gray2 — sidebar, header bands */
-  --color-base-300: #222222; /* gray5 — border.medium         */
-  --color-base-content: #ebebeb; /* gray12 — font.color.primary   */
-  --color-primary: #ebebeb;
-  --color-primary-content: #171717;
-  --color-secondary: #b3b3b3;
-  --color-secondary-content: #171717;
+  /* daisyUI's four rungs, pointed at the shared tokens. Every bg-base-100,
+     border-base-300 and text-base-content already in the markup therefore renders from
+     design-system/tokens.css without one of them being rewritten. */
+  --color-base-100: var(--color-surface);
+  --color-base-200: var(--color-subtle);
+  --color-base-300: var(--color-line);
+  --color-base-content: var(--color-ink);
+  --color-primary: var(--color-brand);
+  --color-primary-content: #ffffff;
+  --color-secondary: var(--color-ink-2);
+  --color-secondary-content: var(--color-surface);
   --color-accent: oklch(55% 0.014 285.938);
   --color-accent-content: oklch(98% 0 0);
   --color-neutral: oklch(37% 0.013 285.805);
@@ -178,9 +184,9 @@
   --color-warning-content: oklch(21% 0.006 285.885);
   --color-error: oklch(67% 0.17 17.585);
   --color-error-content: oklch(21% 0.006 285.885);
-  --radius-selector: 0.375rem;
-  --radius-field: 0.375rem;
-  --radius-box: 0.5rem;
+  --radius-selector: var(--ri-radius-sm);
+  --radius-field: var(--ri-radius-sm);
+  --radius-box: var(--ri-radius-md);
   --size-selector: 0.21875rem;
   --size-field: 0.21875rem;
   --border: 1px;
@@ -193,16 +199,16 @@
   default: true;
   prefersdark: false;
   color-scheme: "light";
-  /* Twenty's light surfaces: gray1 for the content the user reads, gray3 for the chrome
-     around it, gray5 for every hairline. */
-  --color-base-100: #ffffff; /* gray1 — background.primary   */
-  --color-base-200: #f9f9f9; /* gray3 — sidebar, header bands */
-  --color-base-300: #ebebeb; /* gray5 — border.medium         */
-  --color-base-content: #333333; /* gray12 — font.color.primary   */
-  --color-primary: #333333;
+  /* The same mapping in light. The values live in design-system/tokens.css; this block
+     only says which of daisyUI's names points at which of them. */
+  --color-base-100: var(--color-surface);
+  --color-base-200: var(--color-subtle);
+  --color-base-300: var(--color-line);
+  --color-base-content: var(--color-ink);
+  --color-primary: var(--color-brand);
   --color-primary-content: #ffffff;
-  --color-secondary: #666666;
-  --color-secondary-content: #ffffff;
+  --color-secondary: var(--color-ink-2);
+  --color-secondary-content: var(--color-surface);
   --color-accent: oklch(44% 0.017 285.786);
   --color-accent-content: oklch(98% 0 0);
   --color-neutral: oklch(37% 0.013 285.805);
@@ -215,9 +221,9 @@
   --color-warning-content: oklch(98% 0.022 95.277);
   --color-error: oklch(58% 0.19 17.585);
   --color-error-content: oklch(98% 0.015 12.422);
-  --radius-selector: 0.375rem;
-  --radius-field: 0.375rem;
-  --radius-box: 0.5rem;
+  --radius-selector: var(--ri-radius-sm);
+  --radius-field: var(--ri-radius-sm);
+  --radius-box: var(--ri-radius-md);
   --size-selector: 0.21875rem;
   --size-field: 0.21875rem;
   --border: 1px;
@@ -302,11 +308,16 @@ a.btn:focus-visible {
   display: none;
 }
 
+/* A pane is the panel's contents. The panel is `overflow: hidden` so that its rounded
+   corners actually clip, which means the pane is what scrolls. */
 .pane.is-active {
   display: flex;
   flex: 1 1 auto;
+  min-height: 0;
   flex-direction: column;
   gap: 1rem;
+  overflow-y: auto;
+  padding: 0.875rem 1rem 1rem;
 }
 
 /* The sidebar's rows. showPane() toggles `is-active`, so the state has to live in a
@@ -475,10 +486,13 @@ button.section-head:focus-visible {
    scroll is deterministic — `min-height: 0` is what lets the pane shrink to the viewport
    in the first place, since a flex item's default `min-height: auto` refuses to go below
    its content. */
+/* Except where the pane keeps something on screen: then it owns the split itself and
+   its body scrolls instead. */
 .pane.pane-split.is-active {
   min-height: 0;
   overflow: hidden;
   gap: 0;
+  padding: 0.875rem 1rem 0.75rem;
 }
 
 .pane-scroll {
@@ -519,8 +533,9 @@ button.section-head:focus-visible {
 }
 
 .grid-table thead th {
-  background-color: var(--color-base-200);
-  border-bottom: 1px solid var(--color-base-300);
+  height: var(--row-head-h);
+  background-color: var(--color-surface);
+  border-bottom: 1px solid var(--color-line);
   /* Twenty heads a column the same size as the cells under it — 13px, medium, sentence
      case — and separates it by colour alone. Written here because the weight and the
      case are properties of "this is a column header", not decisions to retake on each of
@@ -533,10 +548,8 @@ button.section-head:focus-visible {
   text-transform: none;
   /* Padding lives here rather than as a utility on every cell: twenty tables agreeing by
      repetition is twenty chances to disagree. */
-  padding: 0.5rem;
-  /* The separator stops short of the header's own baseline so the head reads as one
-     band rather than as a row of pigeonholes. */
-  border-right: 1px solid color-mix(in oklch, var(--color-base-300) 60%, transparent);
+  padding: 0 0.625rem;
+  border-right: 1px solid var(--color-line-soft);
   white-space: nowrap;
 }
 
@@ -546,9 +559,11 @@ button.section-head:focus-visible {
 }
 
 .grid-table tbody td {
-  border-bottom: 1px solid var(--color-base-200);
-  border-right: 1px solid var(--color-base-200);
-  padding: 0.5rem;
+  height: var(--row-h);
+  border-bottom: 1px solid var(--color-line-soft);
+  border-right: 1px solid var(--color-line-soft);
+  padding: 0.25rem 0.625rem;
+  vertical-align: middle;
 }
 
 /* A row of inputs — the billing lines, the purchase lines — needs a little less, or the
@@ -564,7 +579,7 @@ button.section-head:focus-visible {
 }
 
 .grid-table tbody tr:hover td {
-  background-color: color-mix(in oklch, var(--color-base-200) 60%, transparent);
+  background-color: var(--color-subtle);
 }
 
 /* The icon that labels a column. Muted, so it marks the column without competing with

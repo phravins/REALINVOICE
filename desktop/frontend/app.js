@@ -672,6 +672,34 @@
 
   var navItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item"));
 
+  /**
+   * Writes the topbar's page title.
+   *
+   * Billing and Quotations are the same screen in two modes and name themselves — "New
+   * Transaction", "Quotation RI-2026-0001" — so `setDocMode` owns the title there and
+   * this steps aside. Everywhere else the nav label is the title.
+   */
+  function setPageTitle(name) {
+    var el = $("page-title");
+    if (!el) return;
+    if (name === "billing" || name === "quotations") {
+      if (typeof setDocMode === "function" && lastTitle) {
+        el.textContent = lastTitle;
+        return;
+      }
+    }
+    var item = navItems.filter(function (n) { return n.dataset.pane === name; })[0];
+    // The label span only. `textContent` on the button would sweep up the count badge
+    // beside it and title the page "Inventory 2".
+    var span = item ? item.querySelector(".nav-label, .truncate") : null;
+    var label = span ? span.textContent.trim() : item ? item.textContent.trim() : name;
+    el.textContent = label;
+    lastTitle = null;
+  }
+
+  /** What `setDocMode` last called the open document, so returning to it keeps the name. */
+  var lastTitle = null;
+
   function showPane(name) {
     navItems.forEach(function (item) {
       var active = item.dataset.pane === name;
@@ -681,6 +709,11 @@
     Array.prototype.forEach.call(document.querySelectorAll(".pane"), function (pane) {
       pane.classList.toggle("is-active", pane.id === "pane-" + name);
     });
+
+    // The topbar carries the page title in both runtimes, so no pane draws its own. The
+    // word comes from the nav item that opened it, which is the same word the user just
+    // clicked — one source, so the two can never disagree.
+    setPageTitle(name);
 
     // Folds are a preference, not a property of the screen, so they survive leaving it.
     var shown = $("pane-" + name);
@@ -2991,11 +3024,14 @@
     var editable = !quoting || !openQuote || openQuote.status === "draft" ||
                    openQuote.status === "expired";
 
-    $("txn-title").textContent = quoting
+    // The document names itself, and the name is remembered so that leaving the screen
+    // and coming back does not reset a quotation to "Billing".
+    lastTitle = quoting
       ? openQuote
         ? "Quotation"
         : "New Quotation"
       : "New Transaction";
+    $("page-title").textContent = lastTitle;
     $("quote-fields").hidden = !quoting;
     $("quote-abandon").hidden = !quoting;
 

@@ -68,3 +68,13 @@ Linux build dependencies and release/bundling notes are in
 [docs/office-console-stage-7-design.md](docs/office-console-stage-7-design.md),
 [docs/office-console-stage-8-flat-ui.md](docs/office-console-stage-8-flat-ui.md),
 [docs/office-console-stage-9-packaging.md](docs/office-console-stage-9-packaging.md).
+
+## One product, two runtimes
+
+RealInvoice ships as REALINVOICE-WEB (Phoenix LiveView, Elixir) and this Office Console
+(Tauri, Rust). The runtime is the only thing that differs.
+
+- `design-system/` — every colour, radius, control height and type step, declared once and
+  imported by **both** repositories byte for byte. Neither app may define one of its own.
+- `docs/parity.md` — what must be identical between the two, what may differ, and where
+  each stands today.

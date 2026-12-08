@@ -113,74 +113,74 @@
       </form>
     </div>
 
-    <div class="flex h-screen overflow-hidden bg-base-200" id="shell" hidden>
-    <!-- The brand sits at the top of the sidebar and the account at its foot, matching
-         the Back-Office Web. There is no separate dark title bar: the chrome is the
-         sidebar plus the thin bar over the page. -->
-    <aside class="sticky top-0 flex h-screen w-48 shrink-0 flex-col border-r border-base-300 bg-base-100">
-      <div class="flex flex-col gap-0.5 px-4 py-4 text-base-content">
+    <!-- The shared shell: a sidebar on the canvas, a slim topbar carrying the page
+         title, and the page itself in one white panel. Identical in REALINVOICE-WEB —
+         the classes come from design-system/components.css, which both runtimes import
+         byte for byte. See docs/parity.md. -->
+    <div class="app-shell" id="shell" hidden>
+    <aside class="sidebar">
+      <div class="workspace-btn">
         <svg class="h-6 w-[126px] shrink-0" role="img" aria-label="RealInvoice">
           <use href="#ri-logo" />
         </svg>
-        <!-- Version and sync state, where the reference puts its own version line.
-             Filled by refreshAbout() from the running build. -->
-        <span class="pl-9 text-2xs text-fg-tertiary" id="side-app">RealInvoice</span>
       </div>
+      <!-- Version and sync state. Filled by refreshAbout() from the running build. -->
+      <span class="px-2 pb-1 text-2xs text-fg-tertiary" id="side-app">RealInvoice</span>
 
-      <nav class="flex-1 overflow-y-auto px-2.5 pt-1" id="tabs" role="tablist">
-        <p class="px-3 pb-2 text-2xs font-medium uppercase tracking-wider text-fg-light">Menu</p>
+      <nav class="flex min-h-0 flex-1 flex-col overflow-y-auto" id="tabs" role="tablist">
+        <p class="nav-section">Menu</p>
         <div class="flex flex-col gap-0.5">
-        <button class="nav-item is-active flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item is-active"
                 role="tab" data-pane="billing" aria-selected="true">
-          <span class="hero-document-text size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-document-text" aria-hidden="true"></span>
           <span class="truncate">Billing</span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="quotations" aria-selected="false">
-          <span class="hero-document-text size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-document-text" aria-hidden="true"></span>
           <span class="truncate">Quotations</span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="history" aria-selected="false">
-          <span class="hero-clock size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-clock" aria-hidden="true"></span>
           <span class="truncate">History</span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="customers" aria-selected="false">
-          <span class="hero-identification size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-identification" aria-hidden="true"></span>
           <span class="truncate">Customers</span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="inventory" aria-selected="false">
-          <span class="hero-cube size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-cube" aria-hidden="true"></span>
           <span class="truncate">Inventory</span>
           <span id="low-stock-badge"
                 class="ml-auto shrink-0 rounded-full bg-warning px-1.5 py-0.5 text-2xs
                        font-semibold tabular-nums text-warning-content" hidden></span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="analytics" aria-selected="false">
-          <span class="hero-chart-bar size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-chart-bar" aria-hidden="true"></span>
           <span class="truncate">Analytics</span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="reports" aria-selected="false">
-          <span class="hero-chart-bar size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-chart-bar" aria-hidden="true"></span>
           <span class="truncate">Reports</span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="sync" aria-selected="false">
-          <span class="hero-arrow-path size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-arrow-path" aria-hidden="true"></span>
           <span class="truncate">Sync</span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="settings" aria-selected="false">
-          <span class="hero-cog-6-tooth size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-cog-6-tooth" aria-hidden="true"></span>
           <span class="truncate">Settings</span>
         </button>
-        <button class="nav-item flex w-full min-w-0 items-center gap-2.5 rounded-field px-3 py-2 text-sm transition-colors"
+        <button class="nav-item"
                 role="tab" data-pane="users" aria-selected="false" id="nav-users" hidden>
-          <span class="hero-user-group size-4.5 shrink-0" aria-hidden="true"></span>
+          <span class="nav-icon hero-user-group" aria-hidden="true"></span>
           <span class="truncate">Users</span>
         </button>
         </div>
@@ -210,27 +210,32 @@
       </div>
     </aside>
 
-    <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-      <!-- justify-end: the sidebar carries the brand and the navigation, so anything
-           left-aligned here would drift away from both. -->
-      <header class="sticky top-0 z-10 flex h-12 shrink-0 items-center justify-end gap-1 border-b border-base-300 bg-base-100 px-6">
-        <!-- Real state, not a stub: filled by loadSyncBadge() from the push worker. It
-             carries its words as well as its colour, because "amber" alone does not tell
-             a cashier whether anything is waiting. -->
-        <button class="flex items-center gap-1.5 rounded-field px-2 py-1 text-xs transition-colors hover:bg-base-200"
-                id="conn-badge" type="button" title="Sync status">
-          <span class="hero-cloud size-4 shrink-0" id="conn-icon" aria-hidden="true"></span>
-          <span id="conn-label">Checking…</span>
-        </button>
+    <div class="main-col">
+      <!-- The topbar carries the page title, which is why no pane draws its own <h1>
+           any more: showPane() writes it here. The web does the same from
+           Layouts.app/1, so the two read identically. -->
+      <header class="topbar">
+        <div class="topbar-title">
+          <h1 id="page-title">Billing</h1>
+        </div>
+        <div class="topbar-actions">
+          <!-- Real state, not a stub: filled by loadSyncBadge() from the push worker. It
+               carries its words as well as its colour, because "amber" alone does not tell
+               a cashier whether anything is waiting. -->
+          <button class="btn btn-sm btn-ghost" id="conn-badge" type="button" title="Sync status">
+            <span class="hero-cloud" id="conn-icon" aria-hidden="true"></span>
+            <span id="conn-label">Checking…</span>
+          </button>
 
-        <button class="flex size-7 items-center justify-center rounded-field text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content"
-                id="theme-toggle" type="button" aria-label="Switch theme" title="Switch theme">
-          <span class="hero-sun size-4.5 dark:hidden" aria-hidden="true"></span>
-          <span class="hero-moon hidden size-4.5 dark:inline-block" aria-hidden="true"></span>
-        </button>
+          <button class="btn btn-icon" id="theme-toggle" type="button"
+                  aria-label="Switch theme" title="Switch theme">
+            <span class="hero-sun dark:hidden" aria-hidden="true"></span>
+            <span class="hero-moon hidden dark:inline-block" aria-hidden="true"></span>
+          </button>
+        </div>
       </header>
 
-      <main class="flex flex-1 flex-col overflow-y-auto px-3 pb-3 pt-2 sm:px-4 sm:pb-4 sm:pt-3">
+      <main class="panel">
       <section class="pane pane-split is-active" id="pane-billing" role="tabpanel">
         <!-- The bill scrolls; the footer under it does not. Splitting the pane this way
              rather than sticking the footer to the scrollport is what actually works
@@ -255,7 +260,6 @@
 
         <header class="flex flex-wrap items-center justify-between gap-4" id="txn-head">
           <div class="flex items-center gap-3">
-            <h1 class="text-xl font-semibold tracking-tight" id="txn-title">New Transaction</h1>
             <span class="rounded-field bg-base-300 px-2 py-0.5 font-mono text-xs text-base-content"
                   id="inv-no" hidden></span>
             <span class="rounded-field bg-base-300 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wider text-fg-secondary"
@@ -603,7 +607,6 @@
       <section class="pane" id="pane-history" role="tabpanel">
         <div class="flex flex-1 flex-col gap-4" id="history-list-card">
           <header class="flex flex-wrap items-center justify-between gap-4">
-            <h1 class="text-xl font-semibold tracking-tight">Invoice History</h1>
           </header>
 
           <div class="flex flex-wrap items-end gap-3">
@@ -754,7 +757,6 @@
         <div class="flex flex-1 flex-col gap-4">
           <header class="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 class="text-xl font-semibold tracking-tight">Quotations</h1>
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">What a sale would
                 come to, priced the way it would actually be billed. Nothing here moves
                 stock or puts anybody in debt until it is converted.</p>
@@ -818,7 +820,6 @@
       <section class="pane" id="pane-reports" role="tabpanel">
         <div class="flex flex-1 flex-col gap-4">
           <header>
-            <h1 class="text-xl font-semibold tracking-tight">Reports</h1>
             <p class="mt-1 max-w-prose text-sm text-fg-secondary">Every figure here is
               net of credit notes, and every one of them was computed by the same code
               that priced the bills. Nothing on this screen is added up in the browser.</p>
@@ -877,7 +878,6 @@
         <div class="flex flex-1 flex-col gap-4">
           <header class="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 class="text-xl font-semibold tracking-tight">Inventory</h1>
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">The catalogue the
                 billing screen prices from. Saving an item that already has this code
                 updates it — that is how a price change is made.</p>
@@ -1102,7 +1102,6 @@
       <section class="pane" id="pane-analytics" role="tabpanel">
         <header class="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 class="text-xl font-semibold tracking-tight">Analytics</h1>
             <p class="mt-1 max-w-prose text-sm text-fg-secondary">What this till has
               billed. Every figure is added up by the same code that priced the invoices,
               not recomputed here.</p>
@@ -1168,7 +1167,6 @@
         <div class="flex flex-col gap-6">
           <header class="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 class="text-xl font-semibold tracking-tight">Sync</h1>
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">This till bills on
                 its own and sends copies to the back office in the background. Billing
                 never waits for it, so nothing here can stop you raising an invoice.</p>
@@ -1223,7 +1221,6 @@
       <section class="pane" id="pane-settings" role="tabpanel">
         <div class="flex flex-col">
           <header class="pb-2">
-            <h1 class="text-xl font-semibold tracking-tight">Settings</h1>
           </header>
 
           <!-- Six blocks, each folded away until it is wanted. This page was three screens
@@ -1400,7 +1397,6 @@
         <div class="flex flex-1 flex-col gap-4"
              id="customers-list-card">
           <header>
-            <h1 class="text-xl font-semibold tracking-tight">Customers</h1>
             <p class="mt-1 max-w-prose text-sm text-fg-secondary">Everyone billed on this
               console, and what each of them still owes. Sort by Outstanding to see who
               owes the most.</p>
@@ -1556,7 +1552,6 @@
         <div class="flex flex-col gap-4">
           <header class="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <h1 class="text-xl font-semibold tracking-tight">Users</h1>
               <p class="mt-1 max-w-prose text-sm text-fg-secondary">Everyone who can
                 sign in on this computer. Owners can bill and manage these accounts;
                 cashiers can only bill.</p>
