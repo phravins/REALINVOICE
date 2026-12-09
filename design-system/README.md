@@ -168,3 +168,18 @@ settings block. Never fold what is answered every time. See
 
 A component that exists in one runtime and not the other is a parity bug, not a platform
 difference.
+
+## Known: `.btn` is not usable on the desktop yet
+
+The desktop compiles daisyUI, whose own `.btn` lands in Tailwind's `utilities` layer. The
+kit's components are in the `components` layer, and **utilities outrank components**, so
+on the Office Console `.btn-primary`, `.btn-danger` and the rest match the element and
+then lose — the button renders as daisyUI's plain button with no error anywhere. Checking
+the class is on the element is not enough; the computed background is what tells you.
+
+So a new desktop button is written with the explicit utility classes every other button
+on that page uses, until daisyUI is either dropped or the kit is moved into a layer that
+outranks it. Both runtimes should move together; doing it for a couple of buttons leaves
+the page half in one system and half in the other, which is worse than either.
+
+The web runtime does not compile daisyUI and is unaffected.

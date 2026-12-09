@@ -103,6 +103,13 @@ pub struct SyncStatus {
     /// table this node does not sync. Worth showing, because it means the two ends
     /// disagree about something.
     pub pull_refused: u32,
+    /// The last natural-key clash, in the words the Sync screen should show.
+    ///
+    /// Kept as a message and not just a count because this is the one outcome a person
+    /// has to act on: two documents have been issued the same number, which sync cannot
+    /// settle for them. Counted in `pull_refused` as well, so the badge still shows that
+    /// something did not land.
+    pub last_collision: Option<String>,
     pub endpoint: String,
     pub node_id: String,
     /// Rows still waiting, as of the last poll.
@@ -141,6 +148,7 @@ impl SyncStatus {
             last_pulled: 0,
             pull_deferred: 0,
             pull_refused: 0,
+            last_collision: None,
             endpoint: config.endpoint.clone(),
             node_id: config.node_id.clone(),
             pending: 0,
@@ -333,6 +341,14 @@ pub enum Decision {
     AlreadyHave,
     /// Not allowed, and the reason. The row is dropped and the operator is told.
     Refuse(&'static str),
+    /// A different record here already holds the natural key this row arrived with.
+    ///
+    /// Only ever a ledger row: for a catalogue row the same natural key means the same
+    /// thing, and the two identities are aliased instead. Two bills with one number are
+    /// two bills, and fusing them would make the books depend on whichever arrived
+    /// second. So it is refused, loudly, naming the number — a serial collision is a
+    /// numbering problem for a person to settle, not something sync can paper over.
+    Collision(String),
     /// The row names a parent that has not arrived yet, so it waits for the next pull.
     /// Carries the table it is waiting on. Not an error: the server orders a page
     /// parents-first, but a page boundary can still fall between a parent and its child.
@@ -468,6 +484,31 @@ pub struct TableSpec {
     pub table: &'static str,
     /// `(our column, the table it points at)`. The payload carries `<column>_uid`.
     pub parents: &'static [(&'static str, &'static str)],
+    /// The columns that identify this row in the real world, rather than in a database.
+    ///
+    /// Every one of these is a UNIQUE constraint in the schema, which is the whole
+    /// problem: two nodes that independently recorded the same real thing hold two rows
+    /// with two uids and one natural key, and the second to arrive used to fail on the
+    /// constraint. What this list means depends on the record class, and
+    /// `Db::apply_remote` is where that is decided:
+    ///
+    ///   catalogue — a match is the same thing recorded twice, so the two identities are
+    ///               aliased to each other and the contents merged as usual.
+    ///   ledger    — a match is two different documents issued the same number, which
+    ///               must never be merged: a bill is evidence. The row is refused and
+    ///               the operator is told which number clashed.
+    ///
+    /// Empty where the table has no natural key, which is every line-item table: a line
+    /// is identified by its position in the document above it and by nothing else.
+    pub natural_key: &'static [&'static str],
+    /// Columns at most one row in the table may have set, enforced by a partial unique
+    /// index rather than by anything the apply path could discover.
+    ///
+    /// `price_lists.is_default` is the only one. An arriving row that claims the flag has
+    /// to take it from whoever holds it here, in the same transaction — otherwise the
+    /// write is rejected by the index and the row is lost, which is what happens when
+    /// two nodes each have exactly one default and they are not the same list.
+    pub exclusive: &'static [&'static str],
     /// Columns never taken from a pulled row, because they mean something different here
     /// than they do there.
     pub local_only: &'static [&'static str],
@@ -478,40 +519,64 @@ pub struct TableSpec {
 /// Order matters: a page is applied in this order, so a parent is written before the
 /// child that points at it.
 pub const SYNC_TABLES: &[TableSpec] = &[
-    TableSpec { table: "price_lists", parents: &[], local_only: &[] },
-    TableSpec { table: "customers", parents: &[("price_list_id", "price_lists")], local_only: &[] },
+    TableSpec {
+        table: "price_lists",
+        parents: &[],
+        natural_key: &["name"],
+        exclusive: &["is_default"],
+        local_only: &[],
+    },
+    TableSpec {
+        table: "customers",
+        parents: &[("price_list_id", "price_lists")],
+        natural_key: &["mobile"],
+        exclusive: &[],
+        local_only: &[],
+    },
     TableSpec {
         table: "items",
         parents: &[],
+        natural_key: &["item_code"],
         // This node's own count of its own shelves. Taking the far end's would overwrite
         // what is actually here with what is somewhere else; stock moves by movements,
         // and those sync as their own rows.
+        exclusive: &[],
         local_only: &["stock_quantity"],
     },
     TableSpec {
         table: "item_prices",
         parents: &[("item_id", "items"), ("price_list_id", "price_lists")],
+        natural_key: &["item_id", "price_list_id"],
+        exclusive: &[],
         local_only: &[],
     },
     TableSpec {
         table: "invoices",
         parents: &[("customer_id", "customers")],
+        natural_key: &["invoice_no"],
         // Whether THIS node has pushed the row yet. Nothing to do with the far end.
+        exclusive: &[],
         local_only: &["sync_status"],
     },
     TableSpec {
         table: "invoice_lines",
         parents: &[("invoice_id", "invoices"), ("item_id", "items")],
+        natural_key: &[],
+        exclusive: &[],
         local_only: &[],
     },
     TableSpec {
         table: "payments",
         parents: &[("customer_id", "customers"), ("invoice_id", "invoices")],
+        natural_key: &[],
+        exclusive: &[],
         local_only: &["sync_status", "created_by_user_id"],
     },
     TableSpec {
         table: "credit_notes",
         parents: &[("original_invoice_id", "invoices")],
+        natural_key: &["credit_note_no"],
+        exclusive: &[],
         local_only: &["sync_status"],
     },
     TableSpec {
@@ -521,29 +586,46 @@ pub const SYNC_TABLES: &[TableSpec] = &[
             ("invoice_line_id", "invoice_lines"),
             ("item_id", "items"),
         ],
+        natural_key: &[],
+        exclusive: &[],
         local_only: &[],
     },
     TableSpec {
         table: "purchases",
         parents: &[],
+        natural_key: &[],
         // Users are deliberately not synced — replicating password hashes off a till is
         // a worse idea than losing who keyed a purchase in.
+        exclusive: &[],
         local_only: &["created_by_user_id"],
     },
     TableSpec {
         table: "purchase_lines",
         parents: &[("purchase_id", "purchases"), ("item_id", "items")],
+        natural_key: &[],
+        exclusive: &[],
         local_only: &[],
     },
     TableSpec {
         table: "stock_movements",
         parents: &[("item_id", "items")],
+        natural_key: &[],
+        exclusive: &[],
         local_only: &["created_by_user_id"],
     },
     TableSpec {
         table: "quotations",
         parents: &[("customer_id", "customers")],
+        natural_key: &["quote_no"],
+        exclusive: &[],
         local_only: &["created_by_user_id"],
+    },
+    TableSpec {
+        table: "quotation_lines",
+        parents: &[("quotation_id", "quotations"), ("item_id", "items")],
+        natural_key: &[],
+        exclusive: &[],
+        local_only: &[],
     },
 ];
 
@@ -919,7 +1001,7 @@ mod worker {
                 }
             };
 
-            let (applied, deferred, refused) = {
+            let (applied, deferred, refused, clash) = {
                 let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
 
                 // Parents before children. The server is asked to order a page this way
@@ -931,12 +1013,17 @@ mod worker {
                 let mut applied = 0u32;
                 let mut deferred = 0u32;
                 let mut refused = 0u32;
+                let mut clash: Option<String> = None;
                 for row in &rows {
                     match db.apply_remote(row) {
                         Ok(a) => match a.decision {
                             Decision::Accept => applied += 1,
                             Decision::Deferred(_) => deferred += 1,
                             Decision::Refuse(_) => refused += 1,
+                            Decision::Collision(ref what) => {
+                                refused += 1;
+                                clash = Some(what.clone());
+                            }
                             Decision::Keep | Decision::AlreadyHave => {}
                         },
                         Err(_) => refused += 1,
@@ -949,13 +1036,19 @@ mod worker {
                 if deferred == 0 {
                     let _ = db.set_sync_cursor(response.cursor);
                 }
-                (applied, deferred, refused)
+                (applied, deferred, refused, clash)
             };
 
             set(handle, |s| {
                 s.last_pulled = applied;
                 s.pull_deferred = deferred;
                 s.pull_refused = refused;
+                // Left standing when a pull brings none: a clash does not resolve itself
+                // by the next poll going quietly, and clearing it would hide the one
+                // thing on this screen that needs a person.
+                if clash.is_some() {
+                    s.last_collision = clash;
+                }
                 if applied > 0 || deferred > 0 || refused > 0 {
                     s.last_success = Some(now());
                 }

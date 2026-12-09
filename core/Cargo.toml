@@ -28,3 +28,7 @@ reqwest = { workspace = true, optional = true }
 
 [dev-dependencies]
 tempfile = "3"
+# A real socket for the pull-loop tests. The worker speaks HTTP, so the only honest way
+# to test it is to answer it over HTTP — a hand-rolled listener rather than a mock
+# framework, because the thing under test is partly "does it send the right bytes".
+tokio = { version = "1", features = ["rt-multi-thread", "net", "io-util", "macros", "time"] }

@@ -91,6 +91,8 @@ syncs instead of silently dropping.
 | a row | catalogue | newer stamp | **Accept** |
 | a row | catalogue | older stamp | **Keep** |
 | a row | catalogue | equal stamp | **AlreadyHave** |
+| a *different* row under the same natural key | catalogue | anything | **Accept**, onto our row — see below |
+| a *different* row under the same natural key | ledger | anything | **Collision** |
 
 "We hold" means the row **or its tombstone**: when a row was deleted here, the tombstone's
 stamp stands in for it. That is what stops a deleted customer coming back. A till that was
@@ -100,6 +102,56 @@ than the tombstone, so it loses.
 The merge is **commutative** — two nodes handed the same writes in different orders end up
 holding the same row. `both_ends_reach_the_same_answer_whatever_order_they_see_things_in`
 is the test.
+
+## When one real thing has two identities
+
+A uid is minted where the row is written, so the same real record keyed in on two nodes
+gets two of them. This is not an edge case. It happens in three ways, and they do not all
+want the same answer.
+
+**A row every node is shipped.** Migration 007 inserts the `Retail` price list, so every
+node has one by construction. Reconciling these after the fact cannot be made to work: the
+first thing that crosses may be a *rename*, which arrives under a name the other node has
+never held and so matches nothing. The shipped row therefore gets a fixed uid, written
+rather than generated, that every node computes identically —
+`00000000-0000-4000-8000-00000000ffff`. **A runtime that seeds its own copy of a shipped
+row must use the same literal.** It is deliberately not a shape a uid trigger can produce.
+
+**A catalogue row two operators keyed in.** Both shops add item `BOLT-M8` on a morning the
+office is unreachable. Same natural key, so the same product — and the two identities are
+recorded as aliases of each other in `uid_aliases`:
+
+```
+uid_aliases (table_name, alias_uid, canonical_uid)
+```
+
+Each node keeps **its own** row as canonical and records that the far end's uid means the
+same thing. Both ends do this independently and symmetrically, so neither has to be told
+whose identity is the real one, and **no uid is ever rewritten** — rewriting one would
+strand every row already pushed that points at it. Resolution order on an arriving row:
+an alias we already hold, then a live row under the sender's uid, then a live row under
+the same natural key. Parent uids resolve through the same map, so a rate naming the far
+end's `BOLT-M8` lands against ours.
+
+**A ledger document with a clashing number.** Both nodes number from the start of the
+series, so two different bills are both `INV/2026-27/0001`. These must **never** be fused:
+a bill is evidence, and merging two would make the books depend on whichever arrived
+second. The row is refused as a `Collision`, the message names the number, and it is shown
+on the Sync screen rather than only counted — a serial collision is a numbering problem
+for a person to settle. **Per-node series prefixes are the real fix and are not done.**
+
+The natural keys are declared per table in `SYNC_TABLES`, and every one of them is a
+UNIQUE constraint in the schema — which is the whole reason this is needed, rather than
+something that could be left to settle itself.
+
+## Columns only one row may hold
+
+`price_lists.is_default` has a partial unique index: at most one row may have it set. Two
+nodes each have exactly one default, and if they are not the same list, writing the
+arriving one straight in is rejected by the index and the row is **lost**. So a row that
+claims such a column takes it from whoever holds it, in the same transaction, cleared
+before the write and set by it — the same order `set_default_price_list` uses locally.
+Declared as `exclusive` in `SYNC_TABLES`.
 
 ## Pull
 
@@ -205,7 +257,7 @@ screen can say what actually happened rather than just "synced".
 
 ## Which tables, and what travels with them
 
-All thirteen sync. `SYNC_TABLES` in `core/src/sync.rs` is the single declaration, read by
+All fourteen sync. `SYNC_TABLES` in `core/src/sync.rs` is the single declaration, read by
 **both** directions — `enqueue` uses it to write each foreign key's UID alongside its
 integer id, and the apply path uses it to turn those UIDs back into local ids. Declaring
 it once is what stops the two halves disagreeing about who the parents are.
@@ -253,8 +305,11 @@ waiting for the next tick.
 
 ## Still to do
 
-- **`quotation_lines`** is the one table not in `SYNC_TABLES`; it was not pushed under the
-  one-way protocol either.
-- **`clear_demo_data`** removes rows without writing tombstones, so clearing demo data on
-  one node does not clear it on another. Harmless today — it runs before a shop has a
-  second node — but it should emit tombstones like any other deletion.
+- **Per-node invoice series.** Two nodes both numbering from `0001` collide on every bill.
+  The collision is now reported rather than silently dropped, but reporting is not fixing:
+  each node needs its own prefix, or the numbers have to be allocated by the back office.
+- **Retention.** `deletes` and `sync_applied` grow without bound. Both are small per row,
+  but neither is ever pruned.
+- **The server half.** `/pull` does not exist on the Phoenix side yet, so nothing has been
+  exercised against a real back office — only against a test server that answers the same
+  shape.

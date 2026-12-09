@@ -995,6 +995,9 @@
             <div class="flex flex-wrap items-center gap-3">
               <button type="submit" id="it-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save item</button>
               <button type="button" id="it-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
+              <!-- Last, and away from Save: an owner-only action that cannot be undone
+                   should not sit under the thumb that was reaching for the primary. -->
+              <button type="button" id="it-delete" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-error/40 bg-base-100 px-3 text-sm font-medium text-error transition-colors hover:border-error hover:bg-error hover:text-white ml-auto" hidden>Delete item</button>
               <span class="text-xs text-fg-secondary" id="it-msg" aria-live="polite"></span>
             </div>
           </form>
@@ -1301,7 +1304,7 @@
                   <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
                     <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Name</span></th>
                     <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-check-circle size-3.5" aria-hidden="true"></span>Default</span></th>
-                    <th class="w-24"><span class="sr-only">Rename</span></th>
+                    <th class="w-40"><span class="sr-only">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody id="pl-rows"></tbody>
@@ -1456,6 +1459,8 @@
               <button id="lg-back" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
                 <span class="hero-arrow-left size-4" aria-hidden="true"></span> All customers
               </button>
+              <button id="lg-delete" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-error/40 bg-base-100 px-3 text-sm font-medium text-error transition-colors hover:border-error hover:bg-error hover:text-white" hidden>Delete</button>
+              <span class="text-xs text-fg-secondary" id="lg-msg" aria-live="polite"></span>
             </div>
           </header>
 
