@@ -268,15 +268,28 @@ bill with that uid. The first cancellation stands; a replay is "already have"; a
 till never held is accepted and ignored, so the cursor moves past it. Only the till that
 issued the bill is sent it.
 
-## Still to do
+A cancelled bill **counts towards nothing**: its `amount_due` goes to zero (so it leaves
+the customer's balance, the open invoices a payment can go against, and the customer
+list's outstanding), and the sales register, GST summary, sales summary, daily totals,
+top items and payment mix all skip it. It stays on record, tagged "Cancelled" with the
+office's reason. The till refuses a payment or a credit note against it.
 
-- **Cancelled bills still count** in this till's own reports and totals. The bill is marked
-  (`Db::invoice_cancellation`), but the sales, GST and payment-mix queries do not yet
-  exclude it; that needs its own pass over every invoice query.
-- **The same mobile on two tills.** `customers.mobile` is unique here, so a customer that
-  another till entered under a mobile this till already has under a different record is
-  refused on pull (counted as "not applied"). Merging two records for one person is a
-  decision for a person, not for the sync.
+## When the office merges two customers
+
+Two tills can each save their own record of one person under the same mobile. Mobiles
+are unique here, so the second record cannot be written beside the first, and the sync
+never decides on its own that two records are one person. The owner merges them on the
+web (Customers → Possible duplicates). The web then deletes the record it merged away
+(a tombstone) and sends the record it kept.
+
+A till that still holds the merged-away record — kept because its own bills point at it —
+recognises it: its uid has a tombstone, and its mobile is the incoming record's. That
+local row takes the kept record's uid and fields (`Db::adopt_merged_customer`), so its
+bills now belong to the customer every node agrees on. A live record (no tombstone) under
+the same mobile is never taken over: the incoming row is refused and counted as "not
+applied", and the owner sees the pair on the web.
+
+## Still to do
 
 - **`quotation_lines`** is the one table not in `SYNC_TABLES`; it was not pushed under the
   one-way protocol either.

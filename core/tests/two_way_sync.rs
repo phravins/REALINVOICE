@@ -390,6 +390,15 @@ impl Node {
         rows.iter().map(|r| db.apply_remote(r).expect("apply")).collect()
     }
 
+    /// Like `apply_all`, but a row the node refuses with an error is skipped, as the
+    /// worker does.
+    fn apply_all_lenient(&self, rows: &[RemoteRow]) {
+        let mut db = self.db();
+        for r in rows {
+            let _ = db.apply_remote(r);
+        }
+    }
+
     fn customer_named(&self, mobile: &str) -> Option<realinvoice_core::Customer> {
         self.db().search_customer(mobile).unwrap()
     }
@@ -965,4 +974,177 @@ fn a_cancellation_for_a_bill_this_till_never_had_is_not_an_error() {
     }]);
     // Accepted, so the cursor moves past it; there was simply nothing to mark.
     assert_eq!(out[0].decision, Decision::Accept);
+}
+
+/* ====================================== a cancelled bill counts towards nothing */
+
+fn credit_bill(node: &Node, mobile: &str) -> (i64, String, i64) {
+    let mut db = node.db();
+    let c = db.create_customer(&new_customer("Kaveri Infotech", mobile)).unwrap();
+    let i = db.upsert_item(&new_item("SW-24P", 1000.0)).unwrap();
+    let invoice = db
+        .create_invoice(&NewInvoice {
+            customer_id: c.id,
+            date: None,
+            payment_type: "credit".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: i.id,
+                qty: 1.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .unwrap();
+    let conn = rusqlite::Connection::open(&node.path).unwrap();
+    let uid: String = conn
+        .query_row("SELECT uid FROM invoices WHERE id = ?1", [invoice.id], |r| r.get(0))
+        .unwrap();
+    (invoice.id, uid, c.id)
+}
+
+fn cancellation(invoice_uid: &str) -> RemoteRow {
+    RemoteRow {
+        server_seq: 77,
+        table_name: "invoice_cancellations".into(),
+        uid: invoice_uid.to_string(),
+        op: "insert".into(),
+        updated_at_ms: 1,
+        origin_node: "CLOUD".into(),
+        payload: serde_json::json!({"uid": invoice_uid, "invoice_uid": invoice_uid,
+                                    "cancelled_at": "2026-12-08T11:00:00Z", "reason": "Billed twice"}),
+    }
+}
+
+#[test]
+fn a_bill_the_office_cancels_leaves_the_figures_and_the_balance() {
+    use realinvoice_core::models::DateRange;
+    let till = Node::new("POS-01");
+    let (invoice_id, uid, customer_id) = credit_bill(&till, "9840011111");
+    let all = DateRange { from: None, to: None };
+
+    let before = till.db().sales_summary(&all).unwrap();
+    assert_eq!(before.invoice_count, 1);
+    assert!(till.db().customer_balance(customer_id).unwrap() > 0.0, "a credit bill is owed");
+
+    till.apply_all(&[cancellation(&uid)]);
+
+    let after = till.db().sales_summary(&all).unwrap();
+    assert_eq!(after.invoice_count, 0, "a cancelled bill is not a sale");
+    assert_eq!(after.grand_total, 0.0);
+    assert_eq!(till.db().customer_balance(customer_id).unwrap(), 0.0, "and nobody owes it");
+    assert!(till.db().open_invoices(customer_id).unwrap().is_empty());
+
+    // It is still on record, marked.
+    let held = till.db().get_invoice(invoice_id).unwrap().unwrap();
+    assert_eq!(held.cancel_reason.as_deref(), Some("Billed twice"));
+}
+
+#[test]
+fn a_cancelled_bill_takes_no_payment_and_no_credit_note() {
+    use realinvoice_core::{NewCreditNote, NewCreditNoteLine};
+    let till = Node::new("POS-01");
+    let (invoice_id, uid, customer_id) = credit_bill(&till, "9840022222");
+    till.apply_all(&[cancellation(&uid)]);
+
+    let paid = till.db().record_payment(&NewPayment {
+        customer_id,
+        invoice_id: Some(invoice_id),
+        amount: 100.0,
+        payment_method: "cash".into(),
+        date: None,
+        notes: None,
+        created_by_user_id: None,
+    });
+    assert!(format!("{:?}", paid.unwrap_err()).contains("cancelled"));
+
+    let line_id = till.db().invoice_lines(invoice_id).unwrap()[0].id;
+    let credited = till.db().create_credit_note(&NewCreditNote {
+        original_invoice_id: invoice_id,
+        reason: "returned".into(),
+        date: None,
+        created_by_user_id: None,
+        lines: vec![NewCreditNoteLine { invoice_line_id: line_id, qty: 1.0 }],
+    });
+    assert!(format!("{:?}", credited.unwrap_err()).contains("cancelled"));
+}
+
+/* ======================================== customers merged in the back office */
+
+#[test]
+fn a_customer_merged_away_in_the_office_becomes_the_one_it_kept() {
+    let till = Node::new("POS-02");
+    // This till billed its own record of the person.
+    let (invoice_id, _uid, local_id) = credit_bill(&till, "9840099999");
+    let conn = rusqlite::Connection::open(&till.path).unwrap();
+    let local_uid: String = conn
+        .query_row("SELECT uid FROM customers WHERE id = ?1", [local_id], |r| r.get(0))
+        .unwrap();
+
+    // The office merged it into another till's record of the same person: this till
+    // hears that its record was deleted (kept here, its bill points at it), then
+    // receives the record the office kept, under the same mobile.
+    let kept_uid = "00000000-0000-4000-8000-00000000beef".to_string();
+    let out = till.apply_all(&[
+        RemoteRow {
+            server_seq: 1,
+            table_name: "customers".into(),
+            uid: local_uid.clone(),
+            op: "delete".into(),
+            updated_at_ms: 4_000_000_000_000,
+            origin_node: "CLOUD".into(),
+            payload: serde_json::json!({"uid": local_uid}),
+        },
+        RemoteRow {
+            server_seq: 2,
+            table_name: "customers".into(),
+            uid: kept_uid.clone(),
+            op: "update".into(),
+            updated_at_ms: 4_000_000_000_001,
+            origin_node: "CLOUD".into(),
+            payload: serde_json::json!({"uid": kept_uid, "name": "Kaveri Infotech LLP",
+                                        "mobile": "9840099999", "place_of_supply": "KA"}),
+        },
+    ]);
+    assert!(out.iter().all(|a| a.decision == Decision::Accept), "{out:?}");
+
+    let (id, uid, name): (i64, String, String) = conn
+        .query_row("SELECT id, uid, name FROM customers WHERE mobile = '9840099999'", [], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
+        .unwrap();
+    assert_eq!(id, local_id, "the same local row, so its bills stay with it");
+    assert_eq!(uid, kept_uid, "now under the identity every node agrees on");
+    assert_eq!(name, "Kaveri Infotech LLP");
+    assert_eq!(till.db().get_invoice(invoice_id).unwrap().unwrap().customer_id, local_id);
+}
+
+#[test]
+fn a_live_customer_with_the_same_mobile_is_never_taken_over() {
+    let till = Node::new("POS-03");
+    let (_invoice, _uid, local_id) = credit_bill(&till, "9840088888");
+    let conn = rusqlite::Connection::open(&till.path).unwrap();
+    let before: String = conn
+        .query_row("SELECT uid FROM customers WHERE id = ?1", [local_id], |r| r.get(0))
+        .unwrap();
+
+    let other = "00000000-0000-4000-8000-0000000000aa".to_string();
+    till.apply_all_lenient(&[RemoteRow {
+        server_seq: 1,
+        table_name: "customers".into(),
+        uid: other.clone(),
+        op: "update".into(),
+        updated_at_ms: 1,
+        origin_node: "POS-09".into(),
+        payload: serde_json::json!({"uid": other, "name": "Someone Else", "mobile": "9840088888"}),
+    }]);
+
+    let after: String = conn
+        .query_row("SELECT uid FROM customers WHERE id = ?1", [local_id], |r| r.get(0))
+        .unwrap();
+    assert_eq!(before, after, "two live records are for a person to merge, not the sync");
 }

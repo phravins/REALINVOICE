@@ -21,7 +21,7 @@ const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst
      grand_total, payment_type, sync_status, created_at, created_by_user_id,
      pre_discount_subtotal, discount_amount, invoice_discount_type,
      invoice_discount_value, invoice_discount_amount,
-     amount_paid, amount_due, payment_status";
+     amount_paid, amount_due, payment_status, cancelled_at, cancel_reason";
 
 /// Every column of `items`, in the order [`item_from_row`] reads them. Same reason
 /// [`INVOICE_COLUMNS`] exists: the stock columns were added to four queries at once, and
@@ -1351,6 +1351,8 @@ impl Db {
             sync_status: "pending".to_string(),
             created_at: created_at.clone(),
             created_by_user_id,
+            cancelled_at: None,
+            cancel_reason: None,
         };
 
         // Queued before its lines, not after. The sync worker sends in queue order, so a
@@ -1572,7 +1574,7 @@ impl Db {
                     i.created_by_user_id, i.pre_discount_subtotal, i.discount_amount,
                     i.invoice_discount_type, i.invoice_discount_value,
                     i.invoice_discount_amount, i.amount_paid, i.amount_due,
-                    i.payment_status, c.name, c.mobile,
+                    i.payment_status, i.cancelled_at, i.cancel_reason, c.name, c.mobile,
                     (SELECT COUNT(*) FROM invoice_lines l WHERE l.invoice_id = i.id),
                     u.display_name
                FROM invoices i
@@ -1597,10 +1599,10 @@ impl Db {
             |row| {
                 Ok(InvoiceSummary {
                     invoice: invoice_from_row(row)?,
-                    customer_name: row.get(21)?,
-                    customer_mobile: row.get(22)?,
-                    line_count: row.get(23)?,
-                    created_by: row.get(24)?,
+                    customer_name: row.get(23)?,
+                    customer_mobile: row.get(24)?,
+                    line_count: row.get(25)?,
+                    created_by: row.get(26)?,
                 })
             },
         )?;
@@ -1738,6 +1740,12 @@ impl Db {
         let invoice = self
             .get_invoice(new.original_invoice_id)?
             .ok_or_else(|| CoreError::NotFound(format!("invoice {}", new.original_invoice_id)))?;
+        if invoice.cancelled_at.is_some() {
+            return Err(CoreError::Invalid(format!(
+                "invoice {} was cancelled in the back office, so there is nothing to credit",
+                invoice.invoice_no
+            )));
+        }
 
         let date = match &new.date {
             Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d")
@@ -2032,6 +2040,13 @@ impl Db {
         // negative amount. Money genuinely over-collected lives on the account as a
         // credit, not as a negative balance hidden on one bill.
         let amount_due = gst::round_money((grand_total - amount_paid - credited).max(0.0));
+        // A bill the back office cancelled is owed by nobody.
+        let cancelled: bool = tx.query_row(
+            "SELECT cancelled_at IS NOT NULL FROM invoices WHERE id = ?1",
+            [invoice_id],
+            |row| row.get(0),
+        )?;
+        let amount_due = if cancelled { 0.0 } else { amount_due };
 
         let status = if amount_due <= MONEY_EPSILON {
             PaymentStatus::Paid
@@ -2105,6 +2120,12 @@ impl Db {
                 let invoice = self
                     .get_invoice(id)?
                     .ok_or_else(|| CoreError::NotFound(format!("invoice {id}")))?;
+                if invoice.cancelled_at.is_some() {
+                    return Err(CoreError::Invalid(format!(
+                        "invoice {} was cancelled in the back office and is not owed",
+                        invoice.invoice_no
+                    )));
+                }
                 if invoice.customer_id != customer.id {
                     return Err(CoreError::Invalid(format!(
                         "invoice {} was billed to someone else",
@@ -3473,6 +3494,7 @@ impl Db {
                JOIN customers c ON c.id = v.customer_id
               WHERE (?1 IS NULL OR v.date >= ?1)
                 AND (?2 IS NULL OR v.date <= ?2)
+                AND v.cancelled_at IS NULL
               ORDER BY v.date, v.id",
         )?;
         let invoices = stmt
@@ -3684,6 +3706,7 @@ impl Db {
                    JOIN invoices v ON v.id = l.invoice_id
                   WHERE (?1 IS NULL OR v.date >= ?1)
                     AND (?2 IS NULL OR v.date <= ?2)
+                    AND v.cancelled_at IS NULL
                   GROUP BY l.tax_rate
                   ORDER BY l.tax_rate"
             }
@@ -3743,6 +3766,7 @@ impl Db {
                JOIN customers c ON c.id = v.customer_id
               WHERE (?1 IS NULL OR v.date >= ?1)
                 AND (?2 IS NULL OR v.date <= ?2)
+                AND v.cancelled_at IS NULL
               GROUP BY c.place_of_supply, c.gstin, l.tax_rate
               ORDER BY c.place_of_supply, c.gstin, l.tax_rate",
         )?;
@@ -4086,7 +4110,8 @@ impl Db {
                     COALESCE(SUM(grand_total), 0)
                FROM invoices
               WHERE (?1 IS NULL OR date >= ?1)
-                AND (?2 IS NULL OR date <= ?2)",
+                AND (?2 IS NULL OR date <= ?2)
+                AND cancelled_at IS NULL",
             params![from, to],
             |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
@@ -4153,7 +4178,8 @@ impl Db {
                                  SUM(cgst + sgst) AS cgst_sgst,
                                  SUM(igst) AS igst,
                                  SUM(grand_total) AS billed
-                            FROM invoices GROUP BY date) i ON i.date = d.date
+                            FROM invoices WHERE cancelled_at IS NULL
+                           GROUP BY date) i ON i.date = d.date
                LEFT JOIN (SELECT date, SUM(grand_total) AS credited
                             FROM credit_notes GROUP BY date) c ON c.date = d.date
               WHERE (?1 IS NULL OR d.date >= ?1)
@@ -4230,6 +4256,7 @@ impl Db {
                             JOIN invoices v ON v.id = l.invoice_id
                            WHERE (?1 IS NULL OR v.date >= ?1)
                              AND (?2 IS NULL OR v.date <= ?2)
+                             AND v.cancelled_at IS NULL
                            GROUP BY l.item_id) s ON s.item_id = i.id
                LEFT JOIN (SELECT cl.item_id,
                                  SUM(cl.qty) AS qty,
@@ -4277,6 +4304,7 @@ impl Db {
                FROM invoices v
               WHERE (?1 IS NULL OR v.date >= ?1)
                 AND (?2 IS NULL OR v.date <= ?2)
+                AND v.cancelled_at IS NULL
               GROUP BY v.payment_type
               ORDER BY billed DESC",
         )?;
@@ -4430,6 +4458,38 @@ impl Db {
         Ok(Applied { uid: row.uid.clone(), table_name: row.table_name.clone(), decision })
     }
 
+    /// After the back office merges two customers, the one it kept arrives here while
+    /// this till may still hold the one it merged away, under the same mobile — kept
+    /// because this till's own bills point at it. Mobiles are unique here, so the kept
+    /// customer could never be written beside it.
+    ///
+    /// Such a local row is recognisable: the back office has deleted its uid (there is a
+    /// tombstone for it) and its mobile is the incoming customer's. It takes the incoming
+    /// identity, so its bills now belong to the customer every node agrees on. A row
+    /// whose uid has *not* been deleted is a different, live customer, and is never
+    /// touched: two live records under one mobile are for a person to merge, on the web.
+    fn adopt_merged_customer(&mut self, row: &RemoteRow) -> Result<Option<i64>> {
+        let Some(mobile) = row.payload.get("mobile").and_then(|v| v.as_str()) else {
+            return Ok(None);
+        };
+        let merged_away: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT c.id FROM customers c
+                  WHERE c.mobile = ?1
+                    AND EXISTS (SELECT 1 FROM deletes d
+                                 WHERE d.table_name = 'customers' AND d.uid = c.uid)",
+                [mobile.trim()],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(id) = merged_away {
+            self.conn
+                .execute("UPDATE customers SET uid = ?1 WHERE id = ?2", params![row.uid, id])?;
+        }
+        Ok(merged_away)
+    }
+
     /// Remembered so a replayed page is cheap, and so the cursor can move.
     fn remember_applied(&mut self, row: &RemoteRow) -> Result<()> {
         self.conn.execute(
@@ -4460,9 +4520,13 @@ impl Db {
         let cancelled_at = row.payload.get("cancelled_at").and_then(|v| v.as_str());
         let reason = row.payload.get("reason").and_then(|v| v.as_str());
 
+        // Nothing is owed on a cancelled bill, so its balance goes to zero with it; that
+        // is what keeps it out of the customer's balance, the open invoices a payment can
+        // go against, and the outstanding column of the customer list.
         self.conn.execute(
             "UPDATE invoices
-                SET cancelled_at = COALESCE(?2, datetime('now')), cancel_reason = ?3
+                SET cancelled_at = COALESCE(?2, datetime('now')), cancel_reason = ?3,
+                    amount_due = 0
               WHERE uid = ?1 AND cancelled_at IS NULL",
             params![invoice_uid, cancelled_at, reason],
         )?;
@@ -4558,12 +4622,16 @@ impl Db {
         }
 
         let table = spec.table;
-        let existing: Option<i64> = self
+        let mut existing: Option<i64> = self
             .conn
             .query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), params![row.uid], |r| {
                 r.get(0)
             })
             .optional()?;
+
+        if existing.is_none() && table == "customers" {
+            existing = self.adopt_merged_customer(row)?;
+        }
 
         // Insert or update is decided by what is here, not by what the far end called
         // it: a node that missed the insert and received only a later update must still
@@ -5176,6 +5244,8 @@ fn invoice_from_row(row: &Row<'_>) -> rusqlite::Result<Invoice> {
         amount_due: row.get(19)?,
         payment_status: PaymentStatus::parse(&row.get::<_, String>(20)?)
             .unwrap_or(PaymentStatus::Unpaid),
+        cancelled_at: row.get(21)?,
+        cancel_reason: row.get(22)?,
     })
 }
 

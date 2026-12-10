@@ -641,6 +641,16 @@
   }
 
   function paymentStatusBadge(invoice) {
+    // Cancelled in the back office: on record, owed by nobody, counted nowhere.
+    if (invoice.cancelled_at) {
+      return (
+        '<span class="ml-1 whitespace-nowrap rounded-field bg-error/15 px-1.5 py-0.5 ' +
+        'text-2xs font-medium uppercase tracking-wider text-error" title="' +
+        escapeHtml("Cancelled in the back office" +
+          (invoice.cancel_reason ? ": " + invoice.cancel_reason : "")) +
+        '">Cancelled</span>'
+      );
+    }
     if (invoice.payment_status === "paid") return "";
     var tone =
       invoice.payment_status === "unpaid"
@@ -2335,10 +2345,13 @@
           meta("Payment", invoice.payment_type) +
           meta(
             "Status",
-            invoice.amount_due > 0
-              ? statusWords(invoice.payment_status) + " · " + rupees(invoice.amount_due) +
-                " due"
-              : statusWords(invoice.payment_status)
+            invoice.cancelled_at
+              ? "Cancelled in the back office" +
+                (invoice.cancel_reason ? " — " + invoice.cancel_reason : "")
+              : invoice.amount_due > 0
+                ? statusWords(invoice.payment_status) + " · " + rupees(invoice.amount_due) +
+                  " due"
+                : statusWords(invoice.payment_status)
           ) +
           meta("Sync", invoice.sync_status);
 
@@ -2353,7 +2366,8 @@
         // Owner-only. The command refuses anyone else too — hiding the button is the
         // courtesy, not the control.
         $("credit-form").hidden = true;
-        $("d-credit").hidden = !canIssueCredits();
+        // Nothing to credit on a bill the back office has cancelled.
+        $("d-credit").hidden = !canIssueCredits() || !!invoice.cancelled_at;
         loadCreditHistory(invoice.id);
 
         $("history-list-card").hidden = true;
