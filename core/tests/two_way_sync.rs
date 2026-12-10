@@ -1631,3 +1631,104 @@ fn an_untagged_node_numbers_exactly_as_it_did_before_tags_existed() {
     assert!(!bill.invoice_no.contains("--"), "no empty tag segment: {}", bill.invoice_no);
     assert_eq!(bill.invoice_no.matches('-').count(), 2, "{}", bill.invoice_no);
 }
+
+/* ============================================ a node has to know who it is
+ *
+ * The desktop shipped with its name as a compiled-in constant, identical on every
+ * install — and never wrote it to `settings` at all, so the stamp trigger read nothing
+ * and every row went out with an empty origin.
+ *
+ * Both halves of that matter. `Stamp` is a total order ONLY because node ids are unique:
+ * two nodes writing in the same millisecond under one name compare equal, so the merge
+ * answers AlreadyHave to both, each keeps its own version, and neither ever wins. An
+ * empty origin is the degenerate case of the same bug.
+ */
+
+#[test]
+fn a_fresh_node_names_itself_and_no_two_agree() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let mut first = Db::open(a.path().join("n.db")).unwrap();
+    let mut second = Db::open(b.path().join("n.db")).unwrap();
+
+    let one = first.ensure_node_id("POS").unwrap();
+    let two = second.ensure_node_id("POS").unwrap();
+
+    assert!(one.starts_with("POS-"), "{one}");
+    assert_ne!(one, two, "two installs must not pick the same name");
+}
+
+#[test]
+fn a_node_that_has_a_name_keeps_it() {
+    // Called on every start, so it has to be idempotent: a till that renamed itself must
+    // not be renamed back by the next launch.
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Db::open(dir.path().join("n.db")).unwrap();
+
+    let generated = db.ensure_node_id("POS").unwrap();
+    assert_eq!(db.ensure_node_id("POS").unwrap(), generated, "unchanged on a second call");
+
+    db.set_node_id("counter-2").unwrap();
+    assert_eq!(db.node_id().unwrap(), "COUNTER-2", "stored upper case");
+    assert_eq!(db.ensure_node_id("POS").unwrap(), "COUNTER-2", "a chosen name is not replaced");
+}
+
+#[test]
+fn a_named_node_stamps_its_writes_with_that_name() {
+    // The half that was missing entirely: the name has to reach the `settings` row the
+    // `sync_queue_stamp` trigger reads, or every row goes out stamped with nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("n.db");
+    let name = {
+        let mut db = Db::open(&path).unwrap();
+        let name = db.ensure_node_id("POS").unwrap();
+        db.create_customer(&new_customer("Stamped", "9840077777")).unwrap();
+        name
+    };
+
+    let db = Db::open(&path).unwrap();
+    let queued = db.pending_sync_rows().unwrap();
+    let row = queued.iter().find(|r| r.table_name == "customers").expect("the write was queued");
+    assert_eq!(row.origin_node, name, "the row carries this node's name");
+    assert!(!row.origin_node.is_empty(), "and not the empty origin that loses every tie");
+}
+
+#[test]
+fn two_properly_named_nodes_can_settle_a_tie() {
+    // The failure the names exist to prevent. Same table, same record, same millisecond:
+    // one of them has to win, and which one does not matter so long as BOTH ends pick
+    // the same one.
+    let at_once = 1_765_200_000_000;
+    let west = Stamp::new(at_once, "POS-K4M2PQ");
+    let east = Stamp::new(at_once, "POS-R7NXBD");
+
+    assert_ne!(west, east, "two names, two stamps");
+    let winner = if west > east { &west } else { &east };
+
+    // Both ends compute it from the same rule, so both reach the same winner.
+    assert_eq!(
+        merge("customers", Some(&west), &east, SyncOp::Update),
+        if winner.origin_node == east.origin_node { Decision::Accept } else { Decision::Keep }
+    );
+    assert_eq!(
+        merge("customers", Some(&east), &west, SyncOp::Update),
+        if winner.origin_node == west.origin_node { Decision::Accept } else { Decision::Keep }
+    );
+
+    // And what used to happen: one name on both sides is a tie nothing breaks, so each
+    // keeps its own and they stay diverged.
+    let same = Stamp::new(at_once, "POS-01");
+    assert_eq!(merge("customers", Some(&same), &same.clone(), SyncOp::Update), Decision::AlreadyHave);
+}
+
+#[test]
+fn a_node_name_is_checked_before_it_can_stamp_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Db::open(dir.path().join("n.db")).unwrap();
+
+    assert!(db.set_node_id("").is_err(), "an unnamed node loses every tie");
+    assert!(db.set_node_id("   ").is_err());
+    assert!(db.set_node_id("POS 1").is_err(), "a space would order oddly in a tie-break");
+    assert!(db.set_node_id(&"X".repeat(40)).is_err(), "too long to read off a screen");
+    assert_eq!(db.set_node_id("POS-02").unwrap(), "POS-02");
+}

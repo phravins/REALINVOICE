@@ -22,7 +22,7 @@ use realinvoice_core::{
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
-use crate::state::{AppState, Session, NODE_NAME};
+use crate::state::{AppState, Session};
 
 // ------------------------------------------------------------------- sign-in
 
@@ -43,7 +43,7 @@ pub struct AuthStatus {
 pub fn auth_status(state: State<'_, AppState>) -> Result<AuthStatus, String> {
     let count = state.db().count_users().map_err(|e| e.to_string())?;
     Ok(AuthStatus {
-        node: NODE_NAME.to_string(),
+        node: state.node_id(),
         session: state.session(),
         needs_setup: count == 0,
     })
@@ -328,7 +328,7 @@ pub fn app_info(app: tauri::AppHandle, state: State<'_, AppState>) -> Result<App
         // Tauri's own idea of the app version — the one that ends up in the bundle.
         version: package.version.to_string(),
         identifier: app.config().identifier.clone(),
-        node: NODE_NAME.to_string(),
+        node: state.node_id(),
         build_date: env!("REALINVOICE_BUILD_DATE").to_string(),
         db_path: state.db_path().display().to_string(),
     })
@@ -499,7 +499,7 @@ impl From<NewInvoicePayload> for NewInvoice {
 pub fn node_status(state: State<'_, AppState>) -> Result<NodeStatus, String> {
     let session = require_session(&state)?;
     Ok(NodeStatus {
-        node: NODE_NAME.to_string(),
+        node: state.node_id(),
         // Real, now: connected means the push worker is getting through. The badge reads
         // `sync_status` for the detail; this stays for the rest of the title bar.
         connected: state.sync().map(|s| healthy(&s.status())).unwrap_or(false),
@@ -634,6 +634,43 @@ pub fn set_sync_endpoint(endpoint: String, state: State<'_, AppState>) -> Result
         handle.sync_now();
     }
     Ok(endpoint)
+}
+
+/// Turns automatic syncing on or off for this till.
+///
+/// Owner-only. A till that stops syncing on its own is a business decision — the person
+/// at the counter should not be able to cut the back office off by leaning on a switch.
+#[tauri::command]
+pub fn set_sync_auto(enabled: bool, state: State<'_, AppState>) -> Result<SyncView, String> {
+    require_owner(&state)?;
+    state
+        .db()
+        .set_setting(sync::AUTO_KEY, if enabled { "1" } else { "0" })
+        .map_err(|e| e.to_string())?;
+
+    if let Some(handle) = state.sync() {
+        // The worker parks with no timer while it is on manual, so switching back on has
+        // to wake it — otherwise it would sit there until somebody pressed the button,
+        // which is the thing turning it on was meant to stop. `wake` rather than
+        // `sync_now`: carrying on is not the same as re-arming a refused credential.
+        handle.wake();
+    }
+    sync_status(state)
+}
+
+/// Renames this till.
+///
+/// Owner-only, and it matters more than it looks: every row this till writes is stamped
+/// with this name, and the ordering that decides whose edit wins when two tills touch one
+/// record is only a total order because the names differ.
+#[tauri::command]
+pub fn set_node_id(id: String, state: State<'_, AppState>) -> Result<String, String> {
+    require_owner(&state)?;
+    let stored = state.db().set_node_id(&id).map_err(|e| e.to_string())?;
+    if let Some(handle) = state.sync() {
+        handle.node_renamed(&stored);
+    }
+    Ok(stored)
 }
 
 /// This node's series tag, and what it is currently numbering.

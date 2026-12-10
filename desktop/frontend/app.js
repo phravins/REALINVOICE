@@ -760,6 +760,7 @@
     } else if (name === "sync") {
       refreshSync();
       refreshSeries();
+      if (syncState) renderNode(syncState.node_id);
       status("Copies of what this till bills are sent to the back office.");
     } else if (name === "users") {
       showUserForm(false);
@@ -5781,7 +5782,11 @@
     } else if (!view.token_set) {
       state = "Not registered — no token entered";
     } else if (view.healthy) {
-      state = "Connected";
+      state = view.auto ? "Connected" : "Connected — syncing only when you ask";
+    } else if (!view.auto) {
+      // A till deliberately on manual looks exactly like a till that is silently broken,
+      // and at a counter that difference matters.
+      state = "Waiting — syncing only when you ask";
     } else {
       state = "Offline — retrying";
     }
@@ -5839,6 +5844,12 @@
 
     rowList($("sync-rows"), rows);
 
+    // The switch shows the worker's own state, not what was last clicked: if a save
+    // failed, or the setting was changed elsewhere, this is the honest answer.
+    var auto = $("auto-sync");
+    if (document.activeElement !== auto) auto.checked = view.auto !== false;
+    renderNode(view.node_id);
+
     // Do not fight somebody who is mid-edit in the address box.
     var box = $("sync-endpoint");
     if (document.activeElement !== box) box.value = view.endpoint || "";
@@ -5892,6 +5903,64 @@
       .catch(function (err) {
         button.disabled = false;
         setMsg("endpoint-msg", errText(err), true);
+      });
+  }
+
+  /* ------------------------------------------------- automatic or by hand */
+
+  function saveAutoSync() {
+    if (!invoke) return bridgeMissing("set_sync_auto");
+    var box = $("auto-sync");
+    var wanted = box.checked;
+    box.disabled = true;
+
+    invoke("set_sync_auto", { enabled: wanted })
+      .then(function (view) {
+        box.disabled = false;
+        syncState = view;
+        paintBadge(view);
+        renderSyncPage(view);
+        status(
+          wanted
+            ? "This till will sync on its own."
+            : "This till will only sync when you press Sync Now."
+        );
+      })
+      .catch(function (err) {
+        box.disabled = false;
+        // Put the switch back where it was: it has not taken effect, and a switch that
+        // shows a state the till is not in is worse than one that refuses to move.
+        box.checked = !wanted;
+        status(errText(err));
+      });
+  }
+
+  /* ----------------------------------------------------- this till's name */
+
+  function renderNode(id) {
+    var box = $("node-id");
+    if (document.activeElement !== box) box.value = id || "";
+  }
+
+  function saveNode(event) {
+    if (event) event.preventDefault();
+    if (!invoke) return bridgeMissing("set_node_id");
+
+    var button = $("node-save");
+    button.disabled = true;
+    setMsg("node-msg", "Saving…", false);
+
+    invoke("set_node_id", { id: $("node-id").value })
+      .then(function (saved) {
+        button.disabled = false;
+        renderNode(saved);
+        setMsg("node-msg", "Saved. This till is now " + saved + ".", false);
+        status("This till is now called " + saved + ".");
+        refreshSync();
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("node-msg", errText(err), true);
       });
   }
 
@@ -6000,6 +6069,8 @@
   $("sync-now").addEventListener("click", syncNow);
   $("endpoint-form").addEventListener("submit", saveEndpoint);
   $("series-form").addEventListener("submit", saveSeries);
+  $("node-form").addEventListener("submit", saveNode);
+  $("auto-sync").addEventListener("change", saveAutoSync);
   // The badge is a shortcut to the page that explains it.
   $("conn-badge").addEventListener("click", function () {
     showPane("sync");

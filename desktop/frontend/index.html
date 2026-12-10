@@ -1174,15 +1174,43 @@
                 its own and sends copies to the back office in the background. Billing
                 never waits for it, so nothing here can stop you raising an invoice.</p>
             </div>
-            <button id="sync-now" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
-              <span class="hero-arrow-path size-4" aria-hidden="true"></span> Sync Now
-            </button>
+            <div class="flex shrink-0 items-center gap-3">
+              <!-- Beside the manual button, because the two are one decision: either the
+                   till keeps itself up to date, or somebody does it by hand. -->
+              <label class="flex h-9 cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary"
+                     id="auto-sync-label">
+                <input id="auto-sync" type="checkbox" class="accent-primary" checked />
+                Sync automatically
+              </label>
+              <button id="sync-now" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+                <span class="hero-arrow-path size-4" aria-hidden="true"></span> Sync Now
+              </button>
+            </div>
           </header>
 
           <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="sync-rows"></dl>
 
-          <!-- First on this screen, because it is the thing to settle BEFORE a second
-               till starts billing, not after. -->
+          <!-- Both of these settle WHICH TILL THIS IS, and both have to be right before
+               a second till starts billing — not after. -->
+          <div class="flex flex-col gap-2">
+            <h2 class="text-lg font-semibold tracking-tight">This till's name</h2>
+            <p class="max-w-prose text-sm text-fg-secondary">Every record this till writes
+              is stamped with this name, and it is how the back office tells one till from
+              another. It is generated when the app first runs; rename it to something
+              the shop recognises if you like, but no two tills may share a name — when
+              two of them edit the same customer at the same moment, the name is what
+              decides whose edit wins.</p>
+            <form class="flex flex-wrap items-end gap-3" id="node-form" autocomplete="off">
+              <label class="flex w-56 flex-col gap-1 text-xs text-fg-secondary">Name
+                <input id="node-id" type="text" spellcheck="false" autocapitalize="characters"
+                       maxlength="32" placeholder="COUNTER-1"
+                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono uppercase" />
+              </label>
+              <button type="submit" id="node-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Save name</button>
+              <span class="text-xs text-fg-secondary" id="node-msg" aria-live="polite"></span>
+            </form>
+          </div>
+
           <div class="flex flex-col gap-2">
             <h2 class="text-lg font-semibold tracking-tight">This till's invoice series</h2>
             <p class="max-w-prose text-sm text-fg-secondary">Every till counts its own
