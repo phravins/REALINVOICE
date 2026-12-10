@@ -22,6 +22,12 @@ use realinvoice_core::Db;
 struct Script {
     /// Bodies to answer `/pull` with, in order. The last is repeated once exhausted.
     pull_replies: Vec<(u16, String)>,
+    /// Answered to EVERY request, push included, ignoring `pull_replies`.
+    ///
+    /// For the states a server applies to the whole desk rather than to one endpoint. A
+    /// paused desk is refused wherever it knocks, and a script that paused only `/pull`
+    /// would let the push succeed and never reproduce the case at all.
+    everything: Option<(u16, String)>,
     /// Every request it received, as `(path, body)`.
     seen: Vec<(String, String)>,
     /// The lowercased header block of every request, so the token can be checked.
@@ -83,7 +89,9 @@ async fn serve(script: Shared) -> String {
                     let mut s = script.lock().unwrap();
                     s.heads.push(head.to_lowercase());
                     s.seen.push((path.clone(), body));
-                    if path.ends_with("/pull") {
+                    if let Some(answer) = s.everything.clone() {
+                        answer
+                    } else if path.ends_with("/pull") {
                         if s.pull_replies.len() > 1 {
                             s.pull_replies.remove(0)
                         } else {
@@ -493,4 +501,89 @@ async fn turning_auto_off_stops_the_polling() {
         0,
         "a till switched to manual must go quiet, the timer already running included"
     );
+}
+
+/* ============================================= paused by the back office
+ *
+ * The other end of the switch the office turns. A 423 is not a fault and not a
+ * credential problem, and treating it as either is what makes a deliberately paused
+ * till look broken at the counter.
+ */
+
+#[tokio::test]
+async fn a_paused_till_says_so_instead_of_looking_broken() {
+    let script: Shared = Arc::new(Mutex::new(Script {
+        everything: Some((
+            423,
+            r#"{"error":"paused","detail":"the back office has paused syncing for this desk"}"#
+                .to_string(),
+        )),
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, _db, handle) = paused_till(&url).await;
+
+    let status = handle.status();
+    assert!(status.paused_by_office, "the till should know it has been paused");
+    assert!(
+        status.last_error.is_none(),
+        "being paused is not a fault, got {:?}",
+        status.last_error
+    );
+    assert!(!status.token_rejected, "and it is not a credential problem either");
+    assert_eq!(
+        status.consecutive_failures, 0,
+        "counting it as a failure would back the worker off to five-minute retries"
+    );
+}
+
+/// Stands up a till against a server that answers 423 to everything, and waits for it to
+/// have tried.
+async fn paused_till(url: &str) -> (tempfile::TempDir, Arc<Mutex<Db>>, SyncHandle) {
+    let (dir, db, handle) = till(url);
+    let saw = until(|| handle.status().paused_by_office).await;
+    assert!(saw, "the worker should have reached the server");
+    (dir, db, handle)
+}
+
+#[tokio::test]
+async fn a_paused_till_keeps_its_queue_and_sends_it_when_the_pause_lifts() {
+    // The promise the screen makes: billing is unaffected and everything waiting goes
+    // when the office turns it back on. Both halves are checked here, because a pause
+    // that quietly dropped the queue would look identical until somebody went looking
+    // for a missing invoice.
+    let script: Shared = Arc::new(Mutex::new(Script {
+        everything: Some((423, r#"{"error":"paused"}"#.to_string())),
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, handle) = paused_till(&url).await;
+
+    // A sale made while paused.
+    db.lock()
+        .unwrap()
+        .create_customer(&realinvoice_core::NewCustomer {
+            name: "Billed While Paused".into(),
+            mobile: "9840099999".into(),
+            gstin: None,
+            place_of_supply: "TN".into(),
+            price_list_id: None,
+            credit_limit: None,
+        })
+        .expect("billing is unaffected by a pause");
+
+    let queued = db.lock().unwrap().pending_sync_count().unwrap();
+    assert!(queued > 0, "the row is waiting, not lost");
+
+    // The office turns it back on.
+    {
+        let mut s = script.lock().unwrap();
+        s.everything = None;
+        s.pull_replies = vec![(200, r#"{"rows":[],"cursor":0,"more":false}"#.to_string())];
+    }
+    handle.sync_now();
+
+    let cleared = until(|| db.lock().unwrap().pending_sync_count().unwrap_or(1) == 0).await;
+    assert!(cleared, "the queue should go the moment the pause lifts");
+    assert!(!handle.status().paused_by_office, "and the screen should stop saying paused");
 }

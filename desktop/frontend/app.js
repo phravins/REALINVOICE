@@ -5691,6 +5691,15 @@
       tone = "bad";
       text = "Sync disabled — invalid token";
       title = view.last_error || "The back office rejected this till's token";
+    } else if (view.paused_by_office) {
+      // Checked before anything that could read as a fault. Nothing is wrong here: the
+      // back office answered, the credential is fine, and it asked this till to stop for
+      // now. Red would send somebody looking for a problem that does not exist.
+      tone = "warn";
+      text = "Paused by the back office";
+      title =
+        "The back office has paused syncing for this till. It keeps billing, and " +
+        "everything waiting goes as soon as somebody turns it back on there.";
     } else if (view.configured && !view.token_set) {
       tone = "idle";
       text = "Not registered";
@@ -5777,6 +5786,8 @@
     var state;
     if (view.token_rejected) {
       state = "Sync disabled — invalid token";
+    } else if (view.paused_by_office) {
+      state = "Paused by the back office";
     } else if (!view.configured) {
       state = "Not linked — no address set";
     } else if (!view.token_set) {
@@ -5823,6 +5834,13 @@
       rows.push([
         "Waiting for related records",
         view.pull_deferred + " record(s) — they will arrive on the next sync",
+      ]);
+    }
+    if (view.paused_by_office) {
+      rows.push([
+        "Paused",
+        "The back office has stopped this till sending for now. Billing is unaffected, " +
+          "and everything waiting goes when it is turned back on there.",
       ]);
     }
     if (view.last_collision) {

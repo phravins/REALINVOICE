@@ -116,6 +116,13 @@ pub struct SyncStatus {
     /// table this node does not sync. Worth showing, because it means the two ends
     /// disagree about something.
     pub pull_refused: u32,
+    /// True once the back office has answered 423: it has asked this till to stop
+    /// sending for a while.
+    ///
+    /// Not an error and not a credential problem, so it is neither. The till keeps
+    /// billing, the queue keeps filling, and everything goes the moment the office turns
+    /// it back on — which is why this says so plainly instead of showing a fault.
+    pub paused_by_office: bool,
     /// Whether the worker is syncing on its own schedule, or only when asked.
     ///
     /// Shown rather than assumed: a till that is deliberately on manual looks exactly
@@ -166,6 +173,7 @@ impl SyncStatus {
             last_pulled: 0,
             pull_deferred: 0,
             pull_refused: 0,
+            paused_by_office: false,
             auto: true,
             last_collision: None,
             endpoint: config.endpoint.clone(),
@@ -955,6 +963,7 @@ mod worker {
                 // Then the other direction, in the same cycle. Pulling only after a
                 // successful push keeps the ordering a shop would expect: what this till
                 // did is on the server before it starts taking what everyone else did.
+                set(handle, |s| s.paused_by_office = false);
                 pull(db, config, client, handle, &endpoint, &token).await;
                 Outcome::Sent
             }
@@ -973,6 +982,21 @@ mod worker {
                     s.consecutive_failures = s.consecutive_failures.saturating_add(1);
                 });
                 Outcome::Rejected
+            }
+            Ok(response) if response.status() == reqwest::StatusCode::LOCKED => {
+                // The office has paused this till. Deliberately not treated as a failure:
+                // nothing is wrong with the credential, the network or the data, and
+                // counting it as one would back the worker off to five-minute retries and
+                // light the badge as though something had broken.
+                //
+                // The queue is left exactly as it is. It goes when the office turns this
+                // back on, which the next poll finds on its own.
+                set(handle, |s| {
+                    s.paused_by_office = true;
+                    s.last_error = None;
+                    s.consecutive_failures = 0;
+                });
+                Outcome::Idle
             }
             Ok(response) => {
                 // Any other non-2xx leaves the batch queued. Nothing is marked, so the

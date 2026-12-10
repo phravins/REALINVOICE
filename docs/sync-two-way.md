@@ -182,6 +182,42 @@ Three rules both runtimes must implement the same way:
 Changing a tag does not renumber anything: it closes the old series and starts a new count
 at 0001. Legal, but deliberate, so the screen says so before doing it.
 
+## Automatic, or only when asked
+
+A till syncs on its own by default. It can be told to sync only when somebody presses
+Sync Now (`sync.auto`), which the worker re-reads on every pass rather than capturing at
+startup — the screen can change it while the worker is parked, and a cached answer would
+keep it polling through the change, or keep it parked after it was switched back on.
+
+The subtlety is **why** the worker woke. A timer already running when somebody switches
+to manual must not fire one last sync; a person pressing the button always gets one. The
+two reasons are kept apart rather than collapsed into "something happened".
+
+## Paused by the back office
+
+The office can stop a desk syncing **without touching its credentials**. That is a
+different thing from revoking, which is a security action: the token stops working and
+the desk has to be rotated and re-registered. Pausing is "stop sending for now" and is
+reversible with one switch.
+
+| Answer | Means | The desk should |
+| --- | --- | --- |
+| `401 unauthorized` | the credential will not work | stop, and ask for a new token |
+| `423 paused` | the office has paused this desk | wait, and keep its queue |
+| `429 rate_limited` | too many requests | back off and retry |
+
+The server check sits at the **end** of the auth chain, after HTTPS, the token, the rate
+limit and the signature: a paused desk is a desk in good standing that has been asked to
+stop, so pausing must never become a way around any of those.
+
+On the desk, a 423 is neither a failure nor a credential problem and is counted as
+neither — counting it as a failure would back the worker off to five-minute retries and
+light the badge as though something had broken. The queue is left exactly as it is, the
+till keeps billing, and everything goes on the first poll after the pause lifts.
+
+Paused and revoked are **independent**. A desk can be both, and resuming lifts the pause
+and nothing else.
+
 ## Columns only one row may hold
 
 `price_lists.is_default` has a partial unique index: at most one row may have it set. Two
@@ -343,16 +379,12 @@ waiting for the next tick.
 
 ## Still to do
 
-- **Node identity is a hardcoded constant.** `NODE_NAME` is `"POS-01"` on every desktop
-  install, so two tills claim the same id. That breaks the `Stamp` tie-break, which is
-  only a total order because node ids are unique: two tills editing one customer in the
-  same millisecond tie, both keep their own version, and neither ever wins. The series tag
-  is configured per node; the node id still is not.
 - **Ten thousand invoices in one year from one tagged node** would produce a
   seventeen-character number, one past what Rule 46(b) allows. Asserted as a known edge in
   `numbering.rs` rather than handled.
 - **Retention.** `deletes` and `sync_applied` grow without bound. Both are small per row,
   but neither is ever pruned.
-- **The server half.** `/pull` does not exist on the Phoenix side yet, so nothing has been
-  exercised against a real back office — only against a test server that answers the same
-  shape.
+- **Nothing has run against the real back office.** The Phoenix side implements this
+  protocol (`POST /api/sync/v2` and `/v2/pull`, which answer `{rows, cursor, more}`), and
+  both ends have been tested — but only separately, each against the other's described
+  shape. The two have never been pointed at each other.
