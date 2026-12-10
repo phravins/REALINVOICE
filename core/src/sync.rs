@@ -60,6 +60,19 @@ pub const MAX_BACKOFF_SECONDS: u64 = 300;
 pub const ENDPOINT_KEY: &str = "sync.endpoint";
 pub const TOKEN_KEY: &str = "sync.token";
 
+/// Whether the worker syncs on its own schedule. `"0"` means only when asked.
+///
+/// A setting rather than a field on `SyncConfig`, and re-read on every pass, because the
+/// Sync screen can change it while the worker is parked — and a worker that cached it
+/// would go on sleeping through a change meant to wake it.
+pub const AUTO_KEY: &str = "sync.auto";
+
+/// Reads the auto-sync setting. Absent means on: a till that has never been told
+/// otherwise should keep itself up to date.
+pub fn auto_enabled(db: &Db) -> bool {
+    !matches!(db.get_setting(AUTO_KEY).ok().flatten().as_deref(), Some("0"))
+}
+
 /// How the worker is configured.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncConfig {
@@ -103,6 +116,18 @@ pub struct SyncStatus {
     /// table this node does not sync. Worth showing, because it means the two ends
     /// disagree about something.
     pub pull_refused: u32,
+    /// True once the back office has answered 423: it has asked this till to stop
+    /// sending for a while.
+    ///
+    /// Not an error and not a credential problem, so it is neither. The till keeps
+    /// billing, the queue keeps filling, and everything goes the moment the office turns
+    /// it back on — which is why this says so plainly instead of showing a fault.
+    pub paused_by_office: bool,
+    /// Whether the worker is syncing on its own schedule, or only when asked.
+    ///
+    /// Shown rather than assumed: a till that is deliberately on manual looks exactly
+    /// like a till that is silently broken, and the difference matters at the counter.
+    pub auto: bool,
     /// The last natural-key clash, in the words the Sync screen should show.
     ///
     /// Kept as a message and not just a count because this is the one outcome a person
@@ -148,6 +173,8 @@ impl SyncStatus {
             last_pulled: 0,
             pull_deferred: 0,
             pull_refused: 0,
+            paused_by_office: false,
+            auto: true,
             last_collision: None,
             endpoint: config.endpoint.clone(),
             node_id: config.node_id.clone(),
@@ -680,12 +707,32 @@ impl SyncHandle {
         self.wake.notify_one();
     }
 
+    /// Wakes the worker without otherwise changing its mind.
+    ///
+    /// Separate from `sync_now` because that one also clears a rejected token — it is a
+    /// person saying "try again". Turning auto-sync back on is a person saying "carry
+    /// on", which should not quietly re-arm a credential the back office refused.
+    #[cfg(feature = "sync")]
+    pub fn wake(&self) {
+        self.wake.notify_one();
+    }
+
     /// Replaces the endpoint the status reports, after it is changed on the Sync screen.
     /// The worker re-reads the stored value at the top of each attempt.
     pub fn set_endpoint(&self, endpoint: &str) {
         let mut status = self.status.lock().unwrap_or_else(|p| p.into_inner());
         status.endpoint = endpoint.to_string();
         status.configured = !endpoint.trim().is_empty();
+    }
+
+    /// Records that this node has been renamed, so the screen stops showing the old name.
+    ///
+    /// The worker itself reads the name from the database on each write, through the
+    /// stamp trigger, so there is nothing to restart — this only keeps the status honest
+    /// between now and the next launch.
+    pub fn node_renamed(&self, node_id: &str) {
+        let mut status = self.status.lock().unwrap_or_else(|p| p.into_inner());
+        status.node_id = node_id.to_string();
     }
 
     /// Records that a new token has been stored, and lifts a rejection.
@@ -746,13 +793,46 @@ mod worker {
         let mut failures: u32 = 0;
 
         loop {
+            // Re-read every pass. The screen can turn this off while the worker is
+            // mid-wait, and a cached answer would keep it polling for another cycle —
+            // or, worse, keep it parked after it was turned back on.
+            let auto = {
+                let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                auto_enabled(&db)
+            };
             let wait = backoff_for(failures, config.poll_interval, config.max_backoff);
-            set(&handle, |s| s.retry_in_seconds = wait.as_secs());
+            set(&handle, |s| {
+                s.auto = auto;
+                // Nothing is scheduled on manual, so reporting a countdown would be a
+                // promise the worker is not keeping.
+                s.retry_in_seconds = if auto { wait.as_secs() } else { 0 };
+            });
 
-            // Either the timer or the Sync Now button, whichever comes first.
-            tokio::select! {
-                _ = tokio::time::sleep(wait) => {}
-                _ = handle.wake.notified() => {}
+            // WHY the worker woke decides whether it may sync, so the two reasons are
+            // kept apart rather than collapsed into "something happened".
+            let asked = if auto {
+                // Either the timer or the Sync Now button, whichever comes first.
+                tokio::select! {
+                    _ = tokio::time::sleep(wait) => false,
+                    _ = handle.wake.notified() => true,
+                }
+            } else {
+                // No timer at all. Not a very long one — a till on manual that quietly
+                // synced anyway, half an hour later, would be the worst of both.
+                handle.wake.notified().await;
+                true
+            };
+
+            // A timer that was already running when auto was switched off must not fire
+            // one last sync; a person pressing the button always gets one.
+            if !asked {
+                let still_auto = {
+                    let db = db.lock().unwrap_or_else(|p| p.into_inner());
+                    auto_enabled(&db)
+                };
+                if !still_auto {
+                    continue;
+                }
             }
 
             // A rejected token is not a transient failure, so the worker does not keep
@@ -883,6 +963,7 @@ mod worker {
                 // Then the other direction, in the same cycle. Pulling only after a
                 // successful push keeps the ordering a shop would expect: what this till
                 // did is on the server before it starts taking what everyone else did.
+                set(handle, |s| s.paused_by_office = false);
                 pull(db, config, client, handle, &endpoint, &token).await;
                 Outcome::Sent
             }
@@ -901,6 +982,21 @@ mod worker {
                     s.consecutive_failures = s.consecutive_failures.saturating_add(1);
                 });
                 Outcome::Rejected
+            }
+            Ok(response) if response.status() == reqwest::StatusCode::LOCKED => {
+                // The office has paused this till. Deliberately not treated as a failure:
+                // nothing is wrong with the credential, the network or the data, and
+                // counting it as one would back the worker off to five-minute retries and
+                // light the badge as though something had broken.
+                //
+                // The queue is left exactly as it is. It goes when the office turns this
+                // back on, which the next poll finds on its own.
+                set(handle, |s| {
+                    s.paused_by_office = true;
+                    s.last_error = None;
+                    s.consecutive_failures = 0;
+                });
+                Outcome::Idle
             }
             Ok(response) => {
                 // Any other non-2xx leaves the batch queued. Nothing is marked, so the

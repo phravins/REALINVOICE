@@ -116,6 +116,81 @@ impl Db {
             .optional()?)
     }
 
+    /// What this node calls itself when it stamps a row.
+    ///
+    /// Empty until `ensure_node_id` has run, which is a state no running app should be
+    /// in: an empty origin loses every tie-break, so two nodes writing in the same
+    /// millisecond would both keep their own version and stay diverged.
+    pub fn node_id(&self) -> Result<String> {
+        Ok(self.get_setting(NODE_ID_KEY)?.unwrap_or_default())
+    }
+
+    /// Names this node, returning the name as it was stored.
+    ///
+    /// Changing it does not rewrite rows already stamped — those were written by the
+    /// identity that wrote them, and that is the honest record. It only decides what the
+    /// next write is stamped with.
+    pub fn set_node_id(&mut self, id: &str) -> Result<String> {
+        let id = check_node_id(id)?;
+        self.set_setting(NODE_ID_KEY, &id)?;
+        Ok(id)
+    }
+
+    /// Gives this node a name if it has none, and returns the name either way.
+    ///
+    /// Generated rather than asked for, because the alternative is what shipped: a
+    /// constant compiled into the app, identical on every install. Two tills with one
+    /// name break the ordering that decides whose edit wins — `Stamp` is only a *total*
+    /// order because node ids are unique, and two writes in the same millisecond from
+    /// two nodes called the same thing compare equal, so each keeps its own version and
+    /// neither ever wins.
+    ///
+    /// The suffix is random rather than derived from the machine. Hardware identifiers
+    /// move — a disk is replaced, a VM is cloned — and a node's identity must not.
+    pub fn ensure_node_id(&mut self, prefix: &str) -> Result<String> {
+        let existing = self.node_id()?;
+        if !existing.is_empty() {
+            return Ok(existing);
+        }
+        let prefix = check_node_id(prefix).unwrap_or_else(|_| "NODE".to_string());
+        let suffix: String = {
+            use rand::Rng;
+            let mut rng = rand::rng();
+            (0..6)
+                .map(|_| {
+                    // No vowels and no 0/1/I/O: this gets read down a phone line and
+                    // typed back in by somebody in a shop.
+                    const ALPHABET: &[u8] = b"23456789BCDFGHJKLMNPQRSTVWXYZ";
+                    ALPHABET[rng.random_range(0..ALPHABET.len())] as char
+                })
+                .collect()
+        };
+        let id = format!("{prefix}-{suffix}");
+        self.set_setting(NODE_ID_KEY, &id)?;
+        Ok(id)
+    }
+
+    /// This node's series tag, or empty where it has not been given one.
+    ///
+    /// Empty is not a missing answer: it is the untagged series, which is the series
+    /// every shop running today is already billing from.
+    pub fn series_tag(&self) -> Result<String> {
+        Ok(self.get_setting(SERIES_TAG_KEY)?.unwrap_or_default())
+    }
+
+    /// Gives this node its own series, returning the tag as it was stored.
+    ///
+    /// Changing it does NOT renumber anything, and must not: a number that has been
+    /// printed, handed over and filed is a fact. What it does is start a fresh series
+    /// from 0001 under the new tag, leaving the old series closed behind it. GST allows
+    /// multiple series, so that is legal — but it is also the kind of thing somebody
+    /// should mean to do, which is why the screen that offers it says so.
+    pub fn set_series_tag(&mut self, tag: &str) -> Result<String> {
+        let tag = crate::numbering::check_series_tag(tag)?;
+        self.set_setting(SERIES_TAG_KEY, &tag)?;
+        Ok(tag)
+    }
+
     /// Writes a local preference, replacing any previous value.
     pub fn set_setting(&mut self, key: &str, value: &str) -> Result<()> {
         if key.trim().is_empty() {
@@ -1360,7 +1435,8 @@ impl Db {
         created_by_user_id: Option<i64>,
     ) -> Result<Invoice> {
         let fy = financial_year(date);
-        let invoice_no = next_invoice_no(fy, highest_invoice_no(tx, fy)?.as_deref())?;
+        let tag = series_tag_of(tx)?;
+        let invoice_no = next_invoice_no(&tag, fy, highest_invoice_no(tx, &tag, fy)?.as_deref())?;
 
         // Stamped here rather than left to the column default, which is UTC: `date` is
         // the counter's local day, and a time from a different clock beside it misleads.
@@ -1898,7 +1974,9 @@ impl Db {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let fy = financial_year(date);
-        let credit_note_no = next_credit_note_no(fy, highest_credit_note_no(&tx, fy)?.as_deref())?;
+        let tag = series_tag_of(&tx)?;
+        let credit_note_no =
+            next_credit_note_no(&tag, fy, highest_credit_note_no(&tx, &tag, fy)?.as_deref())?;
         let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
         tx.execute(
@@ -2557,7 +2635,8 @@ impl Db {
 
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let fy = financial_year(date);
-        let quote_no = next_quote_no(fy, highest_quote_no(&tx, fy)?.as_deref())?;
+        let tag = series_tag_of(&tx)?;
+        let quote_no = next_quote_no(&tag, fy, highest_quote_no(&tx, &tag, fy)?.as_deref())?;
         let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
         tx.execute(
@@ -5089,12 +5168,12 @@ const INTER_STATE_PLACEHOLDER: &str = "__INTER_STATE__";
 
 /// Highest credit note number issued in a financial year, or `None` for a fresh year.
 /// Lexical MAX works for the same reason it does for invoices: fixed prefix, zero-padded.
-fn highest_credit_note_no(conn: &Connection, fy: i32) -> Result<Option<String>> {
-    let prefix = format!("{}-{fy}-%", crate::numbering::CREDIT_NOTE_PREFIX);
+fn highest_credit_note_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
+    let pattern = crate::numbering::series_like(crate::numbering::CREDIT_NOTE_PREFIX, tag, fy);
     Ok(conn
         .query_row(
             "SELECT MAX(credit_note_no) FROM credit_notes WHERE credit_note_no LIKE ?1",
-            [prefix],
+            [pattern],
             |row| row.get::<_, Option<String>>(0),
         )
         .optional()?
@@ -5123,11 +5202,11 @@ fn credit_note_from_row(row: &Row<'_>) -> rusqlite::Result<CreditNote> {
 /// Lexical MAX works because the numbers are fixed-prefix and zero-padded. Takes a
 /// connection rather than `&self` so it can be called from inside the transaction that
 /// will insert the number it hands back.
-fn highest_invoice_no(conn: &Connection, fy: i32) -> Result<Option<String>> {
-    let prefix = format!("RI-{fy}-%");
+fn highest_invoice_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
+    let pattern = crate::numbering::series_like(crate::numbering::INVOICE_PREFIX, tag, fy);
     Ok(conn.query_row(
         "SELECT MAX(invoice_no) FROM invoices WHERE invoice_no LIKE ?1",
-        [prefix],
+        [pattern],
         |row| row.get::<_, Option<String>>(0),
     )?)
 }
@@ -5236,6 +5315,58 @@ fn json_to_sql(value: &serde_json::Value) -> rusqlite::types::Value {
         serde_json::Value::String(s) => Value::Text(s.clone()),
         other => Value::Text(other.to_string()),
     }
+}
+
+/// The settings key holding this node's series tag.
+const SERIES_TAG_KEY: &str = "series_tag";
+
+/// The settings key holding this node's name. Read by the `sync_queue_stamp` trigger as
+/// well as by Rust, so the spelling is load-bearing in two places.
+const NODE_ID_KEY: &str = "node_id";
+
+/// The longest a node id may be. Long enough for a shop's own naming, short enough to
+/// read off a screen and repeat.
+const MAX_NODE_ID: usize = 32;
+
+/// Checks a node id, returning it in the form it will be stored in.
+///
+/// Upper case and hyphen-separated, because this is read aloud and typed back in. The
+/// charset excludes anything that would make a stamp ambiguous when it is compared as a
+/// string — the tie-break is a plain ordering over these, so whitespace at an end would
+/// make two names that look identical order differently.
+fn check_node_id(id: &str) -> Result<String> {
+    let id = id.trim().to_ascii_uppercase();
+    if id.is_empty() {
+        return Err(CoreError::Invalid(
+            "this node needs a name \u{2014} an unnamed node loses every tie when two tills edit \
+             the same record at once"
+                .into(),
+        ));
+    }
+    if id.chars().count() > MAX_NODE_ID {
+        return Err(CoreError::Invalid(format!(
+            "a node name can be at most {MAX_NODE_ID} characters"
+        )));
+    }
+    if !id.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-') {
+        return Err(CoreError::Invalid(
+            "a node name can only use letters, digits and hyphens".into(),
+        ));
+    }
+    Ok(id)
+}
+
+/// This node's series tag, read off the transaction that is about to issue a number.
+///
+/// Read here rather than passed in for the same reason as `node_of`: the callers hold a
+/// transaction borrowed from `self.conn`, which rules out calling the accessor. Reading
+/// it inside the transaction that allocates the number also means the tag cannot change
+/// between the two.
+fn series_tag_of(conn: &Connection) -> Result<String> {
+    Ok(conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [SERIES_TAG_KEY], |r| r.get(0))
+        .optional()?
+        .unwrap_or_default())
 }
 
 /// The node id, read off the transaction.
@@ -5648,10 +5779,10 @@ fn parse_date(raw: Option<&str>) -> Result<Option<NaiveDate>> {
     }
 }
 
-fn highest_quote_no(conn: &Connection, fy: i32) -> Result<Option<String>> {
-    let prefix = format!("{}-{fy}-%", crate::numbering::QUOTE_PREFIX);
+fn highest_quote_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
+    let pattern = crate::numbering::series_like(crate::numbering::QUOTE_PREFIX, tag, fy);
     Ok(conn
-        .query_row("SELECT MAX(quote_no) FROM quotations WHERE quote_no LIKE ?1", [prefix], |row| {
+        .query_row("SELECT MAX(quote_no) FROM quotations WHERE quote_no LIKE ?1", [pattern], |row| {
             row.get::<_, Option<String>>(0)
         })
         .optional()?

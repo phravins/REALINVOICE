@@ -53,6 +53,8 @@ pub use gst::{
     PricedLine, TaxSplit, TaxableLine, DEFAULT_HOME_STATE,
 };
 pub use models::*;
-pub use numbering::{financial_year, format_invoice_no, next_invoice_no};
+pub use numbering::{
+    check_series_tag, financial_year, format_invoice_no, next_invoice_no, MAX_SERIES_TAG,
+};
 pub use report_csv::{gst_summary_csv, sales_register_csv, top_items_csv};
 pub use sync::{SyncBatch, SyncConfig, SyncEnvelopeRow, SyncHandle, SyncStatus};
