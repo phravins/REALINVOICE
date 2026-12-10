@@ -116,6 +116,27 @@ impl Db {
             .optional()?)
     }
 
+    /// This node's series tag, or empty where it has not been given one.
+    ///
+    /// Empty is not a missing answer: it is the untagged series, which is the series
+    /// every shop running today is already billing from.
+    pub fn series_tag(&self) -> Result<String> {
+        Ok(self.get_setting(SERIES_TAG_KEY)?.unwrap_or_default())
+    }
+
+    /// Gives this node its own series, returning the tag as it was stored.
+    ///
+    /// Changing it does NOT renumber anything, and must not: a number that has been
+    /// printed, handed over and filed is a fact. What it does is start a fresh series
+    /// from 0001 under the new tag, leaving the old series closed behind it. GST allows
+    /// multiple series, so that is legal — but it is also the kind of thing somebody
+    /// should mean to do, which is why the screen that offers it says so.
+    pub fn set_series_tag(&mut self, tag: &str) -> Result<String> {
+        let tag = crate::numbering::check_series_tag(tag)?;
+        self.set_setting(SERIES_TAG_KEY, &tag)?;
+        Ok(tag)
+    }
+
     /// Writes a local preference, replacing any previous value.
     pub fn set_setting(&mut self, key: &str, value: &str) -> Result<()> {
         if key.trim().is_empty() {
@@ -1360,7 +1381,8 @@ impl Db {
         created_by_user_id: Option<i64>,
     ) -> Result<Invoice> {
         let fy = financial_year(date);
-        let invoice_no = next_invoice_no(fy, highest_invoice_no(tx, fy)?.as_deref())?;
+        let tag = series_tag_of(tx)?;
+        let invoice_no = next_invoice_no(&tag, fy, highest_invoice_no(tx, &tag, fy)?.as_deref())?;
 
         // Stamped here rather than left to the column default, which is UTC: `date` is
         // the counter's local day, and a time from a different clock beside it misleads.
@@ -1898,7 +1920,9 @@ impl Db {
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
 
         let fy = financial_year(date);
-        let credit_note_no = next_credit_note_no(fy, highest_credit_note_no(&tx, fy)?.as_deref())?;
+        let tag = series_tag_of(&tx)?;
+        let credit_note_no =
+            next_credit_note_no(&tag, fy, highest_credit_note_no(&tx, &tag, fy)?.as_deref())?;
         let created_at = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
         tx.execute(
@@ -2557,7 +2581,8 @@ impl Db {
 
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let fy = financial_year(date);
-        let quote_no = next_quote_no(fy, highest_quote_no(&tx, fy)?.as_deref())?;
+        let tag = series_tag_of(&tx)?;
+        let quote_no = next_quote_no(&tag, fy, highest_quote_no(&tx, &tag, fy)?.as_deref())?;
         let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
 
         tx.execute(
@@ -5089,12 +5114,12 @@ const INTER_STATE_PLACEHOLDER: &str = "__INTER_STATE__";
 
 /// Highest credit note number issued in a financial year, or `None` for a fresh year.
 /// Lexical MAX works for the same reason it does for invoices: fixed prefix, zero-padded.
-fn highest_credit_note_no(conn: &Connection, fy: i32) -> Result<Option<String>> {
-    let prefix = format!("{}-{fy}-%", crate::numbering::CREDIT_NOTE_PREFIX);
+fn highest_credit_note_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
+    let pattern = crate::numbering::series_like(crate::numbering::CREDIT_NOTE_PREFIX, tag, fy);
     Ok(conn
         .query_row(
             "SELECT MAX(credit_note_no) FROM credit_notes WHERE credit_note_no LIKE ?1",
-            [prefix],
+            [pattern],
             |row| row.get::<_, Option<String>>(0),
         )
         .optional()?
@@ -5123,11 +5148,11 @@ fn credit_note_from_row(row: &Row<'_>) -> rusqlite::Result<CreditNote> {
 /// Lexical MAX works because the numbers are fixed-prefix and zero-padded. Takes a
 /// connection rather than `&self` so it can be called from inside the transaction that
 /// will insert the number it hands back.
-fn highest_invoice_no(conn: &Connection, fy: i32) -> Result<Option<String>> {
-    let prefix = format!("RI-{fy}-%");
+fn highest_invoice_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
+    let pattern = crate::numbering::series_like(crate::numbering::INVOICE_PREFIX, tag, fy);
     Ok(conn.query_row(
         "SELECT MAX(invoice_no) FROM invoices WHERE invoice_no LIKE ?1",
-        [prefix],
+        [pattern],
         |row| row.get::<_, Option<String>>(0),
     )?)
 }
@@ -5236,6 +5261,22 @@ fn json_to_sql(value: &serde_json::Value) -> rusqlite::types::Value {
         serde_json::Value::String(s) => Value::Text(s.clone()),
         other => Value::Text(other.to_string()),
     }
+}
+
+/// The settings key holding this node's series tag.
+const SERIES_TAG_KEY: &str = "series_tag";
+
+/// This node's series tag, read off the transaction that is about to issue a number.
+///
+/// Read here rather than passed in for the same reason as `node_of`: the callers hold a
+/// transaction borrowed from `self.conn`, which rules out calling the accessor. Reading
+/// it inside the transaction that allocates the number also means the tag cannot change
+/// between the two.
+fn series_tag_of(conn: &Connection) -> Result<String> {
+    Ok(conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [SERIES_TAG_KEY], |r| r.get(0))
+        .optional()?
+        .unwrap_or_default())
 }
 
 /// The node id, read off the transaction.
@@ -5648,10 +5689,10 @@ fn parse_date(raw: Option<&str>) -> Result<Option<NaiveDate>> {
     }
 }
 
-fn highest_quote_no(conn: &Connection, fy: i32) -> Result<Option<String>> {
-    let prefix = format!("{}-{fy}-%", crate::numbering::QUOTE_PREFIX);
+fn highest_quote_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
+    let pattern = crate::numbering::series_like(crate::numbering::QUOTE_PREFIX, tag, fy);
     Ok(conn
-        .query_row("SELECT MAX(quote_no) FROM quotations WHERE quote_no LIKE ?1", [prefix], |row| {
+        .query_row("SELECT MAX(quote_no) FROM quotations WHERE quote_no LIKE ?1", [pattern], |row| {
             row.get::<_, Option<String>>(0)
         })
         .optional()?

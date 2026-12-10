@@ -1442,3 +1442,192 @@ fn clearing_the_demo_data_clears_it_on_the_other_node_too() {
         "a clear on one node has to clear the other, or the samples come back"
     );
 }
+
+/* ====================================================== two nodes, two series
+ *
+ * Every node counts from the highest number in its own database, so two nodes that have
+ * never spoken both issue RI-2026-0001 — and go on agreeing forever, because the second
+ * node's bills are refused as a collision and so never reach the first to push its
+ * counter along. A shop with a till and a back office could not bill from both.
+ *
+ * A series tag is what separates them. These are the tests that say so.
+ */
+
+#[test]
+fn two_tagged_nodes_can_both_bill_without_colliding() {
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+    web.db().set_series_tag("W").unwrap();
+    till.db().set_series_tag("T").unwrap();
+
+    let bill = |node: &Node, mobile: &str, code: &str| {
+        let mut db = node.db();
+        let c = db.create_customer(&new_customer("Somebody", mobile)).unwrap();
+        let i = db.upsert_item(&new_item(code, 100.0)).unwrap();
+        db.create_invoice(&NewInvoice {
+            customer_id: c.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: i.id,
+                qty: 1.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .expect("bill it")
+    };
+
+    let theirs = bill(&web, "9840011111", "WEB-ITEM");
+    let ours = bill(&till, "9840022222", "TILL-ITEM");
+    assert_ne!(theirs.invoice_no, ours.invoice_no, "two series, two numbers");
+    assert!(theirs.invoice_no.starts_with("RI-W-"), "{}", theirs.invoice_no);
+    assert!(ours.invoice_no.starts_with("RI-T-"), "{}", ours.invoice_no);
+
+    // The web's bill lands on the till instead of being refused — which is the whole
+    // point, and is exactly what failed before tags existed.
+    let applied = till.apply_all(&page(&web));
+    let stuck: Vec<_> = applied
+        .iter()
+        .filter(|a| matches!(a.decision, Decision::Collision(_) | Decision::Deferred(_)))
+        .collect();
+    assert!(stuck.is_empty(), "nothing should be refused: {stuck:?}");
+
+    // Both bills are now on the till, under their own numbers.
+    let numbers: Vec<String> = rusqlite::Connection::open(&till.path)
+        .unwrap()
+        .prepare("SELECT invoice_no FROM invoices ORDER BY invoice_no")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(numbers, vec![ours.invoice_no.clone(), theirs.invoice_no.clone()]);
+}
+
+#[test]
+fn a_node_keeps_counting_its_own_series_and_not_the_other_nodes() {
+    // The subtler half. Once the web's bills are sitting in the till's database, the
+    // till's next number must still come from the till's own series: a counter that read
+    // "the highest invoice number here" would jump to whatever the web had reached, and
+    // the two would walk over each other from then on.
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+    web.db().set_series_tag("W").unwrap();
+    till.db().set_series_tag("T").unwrap();
+
+    let customer = till.db().create_customer(&new_customer("Local", "9840033333")).unwrap();
+    let item = till.db().upsert_item(&new_item("LOCAL-1", 50.0)).unwrap();
+    let line = || NewInvoiceLine {
+        item_id: item.id,
+        qty: 1.0,
+        rate: None,
+        tax_rate: None,
+        discount_type: Default::default(),
+        discount_value: 0.0,
+    };
+    let first = till
+        .db()
+        .create_invoice(&NewInvoice {
+            customer_id: customer.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![line()],
+        })
+        .unwrap();
+    assert_eq!(first.invoice_no, format!("RI-T-{}-0001", year_of(&first.invoice_no)));
+
+    // The web races ahead in its own series, and all of it arrives.
+    let wc = web.db().create_customer(&new_customer("Local", "9840033333")).unwrap();
+    let wi = web.db().upsert_item(&new_item("LOCAL-1", 50.0)).unwrap();
+    for _ in 0..5 {
+        web.db()
+            .create_invoice(&NewInvoice {
+                customer_id: wc.id,
+                date: None,
+                payment_type: "cash".into(),
+                invoice_discount_type: Default::default(),
+                invoice_discount_value: 0.0,
+                created_by_user_id: None,
+                lines: vec![NewInvoiceLine {
+                    item_id: wi.id,
+                    qty: 1.0,
+                    rate: None,
+                    tax_rate: None,
+                    discount_type: Default::default(),
+                    discount_value: 0.0,
+                }],
+            })
+            .unwrap();
+    }
+    till.apply_all(&page(&web));
+
+    // The till's next bill is 0002 in ITS series, not 0006.
+    let second = till
+        .db()
+        .create_invoice(&NewInvoice {
+            customer_id: customer.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![line()],
+        })
+        .unwrap();
+    assert!(
+        second.invoice_no.ends_with("-0002"),
+        "the till must continue its own series, got {}",
+        second.invoice_no
+    );
+    assert!(second.invoice_no.starts_with("RI-T-"), "{}", second.invoice_no);
+}
+
+/// The financial year out of a number, so a test does not have to know today's date.
+///
+/// Counted from the right, because that is the one position the year holds in both
+/// shapes: `RI-2026-0001` and `RI-T-2026-0001` differ at the front and agree at the back.
+fn year_of(number: &str) -> String {
+    number.rsplit('-').nth(1).unwrap_or_default().to_string()
+}
+
+#[test]
+fn an_untagged_node_numbers_exactly_as_it_did_before_tags_existed() {
+    // A shop running today has no tag and must see no change at all: its numbers are on
+    // printed invoices and in filed returns.
+    let shop = Node::new("SHOP");
+    let customer = shop.db().create_customer(&new_customer("Walk-in", "9840044444")).unwrap();
+    let item = shop.db().upsert_item(&new_item("THING-1", 10.0)).unwrap();
+
+    let bill = shop
+        .db()
+        .create_invoice(&NewInvoice {
+            customer_id: customer.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: item.id,
+                qty: 1.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .unwrap();
+
+    assert_eq!(bill.invoice_no, format!("RI-{}-0001", year_of(&bill.invoice_no)));
+    assert!(!bill.invoice_no.contains("--"), "no empty tag segment: {}", bill.invoice_no);
+    assert_eq!(bill.invoice_no.matches('-').count(), 2, "{}", bill.invoice_no);
+}

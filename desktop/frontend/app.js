@@ -759,6 +759,7 @@
       loadAnalytics();
     } else if (name === "sync") {
       refreshSync();
+      refreshSeries();
       status("Copies of what this till bills are sent to the back office.");
     } else if (name === "users") {
       showUserForm(false);
@@ -5894,6 +5895,78 @@
       });
   }
 
+  /* ----------------------------------------------------- this till's series */
+
+  /**
+   * Draws the series block from what core reports.
+   *
+   * The sample number comes from core rather than being assembled here, for the same
+   * reason no money is computed in JavaScript: there would then be two places that
+   * decide what an invoice number looks like, and the screen would eventually promise a
+   * shape the biller does not produce.
+   */
+  function renderSeries(view) {
+    if (!view) return;
+    var box = $("series-tag");
+    // Do not fight somebody mid-edit.
+    if (document.activeElement !== box) box.value = view.tag || "";
+    box.maxLength = view.max_length;
+    $("series-sample").textContent = view.sample;
+  }
+
+  function refreshSeries() {
+    if (!invoke) return;
+    invoke("series_tag").then(renderSeries).catch(function () {
+      // Silent: this is drawn as part of opening a screen, and a till that cannot read
+      // its own setting has a louder problem that the status rows above already report.
+    });
+  }
+
+  function saveSeries(event) {
+    if (event) event.preventDefault();
+    if (!invoke) return bridgeMissing("set_series_tag");
+
+    var button = $("series-save");
+    var wanted = $("series-tag").value.trim();
+    var current = ($("series-sample").textContent || "").trim();
+
+    // Changing a series does not renumber anything — it closes the old one and starts a
+    // new count at 0001. That is legal and it is also the kind of thing somebody should
+    // mean, so it is said plainly before it happens rather than explained afterwards.
+    if (current && current !== "—") {
+      var preview = wanted ? "RI-" + wanted.toUpperCase() + "-" : "RI-";
+      if (current.indexOf(preview) !== 0) {
+        var ok = window.confirm(
+          "Change this till's invoice series?\n\n" +
+          "Invoices already issued keep their numbers — nothing is renumbered. " +
+          "The new series starts again at 0001, and the old one is closed.\n\n" +
+          "Do this before the till starts billing, not in the middle of a year, " +
+          "unless you mean to run two series."
+        );
+        if (!ok) return;
+      }
+    }
+
+    button.disabled = true;
+    setMsg("series-msg", "Saving…", false);
+
+    invoke("set_series_tag", { tag: wanted })
+      .then(function (view) {
+        button.disabled = false;
+        renderSeries(view);
+        setMsg(
+          "series-msg",
+          view.tag ? "Saved. This till now bills " + view.sample + "." : "Cleared.",
+          false
+        );
+        status(view.tag ? "Invoice series set to " + view.tag + "." : "Invoice series cleared.");
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("series-msg", errText(err), true);
+      });
+  }
+
   function saveToken(event) {
     if (event) event.preventDefault();
     if (!invoke) return bridgeMissing("set_sync_token");
@@ -5926,6 +5999,7 @@
   $("token-form").addEventListener("submit", saveToken);
   $("sync-now").addEventListener("click", syncNow);
   $("endpoint-form").addEventListener("submit", saveEndpoint);
+  $("series-form").addEventListener("submit", saveSeries);
   // The badge is a shortcut to the page that explains it.
   $("conn-badge").addEventListener("click", function () {
     showPane("sync");

@@ -133,16 +133,54 @@ an alias we already hold, then a live row under the sender's uid, then a live ro
 the same natural key. Parent uids resolve through the same map, so a rate naming the far
 end's `BOLT-M8` lands against ours.
 
-**A ledger document with a clashing number.** Both nodes number from the start of the
-series, so two different bills are both `INV/2026-27/0001`. These must **never** be fused:
-a bill is evidence, and merging two would make the books depend on whichever arrived
-second. The row is refused as a `Collision`, the message names the number, and it is shown
-on the Sync screen rather than only counted — a serial collision is a numbering problem
-for a person to settle. **Per-node series prefixes are the real fix and are not done.**
+**A ledger document with a clashing number.** Two different bills are both
+`RI-2026-0001`. These must **never** be fused: a bill is evidence, and merging two would
+make the books depend on whichever arrived second. The row is refused as a `Collision`,
+the message names the number, and it is shown on the Sync screen rather than only
+counted.
+
+That refusal is now the backstop rather than the normal case, because each node can be
+given a **series tag** — see below.
 
 The natural keys are declared per table in `SYNC_TABLES`, and every one of them is a
 UNIQUE constraint in the schema — which is the whole reason this is needed, rather than
 something that could be left to settle itself.
+
+## Series tags: how two nodes avoid clashing in the first place
+
+Every node allocates its next number from the highest in its **own** database. Two nodes
+that have never spoken both issue `RI-2026-0001`, and go on agreeing forever: the second
+node's bills are refused as collisions, so its numbers never reach the first to push its
+counter along. A shop with a till and a back office could not bill from both at all.
+
+A node may therefore be given a short tag, which sits between the prefix and the year:
+
+```
+RI-2026-0001     a node with no tag        (unchanged, and still valid)
+RI-A-2026-0001   the node tagged A
+RI-B-2026-0001   the node tagged B
+```
+
+Rule 46(b) of the CGST Rules allows an invoice number "in one or multiple series", so the
+tag names the series — which is why it goes with the prefix rather than glued to the
+sequence: `RI-A` is the series, `0001` is its first document. The same rule caps the
+number at **sixteen characters**, which is where the three-character limit comes from:
+`RI-XXX-2026-9999` is exactly sixteen. A tag is `[A-Z0-9]{0,3}`, stored upper case.
+
+Three rules both runtimes must implement the same way:
+
+1. **An empty tag reproduces the old format byte for byte.** Nothing is ever renumbered —
+   issued numbers are on printed invoices and in filed returns. The untagged series simply
+   belongs to whoever has no tag, and only a *second* node needs one.
+2. **A node continues its own series and no other.** "The highest number here" is the
+   wrong question once another node's bills are in the database; it has to be "the highest
+   number in *my* series", or the two walk over each other from the first sync onwards.
+3. **The tag is configured, never derived.** There is no string on a node that is both
+   unique and short enough — the desktop's own node name is a hardcoded constant today.
+   It is set when a node is provisioned, on the Sync screen beside the endpoint and token.
+
+Changing a tag does not renumber anything: it closes the old series and starts a new count
+at 0001. Legal, but deliberate, so the screen says so before doing it.
 
 ## Columns only one row may hold
 
@@ -305,9 +343,14 @@ waiting for the next tick.
 
 ## Still to do
 
-- **Per-node invoice series.** Two nodes both numbering from `0001` collide on every bill.
-  The collision is now reported rather than silently dropped, but reporting is not fixing:
-  each node needs its own prefix, or the numbers have to be allocated by the back office.
+- **Node identity is a hardcoded constant.** `NODE_NAME` is `"POS-01"` on every desktop
+  install, so two tills claim the same id. That breaks the `Stamp` tie-break, which is
+  only a total order because node ids are unique: two tills editing one customer in the
+  same millisecond tie, both keep their own version, and neither ever wins. The series tag
+  is configured per node; the node id still is not.
+- **Ten thousand invoices in one year from one tagged node** would produce a
+  seventeen-character number, one past what Rule 46(b) allows. Asserted as a known edge in
+  `numbering.rs` rather than handled.
 - **Retention.** `deletes` and `sync_applied` grow without bound. Both are small per row,
   but neither is ever pruned.
 - **The server half.** `/pull` does not exist on the Phoenix side yet, so nothing has been

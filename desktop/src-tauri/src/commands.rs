@@ -636,6 +636,53 @@ pub fn set_sync_endpoint(endpoint: String, state: State<'_, AppState>) -> Result
     Ok(endpoint)
 }
 
+/// This node's series tag, and what it is currently numbering.
+///
+/// The sample is built from today's financial year rather than described in prose,
+/// because "RI-A-2026-0001" answers the question and "the tag goes between the prefix
+/// and the year" does not.
+#[tauri::command]
+pub fn series_tag(state: State<'_, AppState>) -> Result<SeriesTagView, String> {
+    require_session(&state)?;
+    let tag = state.db().series_tag().map_err(|e| e.to_string())?;
+    Ok(SeriesTagView::of(&tag))
+}
+
+/// Gives this node a series of its own.
+///
+/// Owner-only, like the endpoint and the token beside it: which series a shop bills from
+/// is a decision with a paper trail, not a preference.
+#[tauri::command]
+pub fn set_series_tag(
+    tag: String,
+    state: State<'_, AppState>,
+) -> Result<SeriesTagView, String> {
+    require_owner(&state)?;
+    let stored = state.db().set_series_tag(&tag).map_err(|e| e.to_string())?;
+    Ok(SeriesTagView::of(&stored))
+}
+
+/// What the Sync screen shows about this node's numbering.
+#[derive(Debug, Clone, Serialize)]
+pub struct SeriesTagView {
+    pub tag: String,
+    /// The next number this node would issue in an empty financial year, so somebody can
+    /// see the shape before they commit to it.
+    pub sample: String,
+    pub max_length: usize,
+}
+
+impl SeriesTagView {
+    fn of(tag: &str) -> Self {
+        let fy = realinvoice_core::financial_year(chrono::Local::now().date_naive());
+        Self {
+            tag: tag.to_string(),
+            sample: realinvoice_core::format_invoice_no(tag, fy, 1),
+            max_length: realinvoice_core::MAX_SERIES_TAG,
+        }
+    }
+}
+
 /// Finds a customer by exact mobile number. `None` when nobody matches.
 #[tauri::command]
 pub fn search_customer(
