@@ -53,23 +53,23 @@
     <div class="flex min-h-screen items-center justify-center overflow-y-auto bg-base-200 px-5 py-12"
          id="login-screen">
       <form class="flex w-full max-w-80 flex-col gap-4" id="login-form" autocomplete="off">
-        <svg class="mx-auto h-8 w-[168px] text-base-content" role="img"
+        <svg class="mx-auto h-8 w-[168px] text-ink" role="img"
              aria-label="RealInvoice"><use href="#ri-logo" /></svg>
-        <p class="mb-1 text-center text-xs text-fg-tertiary" id="login-node">Office Console</p>
+        <p class="mb-1 text-center text-xs text-ink-3" id="login-node">Office Console</p>
 
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Username
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Username
           <input id="login-user" type="text" autocomplete="username" autocapitalize="off"
                  spellcheck="false" required
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10" />
+                 class="input w-full" />
         </label>
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Password
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Password
           <input id="login-pass" type="password" autocomplete="current-password" required
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10" />
+                 class="input w-full" />
         </label>
 
         <button type="submit" id="login-submit"
-                class="mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Sign In</button>
-        <p class="min-h-[18px] text-center text-xs text-fg-secondary" id="login-msg"
+                class="btn btn-primary mt-2 btn-block">Sign In</button>
+        <p class="min-h-[18px] text-center text-xs text-ink-2" id="login-msg"
            aria-live="polite"></p>
       </form>
     </div>
@@ -80,35 +80,35 @@
     <div class="flex min-h-screen items-center justify-center overflow-y-auto bg-base-200 px-5 py-12"
          id="setup-screen" hidden>
       <form class="flex w-full max-w-80 flex-col gap-4" id="setup-form" autocomplete="off">
-        <svg class="mx-auto h-8 w-[168px] text-base-content" role="img"
+        <svg class="mx-auto h-8 w-[168px] text-ink" role="img"
              aria-label="RealInvoice"><use href="#ri-logo" /></svg>
-        <p class="text-center text-xs text-fg-tertiary">Create your account</p>
-        <p class="mb-1 text-center text-xs leading-normal text-fg-secondary">This is the
+        <p class="text-center text-xs text-ink-3">Create your account</p>
+        <p class="mb-1 text-center text-xs leading-normal text-ink-2">This is the
           first time RealInvoice has run on this computer. The account you create now is
           the owner — it can bill, and it can add logins for your staff later.</p>
 
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Display Name
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Display Name
           <input id="setup-name" type="text" autocomplete="name" required
                  placeholder="e.g. Priya Raman"
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10" />
+                 class="input w-full" />
         </label>
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Username
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Username
           <input id="setup-user" type="text" autocomplete="off" autocapitalize="off"
                  spellcheck="false" required placeholder="what you will type to sign in"
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10" />
+                 class="input w-full" />
         </label>
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Password
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Password
           <input id="setup-pass" type="password" autocomplete="new-password" required
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10" />
+                 class="input w-full" />
         </label>
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Confirm Password
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Confirm Password
           <input id="setup-pass2" type="password" autocomplete="new-password" required
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10" />
+                 class="input w-full" />
         </label>
 
         <button type="submit" id="setup-submit"
-                class="mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Create Account</button>
-        <p class="min-h-[18px] text-center text-xs text-fg-secondary" id="setup-msg"
+                class="btn btn-primary mt-2 btn-block">Create Account</button>
+        <p class="min-h-[18px] text-center text-xs text-ink-2" id="setup-msg"
            aria-live="polite"></p>
       </form>
     </div>
@@ -253,7 +253,41 @@
           </div>
         </div>
         <div class="topbar-actions">
-          <!-- Per-screen actions, as the web puts "New invoice" beside the title. -->
+          <!-- Per-screen actions, as the web puts "New invoice" beside the title. Each
+               carries the pane it belongs to; setPageTitle() shows only the current
+               pane's. "New invoice" is everywhere but the bill: a till's first job. -->
+          <button class="btn btn-primary btn-sm" id="quote-new" type="button"
+                  data-page="quotations" hidden>
+            <span class="hero-plus size-4" aria-hidden="true"></span> New quotation
+          </button>
+          <button class="btn btn-sm" id="purchase-toggle" type="button"
+                  data-page="inventory" data-owner hidden>
+            <span class="hero-truck size-4" aria-hidden="true"></span> Record purchase
+          </button>
+          <button class="btn btn-primary btn-sm" id="item-add-toggle" type="button"
+                  data-page="inventory" hidden>
+            <span class="hero-plus size-4" aria-hidden="true"></span> New item
+          </button>
+          <button class="btn btn-ghost btn-sm" id="it-back" type="button"
+                  data-page="inventory" data-view="item" hidden>
+            <span class="hero-arrow-left size-4" aria-hidden="true"></span> All items
+          </button>
+          <button class="btn btn-ghost btn-sm" id="pu-back" type="button"
+                  data-page="inventory" data-view="purchase" hidden>
+            <span class="hero-arrow-left size-4" aria-hidden="true"></span> All items
+          </button>
+          <button class="btn btn-ghost btn-sm" id="lg-back" type="button"
+                  data-page="customers" data-view="ledger" hidden>
+            <span class="hero-arrow-left size-4" aria-hidden="true"></span> All customers
+          </button>
+          <button class="btn btn-ghost btn-sm text-neg" id="lg-delete" type="button"
+                  data-page="customers" data-view="ledger" data-owner hidden>
+            <span class="hero-trash size-4" aria-hidden="true"></span> Delete
+          </button>
+          <button class="btn btn-primary btn-sm" id="lg-pay" type="button"
+                  data-page="customers" data-view="ledger" hidden>
+            <span class="hero-banknotes size-4" aria-hidden="true"></span> Record payment
+          </button>
           <button class="btn btn-primary btn-sm" id="page-new-invoice" type="button" hidden>
             <span class="hero-plus size-4" aria-hidden="true"></span> New invoice
           </button>
@@ -286,24 +320,24 @@
              id="saved-banner" hidden>
           <span class="hero-check-circle size-6 shrink-0 text-success" aria-hidden="true"></span>
           <div class="min-w-0 flex-1">
-            <p class="text-sm font-medium text-base-content" id="saved-title"></p>
-            <p class="text-xs text-fg-secondary" id="saved-sub"></p>
+            <p class="text-sm font-medium text-ink" id="saved-title"></p>
+            <p class="text-xs text-ink-2" id="saved-sub"></p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
-            <button id="print-preview" type="button" class="inline-flex h-9 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Print preview</button>
-            <button id="new-txn" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">New Transaction</button>
+            <button id="print-preview" type="button" class="btn">Print preview</button>
+            <button id="new-txn" type="button" class="btn btn-primary">New Transaction</button>
           </div>
         </div>
 
         <header class="flex flex-wrap items-center justify-between gap-4" id="txn-head">
           <div class="flex items-center gap-3">
-            <span class="rounded-field bg-base-300 px-2 py-0.5 font-mono text-xs text-base-content"
+            <span class="rounded-field bg-base-300 px-2 py-0.5 font-mono text-xs text-ink"
                   id="inv-no" hidden></span>
-            <span class="rounded-field bg-base-300 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wider text-fg-secondary"
+            <span class="rounded-field bg-base-300 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wider text-ink-2"
                   id="quote-status" hidden></span>
           </div>
           <button id="quote-abandon" type="button" hidden
-                  class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
+                  class="btn">
             <span class="hero-arrow-left size-4" aria-hidden="true"></span> All quotations
           </button>
         </header>
@@ -313,15 +347,15 @@
              summary — is the billing screen itself, running in a different mode. A second
              copy of it would be a second set of arithmetic to keep in step. -->
         <div class="flex flex-wrap items-end gap-3" id="quote-fields" hidden>
-          <label class="flex flex-col gap-1 text-xs text-fg-secondary w-44">Valid until
+          <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 w-44">Valid until
             <input id="q-valid" type="date"
-                   class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono" />
+                   class="input w-full mt-auto" />
           </label>
-          <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs text-fg-secondary">Note
+          <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs font-medium text-ink-2">Note
             <input id="q-notes" type="text" placeholder="Anything the customer should read with it"
-                   class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+                   class="input w-full mt-auto" />
           </label>
-          <p class="text-xs text-fg-tertiary">Leave the date blank for an offer that does not lapse</p>
+          <p class="text-xs text-ink-3">Leave the date blank for an offer that does not lapse</p>
         </div>
 
         <div class="flex flex-1 flex-col gap-4">
@@ -338,21 +372,21 @@
 
             <!-- Shown while nobody is attached. -->
             <div class="flex flex-wrap items-end gap-2" id="customer-search">
-              <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs text-fg-secondary">
+              <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs font-medium text-ink-2">
                 Mobile Number
                 <input id="mobile-input" type="tel" inputmode="numeric" autocomplete="off"
-                       placeholder="e.g. 9840012345" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
+                       placeholder="e.g. 9840012345" class="input w-full" />
               </label>
-              <button id="search-btn" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+              <button id="search-btn" type="button" class="btn btn-primary">
                 <span class="hero-magnifying-glass size-4" aria-hidden="true"></span> Search
               </button>
             </div>
 
             <!-- Shown instead, once somebody is attached, and it stays put for the whole
                  bill rather than flashing once. -->
-            <div class="flex flex-wrap items-center gap-3 rounded-field border border-base-300 bg-base-200/60 px-3 py-2"
+            <div class="flex flex-wrap items-center gap-3 rounded-field border border-line bg-base-200/60 px-3 py-2"
                  id="customer-chip" hidden>
-              <span class="hero-user-circle size-5 shrink-0 text-fg-tertiary" aria-hidden="true"></span>
+              <span class="hero-user-circle size-5 shrink-0 text-ink-3" aria-hidden="true"></span>
               <p class="min-w-0 flex-1 text-sm" id="customer-line" aria-live="polite"></p>
 
               <!-- What they already owe, beside who they are. Somebody deciding whether
@@ -369,49 +403,49 @@
                    you should be able to fix it. -->
               <label class="sr-only" for="pricing-select">Price list for this customer</label>
               <select id="pricing-select" hidden
-                      class="h-7 w-auto shrink-0 appearance-none rounded-field border border-base-300 bg-base-100 py-0 pl-2 pr-6 text-xs text-base-content focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10"></select>
+                      class="h-7 w-auto shrink-0 appearance-none rounded-field border border-line bg-surface py-0 pl-2 pr-6 text-xs text-ink focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10"></select>
               <span id="pricing-badge"
-                    class="shrink-0 rounded-field bg-base-300 px-2 py-0.5 text-2xs font-medium uppercase tracking-wider text-fg-secondary"
+                    class="shrink-0 rounded-field bg-base-300 px-2 py-0.5 text-2xs font-medium uppercase tracking-wider text-ink-2"
                     hidden></span>
 
               <button id="customer-detach" type="button" title="Detach this customer"
                       aria-label="Detach this customer"
-                      class="flex size-7 shrink-0 items-center justify-center rounded-field text-fg-tertiary transition-colors hover:bg-base-200 hover:text-error">
+                      class="flex size-7 shrink-0 items-center justify-center rounded-field text-ink-3 transition-colors hover:bg-base-200 hover:text-error">
                 <span class="hero-x-mark size-4" aria-hidden="true"></span>
               </button>
             </div>
 
             <!-- Offered inline the moment a number matches nobody, rather than sending
                  somebody to another screen mid-sale. -->
-            <div class="flex flex-wrap items-center gap-3 rounded-field border border-dashed border-base-300 px-3 py-2"
+            <div class="flex flex-wrap items-center gap-3 rounded-field border border-dashed border-line px-3 py-2"
                  id="customer-miss" hidden>
-              <p class="min-w-0 flex-1 text-sm text-fg-secondary" id="customer-miss-text"></p>
-              <button id="nc-open" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
+              <p class="min-w-0 flex-1 text-sm text-ink-2" id="customer-miss-text"></p>
+              <button id="nc-open" type="button" class="btn">
                 <span class="hero-user-plus size-4" aria-hidden="true"></span> Add New Customer
               </button>
             </div>
 
             <!-- Opened by "Add New Customer" above; saves and attaches in one step. -->
-            <div class="flex flex-col gap-4 rounded-field border border-base-300 bg-base-200/60 p-4"
+            <div class="flex flex-col gap-4 rounded-field border border-line bg-base-200/60 p-4"
                  id="new-customer" hidden>
-              <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">Add new customer</p>
+              <p class="text-2xs font-medium uppercase tracking-wider text-ink-4">Add new customer</p>
               <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4">
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Name
-                  <input id="nc-name" type="text" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" /></label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Mobile
-                  <input id="nc-mobile" type="tel" inputmode="numeric" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" /></label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">GSTIN
-                  <span class="text-fg-tertiary">(optional)</span>
-                  <input id="nc-gstin" type="text" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" /></label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Place of supply
-                  <input id="nc-pos" type="text" maxlength="2" placeholder="TN" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" /></label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Price list
-                  <select id="nc-pricelist" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8 mt-auto"></select></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Name
+                  <input id="nc-name" type="text" autocomplete="off" class="input w-full mt-auto" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Mobile
+                  <input id="nc-mobile" type="tel" inputmode="numeric" autocomplete="off" class="input w-full mt-auto" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">GSTIN
+                  <span class="text-ink-3">(optional)</span>
+                  <input id="nc-gstin" type="text" autocomplete="off" class="input w-full mt-auto" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Place of supply
+                  <input id="nc-pos" type="text" maxlength="2" placeholder="TN" autocomplete="off" class="input w-full mt-auto" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Price list
+                  <select id="nc-pricelist" class="select w-full mt-auto"></select></label>
               </div>
               <div class="flex flex-wrap items-center gap-3">
-                <button id="nc-save" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save &amp; attach</button>
-                <button id="nc-cancel" type="button" class="inline-flex h-9 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-                <span class="text-xs text-fg-secondary" id="nc-msg"></span>
+                <button id="nc-save" type="button" class="btn btn-primary">Save &amp; attach</button>
+                <button id="nc-cancel" type="button" class="btn">Cancel</button>
+                <span class="text-xs text-ink-2" id="nc-msg"></span>
               </div>
             </div>
             </div>
@@ -427,15 +461,15 @@
             </div>
             <div class="section-body">
           <div class="flex flex-col overflow-x-auto">
-            <table class="grid-table w-full text-left" id="items-table">
+            <table class="dt" id="items-table">
               <thead>
-                <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
-                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
-                  <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Qty</span></th>
-                  <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Rate</span></th>
-                  <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-receipt-percent size-3.5" aria-hidden="true"></span>Tax %</span></th>
-                  <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-banknotes size-3.5" aria-hidden="true"></span>Total</span></th>
+                <tr>
+                  <th class="w-32"><span class="th"><span class="hero-cube" aria-hidden="true"></span>Item Code</span></th>
+                  <th><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Description</span></th>
+                  <th class="w-20 num"><span class="th"><span class="hero-bars-3" aria-hidden="true"></span>Qty</span></th>
+                  <th class="w-28 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Rate</span></th>
+                  <th class="w-20 num"><span class="th"><span class="hero-receipt-percent" aria-hidden="true"></span>Tax %</span></th>
+                  <th class="w-32 num"><span class="th"><span class="hero-banknotes" aria-hidden="true"></span>Total</span></th>
                   <th class="w-10"><span class="sr-only">Remove</span></th>
                 </tr>
               </thead>
@@ -443,16 +477,16 @@
             </table>
             <div class="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center"
                  id="empty-rows">
-              <span class="hero-document-text size-8 text-fg-extra-light" aria-hidden="true"></span>
-              <p class="text-sm font-medium text-base-content">No items added yet</p>
-              <p class="text-xs text-fg-secondary">Press
+              <span class="hero-document-text size-8 text-ink-4" aria-hidden="true"></span>
+              <p class="text-sm font-medium text-ink">No items added yet</p>
+              <p class="text-xs text-ink-2">Press
                 <kbd class="kbd">F2</kbd>
                 or use Add Item to start a bill</p>
             </div>
           </div>
 
           <div id="add-item">
-            <button id="add-item-btn" type="button" class="inline-flex h-9 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
+            <button id="add-item-btn" type="button" class="btn">
               <span class="hero-plus size-4" aria-hidden="true"></span> Add Item
             </button>
           </div>
@@ -460,41 +494,41 @@
           <!-- Opened by a row's discount button. One editor reused by every row rather
                than an input per line: a bill of thirty items would otherwise carry thirty
                discount boxes nobody is looking at. -->
-          <form class="flex flex-col gap-3 rounded-field border border-base-300 bg-base-200/60 p-3"
+          <form class="flex flex-col gap-3 rounded-field border border-line bg-base-200/60 p-3"
                 id="line-discount" hidden>
             <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">
+              <p class="text-2xs font-medium uppercase tracking-wider text-ink-4">
                 Discount on <span id="ld-item" class="font-mono normal-case"></span>
               </p>
-              <p class="text-2xs text-fg-tertiary">Comes off before GST is charged</p>
+              <p class="text-2xs text-ink-3">Comes off before GST is charged</p>
             </div>
             <div class="flex flex-wrap items-end gap-3">
-              <label class="flex min-w-36 flex-col gap-1 text-xs text-fg-secondary">Type
-                <select id="ld-type" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8 mt-auto">
+              <label class="flex min-w-36 flex-col gap-1 text-xs text-ink-2">Type
+                <select id="ld-type" class="select w-full mt-auto">
                   <option value="none">No discount</option>
                   <option value="percentage">Percentage</option>
                   <option value="flat">Flat (₹)</option>
                 </select>
               </label>
-              <label class="flex min-w-32 flex-col gap-1 text-xs text-fg-secondary">Value
+              <label class="flex min-w-32 flex-col gap-1 text-xs text-ink-2">Value
                 <input id="ld-value" type="number" min="0" step="any"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto text-right font-mono tabular-nums" />
+                       class="input w-full mt-auto text-right tnum" />
               </label>
-              <button type="submit" id="ld-apply" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Apply</button>
-              <button type="button" id="ld-clear" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Remove</button>
-              <button type="button" id="ld-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-              <span class="text-xs text-fg-secondary" id="ld-msg" aria-live="polite"></span>
+              <button type="submit" id="ld-apply" class="btn btn-primary">Apply</button>
+              <button type="button" id="ld-clear" class="btn">Remove</button>
+              <button type="button" id="ld-cancel" class="btn">Cancel</button>
+              <span class="text-xs text-ink-2" id="ld-msg" aria-live="polite"></span>
             </div>
           </form>
 
           <!-- Item picker: opened by Add Item, closed on pick or Escape. -->
-          <div class="flex flex-col gap-2 rounded-field border border-base-300 bg-base-200/60 p-3"
+          <div class="flex flex-col gap-2 rounded-field border border-line bg-base-200/60 p-3"
                id="item-picker" hidden>
             <div class="flex items-center gap-2">
               <label class="sr-only" for="item-query">Search items</label>
               <input id="item-query" type="text" autocomplete="off"
-                     placeholder="Item code or description" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
-              <button id="picker-close" type="button" class="inline-flex h-9 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Close</button>
+                     placeholder="Item code or description" class="input w-full" />
+              <button id="picker-close" type="button" class="btn">Close</button>
             </div>
             <ul class="max-h-64 overflow-y-auto" id="picker-results"></ul>
 
@@ -503,9 +537,9 @@
                  way out is a real catalogue item, not a line that exists for one bill. -->
             <div class="flex flex-col gap-2 rounded-field border border-warning/40 bg-warning/10 p-3"
                  id="scan-miss" hidden>
-              <p class="text-sm text-base-content" id="scan-miss-text"></p>
+              <p class="text-sm text-ink" id="scan-miss-text"></p>
               <button id="scan-miss-new" type="button"
-                      class="inline-flex h-9 w-fit items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+                      class="btn btn-primary">
                 <span class="hero-plus size-4" aria-hidden="true"></span> Add as new item
               </button>
             </div>
@@ -515,34 +549,34 @@
                  it goes onto this bill without being added to Inventory. -->
             <div id="oneoff-offer" hidden>
               <button id="oneoff-open" type="button"
-                      class="inline-flex h-9 w-full items-center gap-2 rounded-field border border-dashed border-base-300 px-3 text-left text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
+                      class="inline-flex h-9 w-full items-center gap-2 rounded-field border border-dashed border-line px-3 text-left text-sm text-ink-2 transition-colors hover:bg-base-200 hover:text-ink">
                 <span class="hero-plus size-4 shrink-0" aria-hidden="true"></span>
                 <span class="min-w-0 flex-1 truncate" id="oneoff-offer-text"></span>
               </button>
             </div>
 
-            <form class="flex flex-col gap-3 rounded-field border border-base-300 bg-base-100 p-3"
+            <form class="flex flex-col gap-3 rounded-field border border-line bg-surface p-3"
                   id="oneoff-form" hidden>
               <div class="flex items-baseline justify-between gap-3">
-                <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">One-off item</p>
-                <p class="text-2xs text-fg-tertiary">Billed once — not saved to Inventory</p>
+                <p class="text-2xs font-medium uppercase tracking-wider text-ink-4">One-off item</p>
+                <p class="text-2xs text-ink-3">Billed once — not saved to Inventory</p>
               </div>
               <div class="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3">
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary sm:col-span-2">Description
-                  <input id="oo-desc" type="text" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" /></label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Rate (₹)
-                  <input id="oo-rate" type="number" min="0" step="any" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto text-right font-mono tabular-nums" /></label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Tax %
-                  <input id="oo-tax" type="number" min="0" max="100" step="any" value="18" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto text-right font-mono tabular-nums" /></label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Qty
-                  <input id="oo-qty" type="number" min="0" step="any" value="1" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto text-right font-mono tabular-nums" /></label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Unit
-                  <input id="oo-uom" type="text" maxlength="8" placeholder="NOS" autocomplete="off" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 sm:col-span-2">Description
+                  <input id="oo-desc" type="text" autocomplete="off" class="input w-full mt-auto" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Rate (₹)
+                  <input id="oo-rate" type="number" min="0" step="any" autocomplete="off" class="input w-full mt-auto text-right tnum" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Tax %
+                  <input id="oo-tax" type="number" min="0" max="100" step="any" value="18" autocomplete="off" class="input w-full mt-auto text-right tnum" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Qty
+                  <input id="oo-qty" type="number" min="0" step="any" value="1" autocomplete="off" class="input w-full mt-auto text-right tnum" /></label>
+                <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Unit
+                  <input id="oo-uom" type="text" maxlength="8" placeholder="NOS" autocomplete="off" class="input w-full mt-auto" /></label>
               </div>
               <div class="flex flex-wrap items-center gap-3">
-                <button id="oo-add" type="submit" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Add to bill</button>
-                <button id="oo-cancel" type="button" class="inline-flex h-9 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-                <span class="text-xs text-fg-secondary" id="oo-msg"></span>
+                <button id="oo-add" type="submit" class="btn btn-primary">Add to bill</button>
+                <button id="oo-cancel" type="button" class="btn">Cancel</button>
+                <span class="text-xs text-ink-2" id="oo-msg"></span>
               </div>
             </form>
           </div>
@@ -560,27 +594,27 @@
             <div class="section-body">
             <div class="flex flex-wrap items-center gap-2" id="pay-group" role="radiogroup"
                  aria-label="Payment type">
-              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-                <input type="radio" name="payment" value="upi" class="accent-primary" /><span>UPI</span></label>
-              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-                <input type="radio" name="payment" value="cash" checked class="accent-primary" /><span>Cash</span></label>
-              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-                <input type="radio" name="payment" value="card" class="accent-primary" /><span>Card</span></label>
+              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+                <input type="radio" name="payment" value="upi" class="accent-brand" /><span>UPI</span></label>
+              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+                <input type="radio" name="payment" value="cash" checked class="accent-brand" /><span>Cash</span></label>
+              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+                <input type="radio" name="payment" value="card" class="accent-brand" /><span>Card</span></label>
               <!-- The one option that does not mean "money changed hands". Picking it
                    leaves the invoice unpaid and puts it on the customer's account. -->
-              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-warning/50 has-[:checked]:bg-warning/10">
+              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-warning/50 has-[:checked]:bg-warning/10">
                 <input type="radio" name="payment" value="credit" class="accent-warning" /><span>Credit / On Account</span></label>
             </div>
 
-            <p class="text-sm text-fg-secondary" id="pay-static" hidden></p>
+            <p class="text-sm text-ink-2" id="pay-static" hidden></p>
 
             <!-- Placeholder until QR generation lands with the payments stage. -->
-            <div class="flex items-center gap-3 rounded-field border border-base-300 bg-base-100 p-3"
+            <div class="flex items-center gap-3 rounded-field border border-line bg-surface p-3"
                  id="upi-box" hidden>
-              <div class="flex size-16 shrink-0 items-center justify-center rounded-field border border-dashed border-base-300 text-2xs text-fg-tertiary"
+              <div class="flex size-16 shrink-0 items-center justify-center rounded-field border border-dashed border-line text-2xs text-ink-3"
                    aria-hidden="true"><span>QR</span></div>
-              <p class="text-xs text-fg-secondary">Scan screen code to pay via UPI<br />
-                <span class="text-fg-tertiary">Live QR codes come in a later stage.</span></p>
+              <p class="text-xs text-ink-2">Scan screen code to pay via UPI<br />
+                <span class="text-ink-3">Live QR codes come in a later stage.</span></p>
             </div>
 
             </div>
@@ -598,26 +632,26 @@
               <span class="section-summary" data-section-summary="discount">No discount</span>
             </button>
             <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="text-2xs text-fg-tertiary" id="id-limit"></p>
+              <p class="text-2xs text-ink-3" id="id-limit"></p>
               <div class="flex w-full max-w-sm flex-wrap items-end gap-2">
                 <label class="sr-only" for="id-type">Invoice discount type</label>
-                <select id="id-type" class="h-9 w-44 shrink-0 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
+                <select id="id-type" class="select w-full w-44 shrink-0">
                   <option value="none">No discount</option>
                   <option value="percentage">Percentage</option>
                   <option value="flat">Flat (₹)</option>
                 </select>
                 <label class="sr-only" for="id-value">Invoice discount value</label>
                 <input id="id-value" type="number" min="0" step="any" disabled placeholder="0"
-                       class="h-9 min-w-24 flex-1 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 text-right font-mono tabular-nums disabled:bg-base-200 disabled:text-fg-light" />
+                       class="input w-full min-w-24 flex-1 text-right tnum disabled:bg-base-200 disabled:text-ink-4" />
               </div>
-              <p class="text-xs text-fg-secondary" id="id-msg" aria-live="polite"></p>
+              <p class="text-xs text-ink-2" id="id-msg" aria-live="polite"></p>
             </div>
           </section>
 
           <!-- How the tax was split, above the figures it explains. It sat under Payment
                until a quotation — which has no payment at all, and still charges GST —
                took the whole section away with it. -->
-          <p class="pt-2 font-mono text-xs text-fg-tertiary" id="gst-mode"></p>
+          <p class="pt-2 font-mono text-xs text-ink-3" id="gst-mode"></p>
         </div>
         </div>
 
@@ -633,100 +667,100 @@
           <div class="w-full" id="billing-totals"></div>
 
           <div class="flex flex-wrap items-center justify-end gap-3" id="txn-actions">
-            <span class="text-sm text-fg-secondary" id="action-msg"></span>
-            <button id="quote-convert" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Convert to Invoice</button>
-            <button id="quote-save" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save Quotation</button>
-            <button id="print-lock" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Print &amp; Lock (F5)</button>
+            <span class="text-sm text-ink-2" id="action-msg"></span>
+            <button id="quote-convert" type="button" hidden class="btn">Convert to Invoice</button>
+            <button id="quote-save" type="button" hidden class="btn btn-primary">Save Quotation</button>
+            <button id="print-lock" type="button" class="btn btn-primary">Print &amp; Lock (F5)</button>
           </div>
         </div>
       </section>
 
-      <section class="pane" id="pane-history" role="tabpanel">
-        <div class="flex flex-1 flex-col gap-4" id="history-list-card">
-          <header class="flex flex-wrap items-center justify-between gap-4">
-          </header>
+      <!-- Invoices, as the web's /invoices: a filter bar across the top of the panel, a
+           count line, then the table. Filters apply as they change, as the web's do. -->
+      <section class="pane pane-flush" id="pane-history" role="tabpanel">
+        <div class="flex flex-1 flex-col" id="history-list-card">
+          <form class="viewbar-row" id="history-filters" autocomplete="off">
+            <label class="search min-w-48 flex-1">
+              <span class="hero-magnifying-glass" aria-hidden="true"></span>
+              <input id="f-text" type="text" class="input w-full input-sm" aria-label="Search"
+                     placeholder="Invoice number or customer" />
+            </label>
+            <select id="f-range" class="select input-sm w-auto" aria-label="Range">
+              <option value="today" selected>Today</option>
+              <option value="week">This week</option>
+              <option value="month">This month</option>
+              <option value="all">All time</option>
+              <option value="custom">Custom range</option>
+            </select>
+            <span class="flex items-center gap-1.5 text-ink-3" id="f-custom" hidden>
+              <input id="f-from" type="date" class="input input-sm w-36" aria-label="From" /> to
+              <input id="f-to" type="date" class="input input-sm w-36" aria-label="To" />
+            </span>
+          </form>
 
-          <div class="flex flex-wrap items-end gap-3">
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-36">Range
-              <select id="f-range" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
-                <option value="today" selected>Today</option>
-                <option value="week">This week</option>
-                <option value="month">This month</option>
-                <option value="all">All time</option>
-                <option value="custom">Custom range</option>
-              </select>
-            </label>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-40" id="f-from-wrap" hidden>From
-              <input id="f-from" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
-            </label>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-40" id="f-to-wrap" hidden>To
-              <input id="f-to" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
-            </label>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary min-w-56 flex-1">Search
-              <input id="f-text" type="text" autocomplete="off"
-                     placeholder="Customer name or invoice number" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
-            </label>
-            <button id="f-apply" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
-              <span class="hero-funnel size-4" aria-hidden="true"></span> Apply
-            </button>
+          <div class="viewbar justify-between text-ink-2">
+            <span class="tnum" id="history-count"></span>
+            <span class="tnum" id="history-total"></span>
           </div>
 
-          <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="grid-table w-full text-left" id="history-table">
+          <div class="dt-wrap">
+            <table class="dt" id="history-table">
               <thead>
-                <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                  <th class="w-36"><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Invoice #</span></th>
-                  <th class="w-40"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Date / Time</span></th>
-                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-identification size-3.5" aria-hidden="true"></span>Customer</span></th>
-                  <th class="w-24"><span class="flex items-center gap-1.5"><span class="col-icon hero-credit-card size-3.5" aria-hidden="true"></span>Payment</span></th>
-                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Grand Total</span></th>
+                <tr>
+                  <th class="sno-col cell-id"><span class="th">S.No</span></th>
+                  <th><span class="th"><span class="hero-hashtag" aria-hidden="true"></span>Invoice No</span></th>
+                  <th><span class="th"><span class="hero-calendar" aria-hidden="true"></span>Date</span></th>
+                  <th><span class="th"><span class="hero-user" aria-hidden="true"></span>Customer</span></th>
+                  <th><span class="th"><span class="hero-credit-card" aria-hidden="true"></span>Payment</span></th>
+                  <th><span class="th"><span class="hero-check-circle" aria-hidden="true"></span>Status</span></th>
+                  <th class="num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Grand Total</span></th>
+                  <th class="cell-actions"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody id="history-body"></tbody>
             </table>
-            <div class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center"
-                 id="history-empty">
-              <span class="hero-magnifying-glass size-8 text-fg-extra-light" aria-hidden="true"></span>
-              <p class="text-sm font-medium text-base-content">No invoices match</p>
-              <p class="text-xs text-fg-secondary">Try a wider date range, or clear the search</p>
-            </div>
           </div>
-          <p class="text-xs text-fg-tertiary" id="history-count"></p>
+
+          <div class="empty" id="history-empty" hidden>
+            <span class="empty-icon"><span class="hero-document-text" aria-hidden="true"></span></span>
+            <p class="empty-title">No invoices in this range</p>
+            <p class="text-ink-2">Try a wider date range, or clear the search.</p>
+          </div>
         </div>
 
         <!-- Read-only. Invoices are append-only once saved: no edit, delete or reopen. -->
-        <div class="flex flex-1 flex-col gap-4" id="history-detail" hidden>
+        <div class="panel-body flex flex-1 flex-col gap-4" id="history-detail" hidden>
           <header class="flex flex-wrap items-center gap-3">
             <h1 class="text-xl font-semibold tracking-tight">Invoice</h1>
-            <span class="rounded-field bg-base-300 px-2 py-0.5 font-mono text-xs text-base-content"
+            <span class="rounded-field bg-base-300 px-2 py-0.5 font-mono text-xs text-ink"
                   id="d-inv-no"></span>
-            <span class="inline-flex items-center gap-1 rounded-field bg-base-200 px-2 py-0.5 text-2xs font-medium text-fg-secondary">Read-only</span>
+            <span class="inline-flex items-center gap-1 rounded-field bg-base-200 px-2 py-0.5 text-2xs font-medium text-ink-2">Read-only</span>
             <div class="ml-auto flex flex-wrap items-center gap-2">
-              <button id="d-credit" type="button" hidden class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
+              <button id="d-credit" type="button" hidden class="btn">
                 <span class="hero-arrow-left-on-rectangle size-4" aria-hidden="true"></span>
                 Issue Credit Note
               </button>
-              <button id="d-reprint" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+              <button id="d-reprint" type="button" class="btn btn-primary">
                 <span class="hero-printer size-4" aria-hidden="true"></span> Reprint
               </button>
-              <button id="d-back" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Back to list</button>
+              <button id="d-back" type="button" class="btn">Back to list</button>
             </div>
           </header>
 
-          <div class="text-sm text-fg-secondary" id="d-customer"></div>
-          <div class="flex flex-wrap gap-x-6 gap-y-1 font-mono text-xs text-fg-tertiary"
+          <div class="text-sm text-ink-2" id="d-customer"></div>
+          <div class="flex flex-wrap gap-x-6 gap-y-1 font-mono text-xs text-ink-3"
                id="d-meta"></div>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="grid-table w-full text-left">
+            <table class="dt">
               <thead>
-                <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
-                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
-                  <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Qty</span></th>
-                  <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Rate</span></th>
-                  <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-receipt-percent size-3.5" aria-hidden="true"></span>Tax %</span></th>
-                  <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-banknotes size-3.5" aria-hidden="true"></span>Total</span></th>
+                <tr>
+                  <th class="w-32"><span class="th"><span class="hero-cube" aria-hidden="true"></span>Item Code</span></th>
+                  <th><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Description</span></th>
+                  <th class="w-20 num"><span class="th"><span class="hero-bars-3" aria-hidden="true"></span>Qty</span></th>
+                  <th class="w-28 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Rate</span></th>
+                  <th class="w-20 num"><span class="th"><span class="hero-receipt-percent" aria-hidden="true"></span>Tax %</span></th>
+                  <th class="w-32 num"><span class="th"><span class="hero-banknotes" aria-hidden="true"></span>Total</span></th>
                 </tr>
               </thead>
               <tbody id="d-lines"></tbody>
@@ -734,130 +768,119 @@
           </div>
 
           <div class="flex flex-wrap items-start gap-4">
-            <span class="flex-1 font-mono text-xs text-fg-tertiary" id="d-gst-mode"></span>
+            <span class="flex-1 font-mono text-xs text-ink-3" id="d-gst-mode"></span>
             <!-- Same renderTotals() as the billing card, fed saved data. -->
             <div class="w-full max-w-sm" id="detail-totals"></div>
           </div>
 
           <!-- Issuing a credit note. Owner-only, and the invoice above is never touched:
                this writes a separate linked document that nets against it. -->
-          <form class="flex flex-col gap-4 rounded-field border border-base-300 bg-base-200/60 p-4"
+          <form class="flex flex-col gap-4 rounded-field border border-line bg-base-200/60 p-4"
                 id="credit-form" autocomplete="off" hidden>
             <div>
-              <h2 class="text-lg font-semibold tracking-tight">Issue a credit note</h2>
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">The invoice above is
+              <h2 class="section-title mb-0">Issue a credit note</h2>
+              <p class="mt-0.5 max-w-prose text-ink-2">The invoice above is
                 not changed — it stays exactly as it was billed. This records what is being
                 credited back against it. To cancel the whole invoice, credit every line in
                 full.</p>
             </div>
 
             <div class="overflow-x-auto">
-              <table class="grid-table w-full text-left">
+              <table class="dt">
                 <thead>
-                  <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                    <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
-                    <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
-                    <th class="w-24 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Billed</span></th>
-                    <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-arrow-path size-3.5" aria-hidden="true"></span>Already credited</span></th>
-                    <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-receipt-percent size-3.5" aria-hidden="true"></span>Credit now</span></th>
+                  <tr>
+                    <th class="w-32"><span class="th"><span class="hero-cube" aria-hidden="true"></span>Item Code</span></th>
+                    <th><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Description</span></th>
+                    <th class="w-24 num"><span class="th"><span class="hero-bars-3" aria-hidden="true"></span>Billed</span></th>
+                    <th class="w-28 num"><span class="th"><span class="hero-arrow-path" aria-hidden="true"></span>Already credited</span></th>
+                    <th class="w-28 num"><span class="th"><span class="hero-receipt-percent" aria-hidden="true"></span>Credit now</span></th>
                   </tr>
                 </thead>
                 <tbody id="credit-lines"></tbody>
               </table>
             </div>
 
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary">Reason
-              <span class="text-fg-tertiary">Required — this is the record of why the
+            <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Reason
+              <span class="text-ink-3">Required — this is the record of why the
                 invoice was corrected.</span>
               <input id="credit-reason" type="text" required maxlength="200"
                      placeholder="e.g. One rack returned, damaged in transit"
-                     class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
+                     class="input w-full" />
             </label>
 
             <div class="flex flex-wrap items-center gap-3">
-              <button type="submit" id="credit-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Issue credit note</button>
-              <button type="button" id="credit-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-              <span class="text-xs text-fg-secondary" id="credit-msg" aria-live="polite"></span>
+              <button type="submit" id="credit-save" class="btn btn-primary">Issue credit note</button>
+              <button type="button" id="credit-cancel" class="btn">Cancel</button>
+              <span class="text-xs text-ink-2" id="credit-msg" aria-live="polite"></span>
             </div>
           </form>
 
           <!-- What has already been credited against this invoice. -->
           <div class="flex flex-col gap-3" id="credit-history" hidden>
-            <h2 class="text-lg font-semibold tracking-tight">Credit notes against this invoice</h2>
+            <h2 class="section-title mb-0">Credit notes against this invoice</h2>
             <div id="credit-list"></div>
             <div class="w-full max-w-sm self-end" id="credit-net"></div>
           </div>
         </div>
       </section>
 
-      <section class="pane" id="pane-quotations" role="tabpanel">
-        <div class="flex flex-1 flex-col gap-4">
-          <header class="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">What a sale would
-                come to, priced the way it would actually be billed. Nothing here moves
-                stock or puts anybody in debt until it is converted.</p>
-            </div>
-            <button id="quote-new" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
-              <span class="hero-plus size-4" aria-hidden="true"></span> New Quotation
-            </button>
-          </header>
+      <!-- Quotations: the same list layout as Invoices. "New quotation" is the page's
+           primary action and lives in the topbar, as the web puts a page's actions. -->
+      <section class="pane pane-flush" id="pane-quotations" role="tabpanel">
+        <form class="viewbar-row" id="quote-filters" autocomplete="off">
+          <label class="search min-w-48 flex-1">
+            <span class="hero-magnifying-glass" aria-hidden="true"></span>
+            <input id="q-search" type="text" class="input w-full input-sm" aria-label="Search"
+                   placeholder="Quote number or customer" />
+          </label>
+          <span class="flex items-center gap-1.5 text-ink-3">
+            <input id="q-from" type="date" class="input input-sm w-36" aria-label="From" /> to
+            <input id="q-to" type="date" class="input input-sm w-36" aria-label="To" />
+          </span>
+          <select id="q-status" class="select input-sm w-auto" aria-label="Status">
+            <option value="">Any status</option>
+            <option value="draft">Draft</option>
+            <option value="sent">Sent</option>
+            <option value="converted">Converted</option>
+            <option value="rejected">Rejected</option>
+            <option value="expired">Expired</option>
+          </select>
+        </form>
 
-          <div class="flex flex-wrap items-end gap-3">
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-40">Status
-              <select id="q-status" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
-                <option value="">All</option>
-                <option value="draft">Draft</option>
-                <option value="sent">Sent</option>
-                <option value="converted">Converted</option>
-                <option value="rejected">Rejected</option>
-                <option value="expired">Expired</option>
-              </select>
-            </label>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-40">From
-              <input id="q-from" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
-            </label>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-40">To
-              <input id="q-to" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
-            </label>
-            <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs text-fg-secondary">Search
-              <input id="q-search" type="text" autocomplete="off" placeholder="Customer name or quote number"
-                     class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
-            </label>
-            <button id="q-apply" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
-              <span class="hero-funnel size-4" aria-hidden="true"></span> Apply
-            </button>
-          </div>
+        <div class="viewbar justify-between text-ink-2">
+          <span class="tnum" id="quotes-count"></span>
+          <span class="tnum" id="quotes-open"></span>
+        </div>
 
-          <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="grid-table w-full text-left">
-              <thead>
-                <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Quote #</span></th>
-                  <th class="w-28"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Date</span></th>
-                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-identification size-3.5" aria-hidden="true"></span>Customer</span></th>
-                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-clock size-3.5" aria-hidden="true"></span>Valid until</span></th>
-                  <th class="w-28"><span class="flex items-center gap-1.5"><span class="col-icon hero-check-circle size-3.5" aria-hidden="true"></span>Status</span></th>
-                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Grand Total</span></th>
-                </tr>
-              </thead>
-              <tbody id="quotes-body"></tbody>
-            </table>
-            <div class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center"
-                 id="quotes-empty" hidden>
-              <span class="hero-document-text size-8 text-fg-extra-light" aria-hidden="true"></span>
-              <p class="text-sm font-medium text-base-content">No quotations match</p>
-              <p class="text-xs text-fg-secondary">Widen the filters, or start a new one</p>
-            </div>
-          </div>
-          <p class="text-xs text-fg-tertiary" id="quotes-count"></p>
+        <div class="dt-wrap">
+          <table class="dt">
+            <thead>
+              <tr>
+                <th class="sno-col cell-id"><span class="th">S.No</span></th>
+                <th><span class="th"><span class="hero-hashtag" aria-hidden="true"></span>Quote No</span></th>
+                <th><span class="th"><span class="hero-calendar" aria-hidden="true"></span>Date</span></th>
+                <th><span class="th"><span class="hero-user" aria-hidden="true"></span>Customer</span></th>
+                <th><span class="th"><span class="hero-clock" aria-hidden="true"></span>Valid until</span></th>
+                <th><span class="th"><span class="hero-check-circle" aria-hidden="true"></span>Status</span></th>
+                <th class="num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Grand Total</span></th>
+                <th class="cell-actions"><span class="sr-only">Actions</span></th>
+              </tr>
+            </thead>
+            <tbody id="quotes-body"></tbody>
+          </table>
+        </div>
+
+        <div class="empty" id="quotes-empty" hidden>
+          <span class="empty-icon"><span class="hero-document-duplicate" aria-hidden="true"></span></span>
+          <p class="empty-title">No quotations yet</p>
+          <p class="text-ink-2">A quotation prices a sale without making one. Start one with New quotation.</p>
         </div>
       </section>
 
       <section class="pane" id="pane-reports" role="tabpanel">
         <div class="flex flex-1 flex-col gap-4">
           <header>
-            <p class="mt-1 max-w-prose text-sm text-fg-secondary">Every figure here is
+            <p class="mt-0.5 max-w-prose text-ink-2">Every figure here is
               net of credit notes, and every one of them was computed by the same code
               that priced the bills. Nothing on this screen is added up in the browser.</p>
           </header>
@@ -878,8 +901,8 @@
                       class="report-tab inline-flex h-9 shrink-0 items-center gap-2 rounded-field px-3 text-sm transition-colors">Top Items</button>
             </div>
             <span class="flex-1"></span>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-40">Period
-              <select id="rp-range" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
+            <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 w-40">Period
+              <select id="rp-range" class="select w-full">
                 <option value="today" selected>Today</option>
                 <option value="week">This week</option>
                 <option value="month">This month</option>
@@ -887,267 +910,270 @@
                 <option value="custom">Custom…</option>
               </select>
             </label>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-40" id="rp-from-box" hidden>From
-              <input id="rp-from" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+            <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 w-40" id="rp-from-box" hidden>From
+              <input id="rp-from" type="date" class="input w-full" />
             </label>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-40" id="rp-to-box" hidden>To
-              <input id="rp-to" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+            <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 w-40" id="rp-to-box" hidden>To
+              <input id="rp-to" type="date" class="input w-full" />
             </label>
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary w-36" id="rp-sort-box" hidden>Rank by
-              <select id="rp-sort" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
+            <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 w-36" id="rp-sort-box" hidden>Rank by
+              <select id="rp-sort" class="select w-full">
                 <option value="revenue" selected>Revenue</option>
                 <option value="quantity">Quantity</option>
               </select>
             </label>
             <button type="button" id="rp-export"
-                    class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
+                    class="btn">
               <span class="hero-document-text size-4" aria-hidden="true"></span> Export CSV
             </button>
           </div>
 
-          <p class="text-xs text-fg-secondary" id="rp-msg" aria-live="polite"></p>
+          <p class="text-xs text-ink-2" id="rp-msg" aria-live="polite"></p>
 
           <div class="flex flex-1 flex-col gap-6 overflow-x-auto" id="rp-body"></div>
         </div>
       </section>
 
-      <section class="pane" id="pane-inventory" role="tabpanel">
-        <div class="flex flex-1 flex-col gap-4">
-          <header class="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">The catalogue the
-                billing screen prices from. Saving an item that already has this code
-                updates it — that is how a price change is made.</p>
-            </div>
-            <div class="flex shrink-0 flex-wrap items-center gap-2">
-              <button id="purchase-toggle" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
-                <span class="hero-truck size-4" aria-hidden="true"></span> Record Purchase
-              </button>
-              <button id="item-add-toggle" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
-                <span class="hero-plus size-4" aria-hidden="true"></span> Add Item
-              </button>
-            </div>
-          </header>
-
-          <form class="flex flex-col gap-4 rounded-field border border-base-300 bg-base-200/60 p-4"
-                id="item-form" autocomplete="off" hidden>
-            <p class="text-2xs font-medium uppercase tracking-wider text-fg-light"
-               id="item-form-head">Add item</p>
-            <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4">
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Item Code
-                <input id="it-code" type="text" required autocapitalize="characters"
-                       spellcheck="false" placeholder="e.g. PATCH-CAT6"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono" />
-              </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Description
-                <input id="it-desc" type="text" required placeholder="What it is called on the bill"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
-              </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Tax %
-                <select id="it-tax" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8 mt-auto">
-                  <option value="0">0</option>
-                  <option value="5">5</option>
-                  <option value="12">12</option>
-                  <option value="18" selected>18</option>
-                  <option value="28">28</option>
-                </select>
-              </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Unit
-                <input id="it-uom" type="text" maxlength="8" placeholder="NOS"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
-              </label>
-              <!-- The manufacturer's code off the packet, not the shop's item code. One
-                   item, one barcode, and leaving it blank is normal: loose goods and
-                   services never carry one. -->
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Barcode
-                <input id="it-barcode" type="text" autocomplete="off" spellcheck="false"
-                       placeholder="Scan it, or leave blank"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono" />
-                <span class="text-2xs text-fg-tertiary" id="it-barcode-hint">Click here and
-                  scan to fill it in</span>
-              </label>
-            </div>
-
-            <!-- The prices, in one place. The single Rate box that used to live in the
-                 grid above is the first row here — it is the base rate, the fallback for
-                 any list that does not price this item, so it is still required and now
-                 sits beside the lists that may override it. Rows are drawn by
-                 renderItemPrices(); leaving one blank means "use the base rate". -->
-            <section class="section section-first">
-              <div class="section-head section-head-static">
-                <span class="section-title">Pricing</span>
-                <span class="section-summary" data-section-summary="item-pricing">Leave a list blank to bill it at the base rate</span>
-              </div>
-              <div class="section-body">
-              <div class="overflow-x-auto">
-                <table class="grid-table w-full text-left" id="it-prices-table">
-                  <thead>
-                    <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                      <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Price list</span></th>
-                      <th class="w-40 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Rate</span></th>
-                    </tr>
-                  </thead>
-                  <tbody id="it-prices"></tbody>
-                </table>
-              </div>
-              </div>
-            </section>
-
-            <!-- Stock. The quantity here is deliberately read-only: it moves only through
-                 a sale, a purchase or an adjustment, each of which writes a movement
-                 saying why. A box somebody could type into would put a number on the
-                 shelf that the history cannot account for. -->
-            <section class="section">
-              <div class="section-head section-head-static">
-                <span class="section-title">Stock</span>
-                <span class="section-summary" data-section-summary="item-stock">Not tracked</span>
-              </div>
-              <div class="section-body">
-              <label class="flex items-start gap-2.5 text-sm">
-                <input id="it-tracked" type="checkbox"
-                       class="mt-0.5 size-4 shrink-0 rounded-field border-base-300 accent-primary" />
-                <span>Track stock for this item
-                  <span class="block text-xs text-fg-secondary">Off for anything that
-                    cannot run out — labour, delivery, a licence.</span></span>
-              </label>
-              <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4"
-                   id="it-stock-fields" hidden>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">In stock
-                  <span class="flex h-9 items-center gap-2">
-                    <span id="it-stock-now"
-                          class="font-mono text-sm tabular-nums text-base-content">—</span>
-                    <button type="button" id="it-adjust"
-                            class="inline-flex h-8 shrink-0 items-center rounded-field border border-base-300 bg-base-100 px-2.5 text-xs text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content"
-                            hidden>Adjust</button>
-                  </span>
-                </label>
-                <label class="flex flex-col gap-1 text-xs text-fg-secondary">Low stock alert at
-                  <input id="it-low" type="number" min="0" step="0.001" placeholder="no alert"
-                         class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono text-right tabular-nums" />
-                </label>
-              </div>
-              </div>
-            </section>
-
-            <div class="flex flex-wrap items-center gap-3">
-              <button type="submit" id="it-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save item</button>
-              <button type="button" id="it-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-              <!-- Last, and away from Save: an owner-only action that cannot be undone
-                   should not sit under the thumb that was reaching for the primary. -->
-              <button type="button" id="it-delete" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-error/40 bg-base-100 px-3 text-sm font-medium text-error transition-colors hover:border-error hover:bg-error hover:text-white ml-auto" hidden>Delete item</button>
-              <span class="text-xs text-fg-secondary" id="it-msg" aria-live="polite"></span>
-            </div>
+      <!-- Items & services, as the web's /items. Adding or editing an item, and
+           recording a purchase, are pages of their own as on the web (/items/new): the
+           list steps aside and the form fills the panel, titled in the topbar. -->
+      <section class="pane pane-flush" id="pane-inventory" role="tabpanel">
+        <div class="flex flex-1 flex-col" id="catalogue-list">
+          <form class="viewbar-row" id="item-filters" autocomplete="off">
+            <label class="search min-w-48 flex-1">
+              <span class="hero-magnifying-glass" aria-hidden="true"></span>
+              <input id="it-filter" type="text" class="input w-full input-sm" aria-label="Search"
+                     placeholder="Item code or description" />
+            </label>
+            <!-- A view, not a separate screen: the search box still applies, so an owner
+                 can filter "what must I reorder" down to one supplier's range. -->
+            <label class="check-label">
+              <input id="it-low-only" type="checkbox" class="checkbox" /> Low stock only
+            </label>
           </form>
 
-          <form class="flex flex-col gap-4 rounded-field border border-base-300 bg-base-200/60 p-4"
-                id="purchase-form" autocomplete="off" hidden>
-            <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">Record purchase</p>
-            <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4">
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Supplier
-                <input id="pu-supplier" type="text" required placeholder="Who it came from"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
-              </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Date
-                <input id="pu-date" type="date"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono" />
-              </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Their bill no.
-                <input id="pu-ref" type="text" placeholder="From the supplier's invoice"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono" />
-              </label>
-            </div>
+          <div class="viewbar justify-between text-ink-2">
+            <span class="tnum" id="catalogue-count"></span>
+            <span class="tnum" id="catalogue-low"></span>
+          </div>
 
-            <div class="flex flex-col gap-2">
-              <div class="flex flex-wrap items-baseline justify-between gap-2">
-                <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">Items received</p>
-                <p class="text-2xs text-fg-tertiary">Cost is what you paid, not what you sell it for</p>
+          <div class="dt-wrap">
+            <table class="dt" id="items-catalogue">
+              <thead>
+                <tr>
+                  <th class="sno-col cell-id"><span class="th">S.No</span></th>
+                  <th><span class="th"><span class="hero-hashtag" aria-hidden="true"></span>Code</span></th>
+                  <th><span class="th"><span class="hero-bars-3-bottom-left" aria-hidden="true"></span>Description</span></th>
+                  <th><span class="th"><span class="hero-scale" aria-hidden="true"></span>UOM</span></th>
+                  <th class="num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Rate</span></th>
+                  <th class="num"><span class="th"><span class="hero-receipt-percent" aria-hidden="true"></span>Tax</span></th>
+                  <th class="num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Incl. GST</span></th>
+                  <th class="num"><span class="th"><span class="hero-cube" aria-hidden="true"></span>Stock</span></th>
+                  <th class="cell-actions"><span class="sr-only">Actions</span></th>
+                </tr>
+              </thead>
+              <tbody id="catalogue-body"></tbody>
+            </table>
+          </div>
+
+          <div class="empty" id="catalogue-empty" hidden>
+            <span class="empty-icon"><span class="hero-cube" aria-hidden="true"></span></span>
+            <p class="empty-title">No items match</p>
+            <p class="text-ink-2">Clear the search, or add the item.</p>
+          </div>
+        </div>
+
+        <!-- One item: the web's item form. -->
+        <div class="panel-body" id="item-view" hidden>
+          <div class="grid max-w-5xl gap-10 lg:grid-cols-[minmax(0,1fr)_18rem]">
+            <form id="item-form" class="space-y-8" autocomplete="off">
+              <section>
+                <div class="mb-3"><h2 class="section-title mb-0">Item</h2></div>
+                <div class="grid gap-5 sm:grid-cols-2">
+                  <div class="field">
+                    <label for="it-code" class="field-label">Item code</label>
+                    <input id="it-code" type="text" required autocapitalize="characters"
+                           spellcheck="false" placeholder="PATCH-CAT6" class="input w-full" />
+                    <p class="field-hint">Unique in this till's catalogue. Saving a code that already exists updates that item.</p>
+                  </div>
+                  <div class="field">
+                    <label for="it-uom" class="field-label">Unit</label>
+                    <input id="it-uom" type="text" maxlength="8" placeholder="NOS" class="input w-full" />
+                  </div>
+                  <div class="field sm:col-span-2">
+                    <label for="it-desc" class="field-label">Description</label>
+                    <input id="it-desc" type="text" required placeholder="What it is called on the bill"
+                           class="input w-full" />
+                    <p class="field-hint">What appears on the invoice line.</p>
+                  </div>
+                  <!-- The manufacturer's code off the packet, not the shop's item code.
+                       One item, one barcode, and blank is normal: loose goods and
+                       services never carry one. -->
+                  <div class="field sm:col-span-2">
+                    <label for="it-barcode" class="field-label">Barcode</label>
+                    <input id="it-barcode" type="text" autocomplete="off" spellcheck="false"
+                           placeholder="Scan it, or leave blank" class="input w-full" />
+                    <p class="field-hint" id="it-barcode-hint">Click here and scan to fill it in</p>
+                  </div>
+                </div>
+              </section>
+
+              <!-- The prices: the base rate, then one row per price list. A list left
+                   blank bills at the base rate. Rows are drawn by renderItemPrices(). -->
+              <section>
+                <div class="mb-3">
+                  <h2 class="section-title mb-0">Pricing</h2>
+                  <p class="mt-0.5 text-ink-2" data-section-summary="item-pricing">Leave a list blank to bill it at the base rate.</p>
+                </div>
+                <div class="grid gap-5 sm:grid-cols-2">
+                  <div class="field">
+                    <label for="it-tax" class="field-label">GST rate</label>
+                    <select id="it-tax" class="select w-full">
+                      <option value="0">0%</option>
+                      <option value="5">5%</option>
+                      <option value="12">12%</option>
+                      <option value="18" selected>18%</option>
+                      <option value="28">28%</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="dt-wrap rounded-[var(--ta-radius-md)] border border-line">
+                  <table class="dt" id="it-prices-table">
+                    <thead>
+                      <tr>
+                        <th><span class="th"><span class="hero-scale" aria-hidden="true"></span>Price list</span></th>
+                        <th class="w-44 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Rate (before tax)</span></th>
+                      </tr>
+                    </thead>
+                    <tbody id="it-prices"></tbody>
+                  </table>
+                </div>
+              </section>
+
+              <!-- Stock. The quantity is read-only: it moves only through a sale, a
+                   purchase or an adjustment, each of which writes a movement saying why. -->
+              <section>
+                <div class="mb-3">
+                  <h2 class="section-title mb-0">Stock</h2>
+                  <p class="mt-0.5 text-ink-2" data-section-summary="item-stock">Not tracked</p>
+                </div>
+                <label class="check-label items-start">
+                  <input id="it-tracked" type="checkbox" class="checkbox mt-0.5" />
+                  <span>Track stock for this item
+                    <span class="block text-xs text-ink-3">Off for anything that cannot run out — labour, delivery, a licence.</span></span>
+                </label>
+                <div class="mt-4 grid gap-5 sm:grid-cols-2" id="it-stock-fields" hidden>
+                  <div class="field">
+                    <span class="field-label">In stock</span>
+                    <span class="flex h-8 items-center gap-2">
+                      <span id="it-stock-now" class="tnum font-medium text-ink">—</span>
+                      <button type="button" id="it-adjust" class="btn btn-sm" hidden>Adjust</button>
+                    </span>
+                  </div>
+                  <div class="field">
+                    <label for="it-low" class="field-label">Low stock alert at</label>
+                    <input id="it-low" type="number" min="0" step="0.001" placeholder="No alert"
+                           class="input w-full text-right tnum" />
+                  </div>
+                </div>
+              </section>
+
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="submit" id="it-save" class="btn btn-primary">Save item</button>
+                <button type="button" id="it-cancel" class="btn btn-ghost">Cancel</button>
+                <span class="text-xs text-ink-2" id="it-msg" aria-live="polite"></span>
+                <!-- Last, and away from Save: an owner-only action that cannot be undone
+                     should not sit under the hand reaching for the primary. -->
+                <button type="button" id="it-delete" class="btn btn-ghost ml-auto text-neg" hidden>
+                  <span class="hero-trash size-4" aria-hidden="true"></span> Delete item
+                </button>
               </div>
+            </form>
+
+            <!-- The web's "A customer pays" preview: the base rate with GST on top. -->
+            <aside id="price-preview" class="h-fit border-y border-line py-5 lg:mt-[1.85rem]">
+              <p class="text-2xs font-semibold uppercase tracking-wider text-ink-4">A customer pays</p>
+              <p class="mt-2 text-ink-3" id="price-preview-body">Enter a rate to see the price with GST.</p>
+            </aside>
+          </div>
+        </div>
+
+        <!-- Recording what arrived from a supplier: a page of its own, like a bill. -->
+        <div class="panel-body" id="purchase-view" hidden>
+          <form id="purchase-form" class="max-w-5xl space-y-8" autocomplete="off">
+            <section>
+              <div class="mb-3"><h2 class="section-title mb-0">Purchase</h2></div>
+              <div class="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                <div class="field">
+                  <label for="pu-supplier" class="field-label">Supplier</label>
+                  <input id="pu-supplier" type="text" required placeholder="Who it came from" class="input w-full" />
+                </div>
+                <div class="field">
+                  <label for="pu-date" class="field-label">Date</label>
+                  <input id="pu-date" type="date" class="input w-full" />
+                </div>
+                <div class="field">
+                  <label for="pu-ref" class="field-label">Their bill no.</label>
+                  <input id="pu-ref" type="text" placeholder="From the supplier's invoice" class="input w-full" />
+                </div>
+              </div>
+            </section>
+
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Items received</h2>
+                <p class="mt-0.5 text-ink-2">Cost is what you paid, not what you sell it for.</p>
+              </div>
+              <div class="flex flex-col gap-3">
               <div class="relative flex flex-col gap-1">
                 <input id="pu-search" type="text" autocomplete="off"
                        placeholder="Scan a barcode, or search the catalogue to add a line"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
+                       class="input w-full" />
                 <div id="pu-picker"
-                     class="absolute top-full left-0 z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-box border border-base-300 bg-base-100 shadow-lg"
+                     class="menu-pop full max-h-64 overflow-y-auto"
                      hidden></div>
               </div>
               <div class="overflow-x-auto">
-                <table class="grid-table w-full text-left">
+                <table class="dt">
                   <thead>
-                    <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                      <th class="w-40"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
-                      <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
-                      <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Qty</span></th>
-                      <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Cost</span></th>
-                      <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-banknotes size-3.5" aria-hidden="true"></span>Line total</span></th>
+                    <tr>
+                      <th class="sno-col cell-id"><span class="th">S.No</span></th>
+                      <th class="w-40"><span class="th"><span class="hero-hashtag" aria-hidden="true"></span>Code</span></th>
+                      <th><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Description</span></th>
+                      <th class="w-28 num"><span class="th"><span class="hero-bars-3" aria-hidden="true"></span>Qty</span></th>
+                      <th class="w-36 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Cost</span></th>
+                      <th class="w-32 num"><span class="th"><span class="hero-banknotes" aria-hidden="true"></span>Line total</span></th>
                       <th class="w-10"><span class="sr-only">Remove</span></th>
                     </tr>
                   </thead>
                   <tbody id="pu-lines"></tbody>
                 </table>
               </div>
-              <p class="rounded-field border border-warning/40 bg-warning/10 p-3 text-sm text-base-content"
-                 id="pu-scan-miss" hidden></p>
-              <p class="py-4 text-center text-xs text-fg-tertiary" id="pu-empty">
+              <p class="callout callout-warning" id="pu-scan-miss" hidden></p>
+              <p class="py-6 text-center text-ink-3" id="pu-empty">
                 Nothing added yet — scan or search above to add what arrived</p>
               <div class="w-full max-w-sm self-end" id="pu-total"></div>
-            </div>
+              </div>
+            </section>
 
-            <div class="flex flex-wrap items-center gap-3">
-              <button type="submit" id="pu-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save purchase</button>
-              <button type="button" id="pu-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-              <span class="text-xs text-fg-secondary" id="pu-msg" aria-live="polite"></span>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="submit" id="pu-save" class="btn btn-primary">Save purchase</button>
+              <button type="button" id="pu-cancel" class="btn btn-ghost">Cancel</button>
+              <span class="text-xs text-ink-2" id="pu-msg" aria-live="polite"></span>
             </div>
           </form>
-
-          <div class="flex flex-wrap items-end gap-3">
-            <label class="flex flex-col gap-1 text-xs text-fg-secondary min-w-56 flex-1">Search
-              <input id="it-filter" type="text" autocomplete="off"
-                     placeholder="Item code or description" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
-            </label>
-            <!-- A view, not a separate screen: the search box above still applies, so an
-                 owner can filter "what must I reorder" down to one supplier's range. -->
-            <button type="button" id="it-low-only" aria-pressed="false"
-                    class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
-              <span class="hero-exclamation-triangle size-4" aria-hidden="true"></span>
-              Low stock only
-            </button>
-          </div>
-
-          <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="grid-table w-full text-left" id="items-catalogue">
-              <thead>
-                <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                  <th class="w-44"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
-                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
-                  <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Rate</span></th>
-                  <th class="w-24 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-receipt-percent size-3.5" aria-hidden="true"></span>Tax %</span></th>
-                  <th class="w-20"><span class="flex items-center gap-1.5"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Unit</span></th>
-                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Stock</span></th>
-                  <th class="w-10"><span class="sr-only">Edit</span></th>
-                </tr>
-              </thead>
-              <tbody id="catalogue-body"></tbody>
-            </table>
-            <div class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center"
-                 id="catalogue-empty" hidden>
-              <span class="hero-cube size-8 text-fg-extra-light" aria-hidden="true"></span>
-              <p class="text-sm font-medium text-base-content">No items match</p>
-              <p class="text-xs text-fg-secondary">Clear the search, or add the item</p>
-            </div>
-          </div>
-          <p class="text-xs text-fg-tertiary" id="catalogue-count"></p>
         </div>
       </section>
 
       <section class="pane" id="pane-analytics" role="tabpanel">
         <header class="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <p class="mt-1 max-w-prose text-sm text-fg-secondary">What this till has
+            <p class="mt-0.5 max-w-prose text-ink-2">What this till has
               billed. Every figure is added up by the same code that priced the invoices,
               not recomputed here.</p>
           </div>
-          <label class="flex flex-col gap-1 text-xs text-fg-secondary w-44">Range
-            <select id="an-range" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
+          <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 w-44">Range
+            <select id="an-range" class="select w-full">
               <option value="week">This week</option>
               <option value="month" selected>This month</option>
               <option value="year">This financial year</option>
@@ -1160,8 +1186,8 @@
 
         <div class="flex flex-col gap-4">
           <div class="flex flex-wrap items-baseline justify-between gap-3">
-            <h2 class="text-lg font-semibold tracking-tight">Tax collected by day</h2>
-            <p class="flex items-center gap-4 text-xs text-fg-secondary">
+            <h2 class="section-title mb-0">Tax collected by day</h2>
+            <p class="flex items-center gap-4 text-xs text-ink-2">
               <span class="flex items-center gap-1.5">
                 <span class="size-2.5 rounded-sm bg-base-content"></span> CGST + SGST</span>
               <span class="flex items-center gap-1.5">
@@ -1173,20 +1199,20 @@
 
         <div class="grid gap-4 lg:grid-cols-2">
           <div class="flex flex-col gap-4">
-            <h2 class="text-lg font-semibold tracking-tight">How customers paid</h2>
+            <h2 class="section-title mb-0">How customers paid</h2>
             <div id="an-payments"></div>
           </div>
 
           <div class="flex flex-col gap-4">
-            <h2 class="text-lg font-semibold tracking-tight">What sold</h2>
+            <h2 class="section-title mb-0">What sold</h2>
             <div class="overflow-x-auto">
-              <table class="grid-table w-full text-left">
+              <table class="dt">
                 <thead>
-                  <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                    <th class="w-36"><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item Code</span></th>
-                    <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Description</span></th>
-                    <th class="w-20 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-bars-3 size-3.5" aria-hidden="true"></span>Qty</span></th>
-                    <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Revenue</span></th>
+                  <tr>
+                    <th class="w-36"><span class="th"><span class="hero-cube" aria-hidden="true"></span>Item Code</span></th>
+                    <th><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Description</span></th>
+                    <th class="w-20 num"><span class="th"><span class="hero-bars-3" aria-hidden="true"></span>Qty</span></th>
+                    <th class="w-32 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Revenue</span></th>
                   </tr>
                 </thead>
                 <tbody id="an-top"></tbody>
@@ -1195,31 +1221,30 @@
           </div>
         </div>
 
-        <div class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center"
-             id="an-empty" hidden>
-          <span class="hero-chart-bar size-8 text-fg-extra-light" aria-hidden="true"></span>
-          <p class="text-sm font-medium text-base-content">Nothing billed in this range</p>
-          <p class="text-xs text-fg-secondary">Widen the range, or raise an invoice on Billing</p>
-        </div>
+        <div class="empty" id="an-empty" hidden>
+              <span class="empty-icon"><span class="hero-chart-bar" aria-hidden="true"></span></span>
+              <p class="empty-title">Nothing billed in this range</p>
+              <p class="text-ink-2">Widen the range, or raise an invoice on Billing</p>
+            </div>
       </section>
 
       <section class="pane" id="pane-sync" role="tabpanel">
         <div class="flex flex-col gap-6">
           <header class="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">This till bills on
+              <p class="mt-0.5 max-w-prose text-ink-2">This till bills on
                 its own and sends copies to the back office in the background. Billing
                 never waits for it, so nothing here can stop you raising an invoice.</p>
             </div>
             <div class="flex shrink-0 items-center gap-3">
               <!-- Beside the manual button, because the two are one decision: either the
                    till keeps itself up to date, or somebody does it by hand. -->
-              <label class="flex h-9 cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary"
+              <label class="flex h-9 cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 text-sm text-ink-2"
                      id="auto-sync-label">
-                <input id="auto-sync" type="checkbox" class="accent-primary" checked />
+                <input id="auto-sync" type="checkbox" class="accent-brand" checked />
                 Sync automatically
               </label>
-              <button id="sync-now" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+              <button id="sync-now" type="button" class="btn btn-primary">
                 <span class="hero-arrow-path size-4" aria-hidden="true"></span> Sync Now
               </button>
             </div>
@@ -1230,27 +1255,27 @@
           <!-- Both of these settle WHICH TILL THIS IS, and both have to be right before
                a second till starts billing — not after. -->
           <div class="flex flex-col gap-2">
-            <h2 class="text-lg font-semibold tracking-tight">This till's name</h2>
-            <p class="max-w-prose text-sm text-fg-secondary">Every record this till writes
+            <h2 class="section-title mb-0">This till's name</h2>
+            <p class="max-w-prose text-ink-2">Every record this till writes
               is stamped with this name, and it is how the back office tells one till from
               another. It is generated when the app first runs; rename it to something
               the shop recognises if you like, but no two tills may share a name — when
               two of them edit the same customer at the same moment, the name is what
               decides whose edit wins.</p>
             <form class="flex flex-wrap items-end gap-3" id="node-form" autocomplete="off">
-              <label class="flex w-56 flex-col gap-1 text-xs text-fg-secondary">Name
+              <label class="flex w-56 flex-col gap-1 text-xs text-ink-2">Name
                 <input id="node-id" type="text" spellcheck="false" autocapitalize="characters"
                        maxlength="32" placeholder="COUNTER-1"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono uppercase" />
+                       class="input w-full uppercase" />
               </label>
-              <button type="submit" id="node-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Save name</button>
-              <span class="text-xs text-fg-secondary" id="node-msg" aria-live="polite"></span>
+              <button type="submit" id="node-save" class="btn">Save name</button>
+              <span class="text-xs text-ink-2" id="node-msg" aria-live="polite"></span>
             </form>
           </div>
 
           <div class="flex flex-col gap-2">
-            <h2 class="text-lg font-semibold tracking-tight">This till's invoice series</h2>
-            <p class="max-w-prose text-sm text-fg-secondary">Every till counts its own
+            <h2 class="section-title mb-0">This till's invoice series</h2>
+            <p class="max-w-prose text-ink-2">Every till counts its own
               invoices, so two tills billing without their own series would both reach
               <span class="font-mono" id="series-clash-example">RI-2026-0001</span> and
               their bills would clash. Give each one a short tag — <span
@@ -1258,39 +1283,39 @@
               initials — and leave the first till blank to keep the numbers it already
               has. GST allows a separate series per till.</p>
             <form class="flex flex-wrap items-end gap-3" id="series-form" autocomplete="off">
-              <label class="flex w-40 flex-col gap-1 text-xs text-fg-secondary">Series tag
+              <label class="flex w-40 flex-col gap-1 text-xs text-ink-2">Series tag
                 <input id="series-tag" type="text" spellcheck="false" autocapitalize="characters"
                        maxlength="3" placeholder="none"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono uppercase" />
+                       class="input w-full uppercase" />
               </label>
-              <div class="flex flex-col gap-1 text-xs text-fg-secondary">Next invoice
-                <span class="flex h-9 items-center font-mono text-sm text-base-content"
+              <div class="flex flex-col gap-1 text-xs font-medium text-ink-2">Next invoice
+                <span class="flex h-9 items-center font-mono text-sm text-ink"
                       id="series-sample">—</span>
               </div>
-              <button type="submit" id="series-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Save series</button>
-              <span class="text-xs text-fg-secondary" id="series-msg" aria-live="polite"></span>
+              <button type="submit" id="series-save" class="btn">Save series</button>
+              <span class="text-xs text-ink-2" id="series-msg" aria-live="polite"></span>
             </form>
           </div>
 
           <div class="flex flex-col gap-2">
-            <h2 class="text-lg font-semibold tracking-tight">Back office address</h2>
-            <p class="max-w-prose text-sm text-fg-secondary">Where copies are sent.
+            <h2 class="section-title mb-0">Back office address</h2>
+            <p class="max-w-prose text-ink-2">Where copies are sent.
               Leave it empty until you have one — the till keeps every invoice safely
               queued either way, and sends the backlog once an address is set.</p>
             <form class="flex flex-wrap items-end gap-3" id="endpoint-form" autocomplete="off">
-              <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-fg-secondary">Address
+              <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-ink-2">Address
                 <input id="sync-endpoint" type="url" spellcheck="false"
                        placeholder="https://backoffice.example.com/api/sync"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+                       class="input w-full" />
               </label>
-              <button type="submit" id="endpoint-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Save address</button>
-              <span class="text-xs text-fg-secondary" id="endpoint-msg" aria-live="polite"></span>
+              <button type="submit" id="endpoint-save" class="btn">Save address</button>
+              <span class="text-xs text-ink-2" id="endpoint-msg" aria-live="polite"></span>
             </form>
           </div>
 
           <div class="flex flex-col gap-2">
-            <h2 class="text-lg font-semibold tracking-tight">This till's token</h2>
-            <p class="max-w-prose text-sm text-fg-secondary">Register this till in the
+            <h2 class="section-title mb-0">This till's token</h2>
+            <p class="max-w-prose text-ink-2">Register this till in the
               back office and paste the token it gives you. It is stored on this computer
               only, and is never shown again once saved — if you lose it, issue a new one.</p>
 
@@ -1300,31 +1325,31 @@
                id="token-alert"></p>
 
             <form class="flex flex-wrap items-end gap-3" id="token-form" autocomplete="off">
-              <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-fg-secondary">Token
+              <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-ink-2">Token
                 <input id="sync-token" type="password" spellcheck="false"
                        autocomplete="off" placeholder="paste the token from the back office"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+                       class="input w-full" />
               </label>
-              <button type="submit" id="token-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Save token</button>
-              <span class="text-xs text-fg-secondary" id="token-msg" aria-live="polite"></span>
+              <button type="submit" id="token-save" class="btn">Save token</button>
+              <span class="text-xs text-ink-2" id="token-msg" aria-live="polite"></span>
             </form>
           </div>
 
           <div class="flex flex-col gap-2">
-            <h2 class="text-lg font-semibold tracking-tight">Signing secret</h2>
-            <p class="max-w-prose text-sm text-fg-secondary">The back office issues a
+            <h2 class="section-title mb-0">Signing secret</h2>
+            <p class="max-w-prose text-ink-2">The back office issues a
               signing secret with the token. Saved here, it signs everything this till
               sends, so the token alone is not enough to send in this till's name. Like the
               token, it stays on this computer and is never shown again.</p>
 
             <form class="flex flex-wrap items-end gap-3" id="signing-form" autocomplete="off">
-              <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-fg-secondary">Signing secret
+              <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-ink-2">Signing secret
                 <input id="sync-signing-secret" type="password" spellcheck="false"
                        autocomplete="off" placeholder="paste the signing secret from the back office"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+                       class="input w-full" />
               </label>
-              <button type="submit" id="signing-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Save secret</button>
-              <span class="text-xs text-fg-secondary" id="signing-msg" aria-live="polite"></span>
+              <button type="submit" id="signing-save" class="btn">Save secret</button>
+              <span class="text-xs text-ink-2" id="signing-msg" aria-live="polite"></span>
             </form>
           </div>
         </div>
@@ -1376,18 +1401,18 @@
               <span class="section-summary" data-section-summary="settings-discount"></span>
             </button>
             <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">How much of a bill a
+              <p class="mt-0.5 max-w-prose text-ink-2">How much of a bill a
                 cashier may discount on their own, counting line and invoice discounts
                 together. Anything above this needs an owner's username and password
                 before the invoice will save. Owners are never asked.</p>
             <div class="flex flex-wrap items-end gap-2">
-              <label class="flex w-40 flex-col gap-1 text-xs text-fg-secondary">
+              <label class="flex w-40 flex-col gap-1 text-xs text-ink-2">
                 Threshold (%)
                 <input id="dl-value" type="number" min="0" max="100" step="0.5"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 text-right font-mono tabular-nums" />
+                       class="input w-full text-right tnum" />
               </label>
-              <button id="dl-save" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save limit</button>
-              <span class="text-xs text-fg-secondary" id="dl-msg" aria-live="polite"></span>
+              <button id="dl-save" type="button" class="btn btn-primary">Save limit</button>
+              <span class="text-xs text-ink-2" id="dl-msg" aria-live="polite"></span>
             </div>
             </div>
           </section>
@@ -1402,17 +1427,17 @@
               <span class="section-summary" data-section-summary="settings-pricelists"></span>
             </button>
             <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">A customer is billed
+              <p class="mt-0.5 max-w-prose text-ink-2">A customer is billed
                 from the list they are assigned to, or from the default if they have none.
                 An item with no rate on a list is billed at its base rate, so a list only
                 has to price what it actually changes.</p>
 
             <div class="overflow-x-auto">
-              <table class="grid-table w-full text-left">
+              <table class="dt">
                 <thead>
-                  <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                    <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Name</span></th>
-                    <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-check-circle size-3.5" aria-hidden="true"></span>Default</span></th>
+                  <tr>
+                    <th><span class="th"><span class="hero-scale" aria-hidden="true"></span>Name</span></th>
+                    <th class="w-32"><span class="th"><span class="hero-check-circle" aria-hidden="true"></span>Default</span></th>
                     <th class="w-40"><span class="sr-only">Actions</span></th>
                   </tr>
                 </thead>
@@ -1421,15 +1446,15 @@
             </div>
 
             <div class="flex flex-wrap items-end gap-2">
-              <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs text-fg-secondary">
+              <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs font-medium text-ink-2">
                 New price list
                 <input id="pl-name" type="text" autocomplete="off" placeholder="e.g. Wholesale"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
+                       class="input w-full" />
               </label>
-              <button id="pl-add" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+              <button id="pl-add" type="button" class="btn btn-primary">
                 <span class="hero-plus size-4" aria-hidden="true"></span> Add list
               </button>
-              <span class="text-xs text-fg-secondary" id="pl-msg" aria-live="polite"></span>
+              <span class="text-xs text-ink-2" id="pl-msg" aria-live="polite"></span>
             </div>
             </div>
           </section>
@@ -1444,32 +1469,32 @@
               <span class="section-summary" data-section-summary="settings-scanner"></span>
             </button>
             <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">A barcode scanner
+              <p class="mt-0.5 max-w-prose text-ink-2">A barcode scanner
                 types like a keyboard, only far faster. The console calls a burst of
                 keystrokes a scan when they arrive closer together than this, on average,
                 and end with Enter. Lower it if ordinary typing is being mistaken for a
                 scan; raise it if a slow scanner is not being recognised.</p>
             <div class="flex flex-wrap items-end gap-2">
-              <label class="flex w-48 flex-col gap-1 text-xs text-fg-secondary">
+              <label class="flex w-48 flex-col gap-1 text-xs font-medium text-ink-2">
                 Keystroke gap (ms)
                 <input id="sc-value" type="number" min="5" max="500" step="5"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 text-right font-mono tabular-nums" />
+                       class="input w-full text-right tnum" />
               </label>
-              <button id="sc-save" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save threshold</button>
-              <span class="text-xs text-fg-secondary" id="sc-msg" aria-live="polite"></span>
+              <button id="sc-save" type="button" class="btn btn-primary">Save threshold</button>
+              <span class="text-xs text-ink-2" id="sc-msg" aria-live="polite"></span>
             </div>
 
             <!-- Nothing here touches the catalogue or a bill. It reports what the
                  detector made of the keystrokes, so a shop can check its own scanner
                  before trusting it at the counter. -->
-            <div class="flex flex-col gap-2 rounded-field border border-base-300 bg-base-200/60 p-3">
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">
+            <div class="flex flex-col gap-2 rounded-field border border-line bg-base-200/60 p-3">
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">
                 Scan a barcode here to test detection
                 <input id="sc-test" type="text" autocomplete="off" spellcheck="false"
                        placeholder="Scan into this box — nothing is saved"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 font-mono" />
+                       class="input w-full" />
               </label>
-              <p class="text-sm text-fg-secondary" id="sc-test-result" aria-live="polite">
+              <p class="text-sm text-ink-2" id="sc-test-result" aria-live="polite">
                 Nothing scanned yet.</p>
             </div>
             </div>
@@ -1485,16 +1510,16 @@
               <span class="section-summary" data-section-summary="settings-demo">Sample customers and stock</span>
             </button>
             <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">This console shipped
+              <p class="mt-0.5 max-w-prose text-ink-2">This console shipped
                 with sample customers and stock so it could be tried out before real
                 billing began. Clearing them removes only the seeded rows nothing has been
                 billed against — invoices, credit notes, and anything they reference stay
                 exactly as they are.</p>
             <div class="flex flex-wrap items-center gap-3">
-              <button id="demo-clear" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-error/40 bg-base-100 px-3 text-sm font-medium text-error transition-colors hover:bg-error/10">
+              <button id="demo-clear" type="button" class="btn btn-danger">
                 <span class="hero-trash size-4" aria-hidden="true"></span> Clear Demo Data
               </button>
-              <span class="text-xs text-fg-secondary" id="demo-msg" aria-live="polite"></span>
+              <span class="text-xs text-ink-2" id="demo-msg" aria-live="polite"></span>
             </div>
             </div>
           </section>
@@ -1505,156 +1530,156 @@
       <!-- Customers: the list, and one customer's ledger. Promoted from "a form that
            appears while billing" to a screen of its own, because a running account is
            something you look at between sales rather than during one. -->
-      <section class="pane" id="pane-customers" role="tabpanel">
-        <div class="flex flex-1 flex-col gap-4"
-             id="customers-list-card">
-          <header>
-            <p class="mt-1 max-w-prose text-sm text-fg-secondary">Everyone billed on this
-              console, and what each of them still owes. Sort by Outstanding to see who
-              owes the most.</p>
-          </header>
+      <!-- Customers, as the web's /customers: filters, a count line, the table. A row
+           opens the customer as a record page — the web's /customers/:id — with their
+           balance, their details and every entry on their account. -->
+      <section class="pane pane-flush" id="pane-customers" role="tabpanel">
+        <div class="flex flex-1 flex-col" id="customers-list-card">
+          <form class="viewbar-row" id="customer-filters" autocomplete="off">
+            <label class="search min-w-48 flex-1">
+              <span class="hero-magnifying-glass" aria-hidden="true"></span>
+              <input id="cu-filter" type="text" class="input w-full input-sm" aria-label="Search"
+                     placeholder="Name or mobile" />
+            </label>
+            <select id="cu-sort" class="select input-sm w-auto" aria-label="Sort by">
+              <option value="outstanding_desc">Most owed first</option>
+              <option value="outstanding_asc">Least owed first</option>
+              <option value="name">Name</option>
+            </select>
+            <label class="check-label">
+              <input id="cu-owing" type="checkbox" class="checkbox" /> Owing only
+            </label>
+          </form>
 
-          <div class="flex flex-wrap items-end gap-3">
-            <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs text-fg-secondary">Search
-              <input id="cu-filter" type="text" autocomplete="off"
-                     placeholder="Name or mobile number" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10" />
-            </label>
-            <label class="flex w-48 flex-col gap-1 text-xs text-fg-secondary">Sort by
-              <select id="cu-sort" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8">
-                <option value="outstanding_desc">Outstanding — most first</option>
-                <option value="outstanding_asc">Outstanding — least first</option>
-                <option value="name">Name</option>
-              </select>
-            </label>
-            <label class="inline-flex h-9 cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200 has-[:checked]:text-base-content">
-              <input id="cu-owing" type="checkbox" class="accent-primary" /> Owing only
-            </label>
+          <div class="viewbar justify-between text-ink-2">
+            <span class="tnum" id="customers-count"></span>
+            <span class="tnum" id="customers-owed"></span>
           </div>
 
-          <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="grid-table w-full text-left">
+          <div class="dt-wrap">
+            <table class="dt">
               <thead>
-                <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-identification size-3.5" aria-hidden="true"></span>Name</span></th>
-                  <th class="w-36"><span class="flex items-center gap-1.5"><span class="col-icon hero-device-phone-mobile size-3.5" aria-hidden="true"></span>Mobile</span></th>
-                  <th class="w-28 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Invoices</span></th>
-                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Last billed</span></th>
-                  <th class="w-40 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Outstanding</span></th>
+                <tr>
+                  <th class="sno-col cell-id"><span class="th">S.No</span></th>
+                  <th><span class="th"><span class="hero-user" aria-hidden="true"></span>Name</span></th>
+                  <th><span class="th"><span class="hero-identification" aria-hidden="true"></span>GSTIN</span></th>
+                  <th><span class="th"><span class="hero-phone" aria-hidden="true"></span>Mobile</span></th>
+                  <th class="num"><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Invoices</span></th>
+                  <th><span class="th"><span class="hero-calendar" aria-hidden="true"></span>Last billed</span></th>
+                  <th class="num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Outstanding</span></th>
+                  <th class="cell-actions"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
               <tbody id="customers-body"></tbody>
             </table>
-            <div class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center"
-                 id="customers-empty" hidden>
-              <span class="hero-identification size-8 text-fg-extra-light" aria-hidden="true"></span>
-              <p class="text-sm font-medium text-base-content">No customers match</p>
-            </div>
           </div>
-          <p class="text-xs text-fg-secondary" id="customers-count"></p>
+
+          <div class="empty" id="customers-empty" hidden>
+            <span class="empty-icon"><span class="hero-users" aria-hidden="true"></span></span>
+            <p class="empty-title">No customers match</p>
+            <p class="text-ink-2">Customers are added from the bill, by their mobile number.</p>
+          </div>
         </div>
 
-        <!-- One customer's passbook. -->
-        <div class="flex flex-1 flex-col gap-4"
-             id="ledger-card" hidden>
-          <header class="flex flex-wrap items-start justify-between gap-4">
-            <div class="min-w-0">
-              <h1 class="text-xl font-semibold tracking-tight" id="lg-name"></h1>
-              <p class="mt-1 text-sm text-fg-secondary" id="lg-meta"></p>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <button id="lg-pay" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
-                <span class="hero-banknotes size-4" aria-hidden="true"></span> Record Payment
-              </button>
-              <button id="lg-back" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">
-                <span class="hero-arrow-left size-4" aria-hidden="true"></span> All customers
-              </button>
-              <button id="lg-delete" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-error/40 bg-base-100 px-3 text-sm font-medium text-error transition-colors hover:border-error hover:bg-error hover:text-white" hidden>Delete</button>
-              <span class="text-xs text-fg-secondary" id="lg-msg" aria-live="polite"></span>
-            </div>
-          </header>
+        <!-- One customer, as the web's customer page. The name and the actions are in the
+             topbar (setView); this is the body. -->
+        <div class="panel-body" id="ledger-card" hidden>
+          <div class="max-w-4xl space-y-12">
+            <p class="text-xs text-ink-2" id="lg-msg" aria-live="polite"></p>
 
-          <!-- The one number somebody opens this screen for. -->
-          <div class="flex flex-wrap items-end justify-between gap-4 rounded-box border border-base-300 bg-base-200/60 px-4 py-3">
-            <div>
-              <p class="text-2xs font-medium uppercase tracking-wider text-fg-light"
-                 id="lg-balance-label">Outstanding</p>
-              <p class="font-mono text-3xl font-semibold tabular-nums" id="lg-balance"></p>
-            </div>
-            <dl class="flex flex-wrap gap-6 text-right">
-              <div>
-                <dt class="text-2xs uppercase tracking-wider text-fg-light">Billed</dt>
-                <dd class="font-mono text-sm tabular-nums" id="lg-billed"></dd>
+            <section>
+              <div class="stats">
+                <div class="stat">
+                  <div class="stat-label"><span class="hero-scale" aria-hidden="true"></span><span id="lg-balance-label">Outstanding</span></div>
+                  <div class="stat-value" id="lg-balance"></div>
+                </div>
+                <div class="stat">
+                  <div class="stat-label"><span class="hero-document-text" aria-hidden="true"></span>Billed</div>
+                  <div class="stat-value" id="lg-billed"></div>
+                </div>
+                <div class="stat">
+                  <div class="stat-label"><span class="hero-banknotes" aria-hidden="true"></span>Received</div>
+                  <div class="stat-value" id="lg-paid"></div>
+                </div>
+                <div class="stat">
+                  <div class="stat-label"><span class="hero-receipt-refund" aria-hidden="true"></span>Credited</div>
+                  <div class="stat-value" id="lg-credited"></div>
+                </div>
               </div>
-              <div>
-                <dt class="text-2xs uppercase tracking-wider text-fg-light">Received</dt>
-                <dd class="font-mono text-sm tabular-nums" id="lg-paid"></dd>
-              </div>
-              <div>
-                <dt class="text-2xs uppercase tracking-wider text-fg-light">Credited</dt>
-                <dd class="font-mono text-sm tabular-nums" id="lg-credited"></dd>
-              </div>
-            </dl>
-          </div>
+            </section>
 
-          <!-- Owner-only: what this buyer may owe at once. -->
-          <div class="flex flex-wrap items-end gap-2" id="lg-limit-row" hidden>
-            <label class="flex w-48 flex-col gap-1 text-xs text-fg-secondary">Credit limit (₹)
-              <input id="lg-limit" type="number" min="0" step="any" placeholder="No limit"
-                     class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 text-right font-mono tabular-nums" />
-            </label>
-            <button id="lg-limit-save" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Save limit</button>
-            <span class="text-xs text-fg-secondary" id="lg-limit-msg" aria-live="polite"></span>
-          </div>
-
-          <!-- Record Payment, opened from the button above. -->
-          <form class="flex flex-col gap-3 rounded-field border border-base-300 bg-base-200/60 p-4"
-                id="payment-form" hidden autocomplete="off">
-            <p class="text-2xs font-medium uppercase tracking-wider text-fg-light">Record payment</p>
-            <div class="grid grid-cols-[repeat(auto-fit,minmax(170px,1fr))] gap-3">
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Amount (₹)
+            <!-- Record a payment, opened from the topbar. -->
+            <form class="card" id="payment-form" hidden autocomplete="off">
+              <div class="card-head">Record payment</div>
+              <div class="p-3">
+            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Amount (₹)
                 <input id="pm-amount" type="number" min="0" step="any" required
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto text-right font-mono tabular-nums" /></label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Method
-                <select id="pm-method" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8 mt-auto">
+                       class="input w-full mt-auto text-right tnum" /></label>
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Method
+                <select id="pm-method" class="select w-full mt-auto">
                   <option value="cash">Cash</option>
                   <option value="upi">UPI</option>
                   <option value="card">Card</option>
                   <option value="bank transfer">Bank Transfer</option>
                 </select></label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Date
-                <input id="pm-date" type="date" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" /></label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Against
-                <select id="pm-invoice" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8 mt-auto"></select></label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary sm:col-span-2">Note
-                <span class="text-fg-tertiary">(optional)</span>
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Date
+                <input id="pm-date" type="date" class="input w-full mt-auto" /></label>
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Against
+                <select id="pm-invoice" class="select w-full mt-auto"></select></label>
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 sm:col-span-2">Note
+                <span class="text-ink-3">(optional)</span>
                 <input id="pm-notes" type="text" placeholder="e.g. NEFT ref 88123"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" /></label>
+                       class="input w-full mt-auto" /></label>
             </div>
-            <div class="flex flex-wrap items-center gap-3">
-              <button type="submit" id="pm-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Record payment</button>
-              <button type="button" id="pm-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-              <span class="text-xs text-fg-secondary" id="pm-msg" aria-live="polite"></span>
-            </div>
-          </form>
+              </div>
+              <div class="flex flex-wrap items-center justify-end gap-2 border-t border-line px-3 py-2.5">
+                <span class="mr-auto text-xs text-ink-2" id="pm-msg" aria-live="polite"></span>
+                <button type="button" id="pm-cancel" class="btn btn-ghost">Cancel</button>
+                <button type="submit" id="pm-save" class="btn btn-primary">Record payment</button>
+              </div>
+            </form>
 
-          <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="grid-table w-full text-left">
-              <thead>
-                <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                  <th class="w-28"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Date</span></th>
-                  <th class="w-44"><span class="flex items-center gap-1.5"><span class="col-icon hero-hashtag size-3.5" aria-hidden="true"></span>Reference</span></th>
-                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-information-circle size-3.5" aria-hidden="true"></span>Detail</span></th>
-                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Amount</span></th>
-                  <th class="w-36 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-scale size-3.5" aria-hidden="true"></span>Balance</span></th>
-                </tr>
-              </thead>
-              <tbody id="ledger-body"></tbody>
-            </table>
-            <div class="flex flex-1 flex-col items-center justify-center gap-2 px-4 py-12 text-center"
-                 id="ledger-empty" hidden>
-              <span class="hero-document-text size-8 text-fg-extra-light" aria-hidden="true"></span>
-              <p class="text-sm font-medium text-base-content">Nothing billed to them yet</p>
-            </div>
+            <section>
+              <div class="mb-3"><h2 class="section-title mb-0">Details</h2></div>
+              <dl class="fields tabular-nums sm:grid-cols-[12rem_minmax(0,1fr)]" id="lg-fields"></dl>
+              <!-- Owner-only: what this buyer may owe at once. -->
+              <div class="mt-3 flex flex-wrap items-end gap-2" id="lg-limit-row" hidden>
+                <label class="flex w-48 flex-col gap-1 text-xs font-medium text-ink-2">Change the limit (₹)
+                  <input id="lg-limit" type="number" min="0" step="any" placeholder="No limit"
+                         class="input w-full text-right tnum" />
+                </label>
+                <button id="lg-limit-save" type="button" class="btn">Save limit</button>
+                <span class="text-xs text-ink-2" id="lg-limit-msg" aria-live="polite"></span>
+              </div>
+            </section>
+
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Account</h2>
+                <p class="mt-0.5 text-ink-2">Every invoice, payment and credit note, oldest first, with the balance after each.</p>
+              </div>
+              <div class="dt-wrap">
+                <table class="dt">
+                  <thead>
+                    <tr>
+                      <th class="sno-col cell-id"><span class="th">S.No</span></th>
+                      <th><span class="th"><span class="hero-calendar" aria-hidden="true"></span>Date</span></th>
+                      <th><span class="th"><span class="hero-hashtag" aria-hidden="true"></span>Reference</span></th>
+                      <th><span class="th"><span class="hero-information-circle" aria-hidden="true"></span>Detail</span></th>
+                      <th class="num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Amount</span></th>
+                      <th class="num"><span class="th"><span class="hero-scale" aria-hidden="true"></span>Balance</span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="ledger-body"></tbody>
+                </table>
+              </div>
+              <div class="empty" id="ledger-empty" hidden>
+                <span class="empty-icon"><span class="hero-document-text" aria-hidden="true"></span></span>
+                <p class="empty-title">Nothing billed yet</p>
+                <p class="text-ink-2">No invoice has been raised for this customer.</p>
+              </div>
+            </section>
           </div>
         </div>
       </section>
@@ -1666,57 +1691,57 @@
         <div class="flex flex-col gap-4">
           <header class="flex flex-wrap items-start justify-between gap-4">
             <div>
-              <p class="mt-1 max-w-prose text-sm text-fg-secondary">Everyone who can
+              <p class="mt-0.5 max-w-prose text-ink-2">Everyone who can
                 sign in on this computer. Owners can bill and manage these accounts;
                 cashiers can only bill.</p>
             </div>
-            <button id="user-add-toggle" type="button" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">
+            <button id="user-add-toggle" type="button" class="btn btn-primary">
               <span class="hero-plus size-4" aria-hidden="true"></span> Add User
             </button>
           </header>
 
-          <form class="flex flex-col gap-4 border-b border-base-300 pb-6" id="user-form"
+          <form class="flex flex-col gap-4 border-b border-line pb-6" id="user-form"
                 autocomplete="off" hidden>
             <div class="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Display Name
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Display Name
                 <input id="user-name" type="text" required placeholder="e.g. Anand Kumar"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+                       class="input w-full mt-auto" />
               </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Username
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Username
                 <input id="user-user" type="text" autocapitalize="off" spellcheck="false"
                        required placeholder="what they will type to sign in"
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+                       class="input w-full mt-auto" />
               </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Role
-                <select id="user-role" class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 appearance-none pr-8 mt-auto">
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Role
+                <select id="user-role" class="select w-full mt-auto">
                   <option value="cashier" selected>Cashier</option>
                   <option value="owner">Owner</option>
                 </select>
               </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Password
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Password
                 <input id="user-pass" type="password" autocomplete="new-password" required
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+                       class="input w-full mt-auto" />
               </label>
-              <label class="flex flex-col gap-1 text-xs text-fg-secondary">Confirm Password
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Confirm Password
                 <input id="user-pass2" type="password" autocomplete="new-password" required
-                       class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+                       class="input w-full mt-auto" />
               </label>
             </div>
             <div class="flex flex-wrap items-center gap-3">
-              <button type="submit" id="user-save" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Create User</button>
-              <button type="button" id="user-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-              <span class="text-xs text-fg-secondary" id="user-msg" aria-live="polite"></span>
+              <button type="submit" id="user-save" class="btn btn-primary">Create User</button>
+              <button type="button" id="user-cancel" class="btn">Cancel</button>
+              <span class="text-xs text-ink-2" id="user-msg" aria-live="polite"></span>
             </div>
           </form>
 
           <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="grid-table w-full text-left">
+            <table class="dt">
               <thead>
-                <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                  <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-identification size-3.5" aria-hidden="true"></span>Display Name</span></th>
-                  <th class="w-48"><span class="flex items-center gap-1.5"><span class="col-icon hero-user-circle size-3.5" aria-hidden="true"></span>Username</span></th>
-                  <th class="w-32"><span class="flex items-center gap-1.5"><span class="col-icon hero-user-group size-3.5" aria-hidden="true"></span>Role</span></th>
-                  <th class="w-36"><span class="flex items-center gap-1.5"><span class="col-icon hero-calendar-days size-3.5" aria-hidden="true"></span>Created</span></th>
+                <tr>
+                  <th><span class="th"><span class="hero-identification" aria-hidden="true"></span>Display Name</span></th>
+                  <th class="w-48"><span class="th"><span class="hero-user-circle" aria-hidden="true"></span>Username</span></th>
+                  <th class="w-32"><span class="th"><span class="hero-user-group" aria-hidden="true"></span>Role</span></th>
+                  <th class="w-36"><span class="th"><span class="hero-calendar-days" aria-hidden="true"></span>Created</span></th>
                 </tr>
               </thead>
               <tbody id="user-list"></tbody>
@@ -1732,25 +1757,25 @@
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-300/70 p-4"
          id="approval-overlay" hidden role="dialog" aria-modal="true"
          aria-labelledby="approval-title">
-      <form class="flex w-full max-w-sm flex-col gap-4 rounded-box border border-base-300 bg-base-100 p-5 shadow-sm"
+      <form class="flex w-full max-w-sm flex-col gap-4 rounded-box border border-line bg-surface p-5 shadow-sm"
             id="approval-form" autocomplete="off">
         <div>
-          <h2 class="text-lg font-semibold tracking-tight" id="approval-title">Owner approval</h2>
-          <p class="mt-1 text-sm text-fg-secondary" id="approval-why"></p>
+          <h2 class="section-title mb-0" id="approval-title">Owner approval</h2>
+          <p class="mt-1 text-sm text-ink-2" id="approval-why"></p>
         </div>
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Owner username
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Owner username
           <input id="ap-user" type="text" autocapitalize="off" spellcheck="false" required
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+                 class="input w-full mt-auto" />
         </label>
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Owner password
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Owner password
           <input id="ap-pass" type="password" autocomplete="off" required
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+                 class="input w-full mt-auto" />
         </label>
         <div class="flex flex-wrap items-center gap-3">
-          <button type="submit" id="ap-ok" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Approve &amp; save</button>
-          <button type="button" id="ap-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
+          <button type="submit" id="ap-ok" class="btn btn-primary">Approve &amp; save</button>
+          <button type="button" id="ap-cancel" class="btn">Cancel</button>
         </div>
-        <p class="min-h-[18px] text-xs text-fg-secondary" id="ap-msg" aria-live="polite"></p>
+        <p class="min-h-[18px] text-xs text-ink-2" id="ap-msg" aria-live="polite"></p>
       </form>
     </div>
 
@@ -1762,27 +1787,27 @@
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-300/70 p-4"
          id="adjust-overlay" hidden role="dialog" aria-modal="true"
          aria-labelledby="adjust-title">
-      <form class="flex w-full max-w-sm flex-col gap-4 rounded-box border border-base-300 bg-base-100 p-5 shadow-sm"
+      <form class="flex w-full max-w-sm flex-col gap-4 rounded-box border border-line bg-surface p-5 shadow-sm"
             id="adjust-form" autocomplete="off">
         <div>
-          <h2 class="text-lg font-semibold tracking-tight" id="adjust-title">Stock adjustment</h2>
-          <p class="mt-1 text-sm text-fg-secondary" id="adjust-what"></p>
+          <h2 class="section-title mb-0" id="adjust-title">Stock adjustment</h2>
+          <p class="mt-1 text-sm text-ink-2" id="adjust-what"></p>
         </div>
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Counted quantity
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Counted quantity
           <input id="adj-qty" type="number" step="0.001" min="0" required
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto font-mono text-right tabular-nums" />
+                 class="input w-full mt-auto text-right tnum" />
         </label>
-        <label class="flex flex-col gap-1 text-xs text-fg-secondary">Reason
+        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Reason
           <input id="adj-reason" type="text" required
                  placeholder="e.g. Three bags split in the rain"
-                 class="h-9 w-full rounded-field border border-base-300 bg-base-100 px-3 text-sm text-base-content placeholder:text-fg-light focus:outline-none focus:border-base-content/30 focus:ring-2 focus:ring-base-content/10 mt-auto" />
+                 class="input w-full mt-auto" />
         </label>
-        <p class="text-xs text-fg-tertiary" id="adj-delta" aria-live="polite"></p>
+        <p class="text-xs text-ink-3" id="adj-delta" aria-live="polite"></p>
         <div class="flex flex-wrap items-center gap-3">
-          <button type="submit" id="adj-ok" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Save correction</button>
-          <button type="button" id="adj-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
+          <button type="submit" id="adj-ok" class="btn btn-primary">Save correction</button>
+          <button type="button" id="adj-cancel" class="btn">Cancel</button>
         </div>
-        <p class="min-h-[18px] text-xs text-fg-secondary" id="adj-msg" aria-live="polite"></p>
+        <p class="min-h-[18px] text-xs text-ink-2" id="adj-msg" aria-live="polite"></p>
       </form>
     </div>
 
@@ -1792,44 +1817,44 @@
          refuses a conversion that leaves any of these unanswered. -->
     <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-300/70 p-4"
          id="drift-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="drift-title">
-      <div class="flex w-full max-w-2xl flex-col gap-4 rounded-box border border-base-300 bg-base-100 p-5 shadow-sm">
+      <div class="flex w-full max-w-2xl flex-col gap-4 rounded-box border border-line bg-surface p-5 shadow-sm">
         <div>
-          <h2 class="text-lg font-semibold tracking-tight" id="drift-title">Convert to invoice</h2>
-          <p class="mt-1 text-sm text-fg-secondary" id="drift-what"></p>
+          <h2 class="section-title mb-0" id="drift-title">Convert to invoice</h2>
+          <p class="mt-1 text-sm text-ink-2" id="drift-what"></p>
         </div>
 
         <!-- Asked here rather than on the quotation screen, because this is the moment a
              payment decision exists: a quote is not paid by anything. -->
         <div class="flex flex-wrap items-center gap-2" id="conv-pay" role="radiogroup"
              aria-label="Payment type">
-          <span class="mr-1 text-sm text-fg-secondary">Payment</span>
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-            <input type="radio" name="conv-payment" value="upi" class="accent-primary" /><span>UPI</span></label>
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-            <input type="radio" name="conv-payment" value="cash" checked class="accent-primary" /><span>Cash</span></label>
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-            <input type="radio" name="conv-payment" value="card" class="accent-primary" /><span>Card</span></label>
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-            <input type="radio" name="conv-payment" value="credit" class="accent-primary" /><span>Credit / On Account</span></label>
+          <span class="mr-1 text-sm text-ink-2">Payment</span>
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+            <input type="radio" name="conv-payment" value="upi" class="accent-brand" /><span>UPI</span></label>
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+            <input type="radio" name="conv-payment" value="cash" checked class="accent-brand" /><span>Cash</span></label>
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+            <input type="radio" name="conv-payment" value="card" class="accent-brand" /><span>Card</span></label>
+          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
+            <input type="radio" name="conv-payment" value="credit" class="accent-brand" /><span>Credit / On Account</span></label>
         </div>
 
         <div class="max-h-80 overflow-y-auto" id="drift-table" hidden>
-          <table class="grid-table w-full text-left">
+          <table class="dt">
             <thead>
-              <tr class="text-xs font-semibold uppercase tracking-wider text-fg-secondary">
-                <th class=""><span class="flex items-center gap-1.5"><span class="col-icon hero-cube size-3.5" aria-hidden="true"></span>Item</span></th>
-                <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-document-text size-3.5" aria-hidden="true"></span>Quoted</span></th>
-                <th class="w-32 text-right"><span class="flex items-center gap-1.5 justify-end"><span class="col-icon hero-currency-rupee size-3.5" aria-hidden="true"></span>Now</span></th>
-                <th class="w-56"><span class="flex items-center gap-1.5"><span class="col-icon hero-check-circle size-3.5" aria-hidden="true"></span>Bill at</span></th>
+              <tr>
+                <th><span class="th"><span class="hero-cube" aria-hidden="true"></span>Item</span></th>
+                <th class="w-32 num"><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Quoted</span></th>
+                <th class="w-32 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Now</span></th>
+                <th class="w-56"><span class="th"><span class="hero-check-circle" aria-hidden="true"></span>Bill at</span></th>
               </tr>
             </thead>
             <tbody id="drift-body"></tbody>
           </table>
         </div>
         <div class="flex flex-wrap items-center gap-3">
-          <button type="button" id="drift-ok" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Convert</button>
-          <button type="button" id="drift-cancel" class="inline-flex h-9 shrink-0 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Cancel</button>
-          <span class="text-xs text-fg-secondary" id="drift-msg" aria-live="polite"></span>
+          <button type="button" id="drift-ok" class="btn btn-primary">Convert</button>
+          <button type="button" id="drift-cancel" class="btn">Cancel</button>
+          <span class="text-xs text-ink-2" id="drift-msg" aria-live="polite"></span>
         </div>
       </div>
     </div>
@@ -1845,9 +1870,9 @@
       <div class="print-bar">
         <span class="font-mono text-sm" id="print-label"></span>
         <button id="print-now" type="button"
-                class="inline-flex h-9 items-center gap-2 rounded-field bg-primary px-3.5 text-sm font-medium text-primary-content transition-colors hover:bg-primary/90">Print</button>
+                class="btn btn-primary">Print</button>
         <button id="print-close" type="button"
-                class="inline-flex h-9 items-center gap-2 rounded-field border border-base-300 bg-base-100 px-3 text-sm text-fg-secondary transition-colors hover:bg-base-200 hover:text-base-content">Close</button>
+                class="btn">Close</button>
       </div>
       <div class="sheet" id="print-sheet"></div>
     </div>

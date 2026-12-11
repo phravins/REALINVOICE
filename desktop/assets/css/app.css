@@ -2,11 +2,10 @@
  * The Office Console's stylesheet source. Compiled by the Tailwind v4 standalone binary
  * into ../../frontend/tailwind.css, which is what index.html loads and what Tauri embeds.
  *
- * Everything below the font faces is ported from the Back-Office Web (QuantumBilling), on
- * purpose and close to verbatim: the type scale, both OKLCH themes and the interaction
- * rules are the same tokens, so the two runtimes are visually the same product rather
- * than two apps that happen to bill the same way. A colour or a step changed here should
- * be changed there too.
+ * The design is RealInvoice Web's. Its CSS is copied, not re-typed, into ./web/ by
+ * tools/sync-web-css.sh; what follows those imports is only what a desktop needs on top
+ * (daisyUI pointed at the web's tokens for screens not yet rebuilt, the icon plugin,
+ * the fonts). A colour or a size is changed in the web, never here.
  *
  * There is no Node and no node_modules. daisyUI and the icon set are vendored under
  * ../vendor, and the compiler is one binary fetched by tools/fetch-tailwind.sh.
@@ -39,6 +38,8 @@
 @import "./web/transacct-ui.css";
 @import "./web/realinvoice-bridge.css";
 @import "./web/palette.css";
+@import "./web/app-rules.css";
+@import "./web/invoice.css";
 
 /* --------------------------------------------------- old names, until they are gone
 
@@ -85,53 +86,10 @@
     U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* ------------------------------------------------------- the Twenty type scale
-
-   Ported from Twenty CRM's design tokens (packages/twenty-ui/design-tokens/font.ts),
-   which are declared in rem against a 13px root:
-
-     xxs 0.625  xs 0.85  sm 0.92  md 1  lg 1.23  xl 1.54  xxl 1.85
-
-   At 13px those land on 8.1 / 11 / 12 / 13 / 16 / 20 / 24 — the round numbers are how you
-   know the root is 13 and not 16. This app keeps Tailwind's class names, so each name is
-   pinned to the Twenty step nearest the size it already was. The order never changes, so
-   nothing in the app moves rank; two pairs collapse onto one value because Twenty has six
-   usable steps where this scale had eight.
-
-     text-2xs  10.5 → 11    text-lg   15 → 16
-     text-xs   12   → 12    text-xl   16 → 20
-     text-sm   13   → 13    text-2xl  20 → 20
-     text-base 13.5 → 13    text-3xl  24 → 24
-
-   text-xl is the one step that goes up rather than down. A page <h1> and the section <h2>
-   under it are both semibold, so with nothing but size between them they have to be
-   different sizes or they are not a hierarchy — and at 16 and 15 they very nearly were
-   not. Twenty's scale has no step between 13 and 16, so the title takes the next one up
-   and the gap becomes the obvious 16/20 rather than a point and a half nobody can see.
-
-   Line heights are Twenty's two ratios rather than fixed rems: 1.5 for anything read in
-   quantity, 1.1 for display sizes, which is what stops a 20px figure from carrying the
-   leading of a paragraph. */
+/* The type scale is the web's own, in web/app-rules.css: `text-sm` is 13px body text,
+   `text-base` 16px, `text-lg` 20px, `text-xl` 24px. Markup copied from the web therefore
+   lands at the web's sizes. Only the console's colour aliases are declared here. */
 @theme {
-  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
-
-  --text-2xs: 0.6875rem; /* 11px — caps labels (Twenty xs) */
-  --text-2xs--line-height: 1.5;
-  --text-xs: 0.75rem; /* 12px — meta, hints (Twenty sm) */
-  --text-xs--line-height: 1.5;
-  --text-sm: 0.8125rem; /* 13px — body, tables, forms (Twenty md) */
-  --text-sm--line-height: 1.5;
-  --text-base: 0.8125rem; /* 13px (Twenty md) */
-  --text-base--line-height: 1.5;
-  --text-lg: 1rem; /* 16px — section headings (Twenty lg) */
-  --text-lg--line-height: 1.1;
-  --text-xl: 1.25rem; /* 20px — every page <h1> (Twenty xl) */
-  --text-xl--line-height: 1.1;
-  --text-2xl: 1.25rem; /* 20px — stat figures, the grand total (Twenty xl) */
-  --text-2xl--line-height: 1.1;
-  --text-3xl: 1.5rem; /* 24px (Twenty xxl) */
-  --text-3xl--line-height: 1.1;
-
   /* The five font colours, bound to the per-theme ramp declared below. Tailwind emits
      text-fg-* from these, which is what the app writes instead of mixing its own
      opacity. */
@@ -174,12 +132,16 @@
    whole palette. */
 @plugin "../vendor/daisyui/index.js" {
   themes: false;
-  /* daisyUI's .btn compiles into Tailwind's utilities layer, which outranks the kit's
-     .btn in the components layer — so .btn-primary, .btn-danger and the rest matched
-     the element and then lost, with no error anywhere. Excluded so the web's button is
-     the only button. The component is called `button` in daisyUI's own index, which is
-     the name `exclude` matches against — `btn`, the class, excludes nothing. */
-  exclude: button;
+  /* No daisyUI components at all — only its radius utilities (`rounded-field`,
+     `rounded-box`, still in some markup) and the @property declarations they need.
+
+     Its components compile into Tailwind's utilities layer, which outranks the kit's
+     components layer, and a dozen of them share the kit's class names: .btn, .input,
+     .select, .checkbox, .card, .stat, .tab, .menu, .dropdown, .progress, .toast. Each
+     one matched the element and then won over the web's rule with no error anywhere —
+     daisyUI's .btn alone kept the web's buttons from rendering. The screens are built
+     from the web's kit, so there is nothing left for its components to do. */
+  include: radius, properties;
 }
 
 @plugin "../vendor/daisyui/theme/index.js" {
@@ -352,25 +314,21 @@ a.btn:focus-visible {
   flex-direction: column;
   gap: 1rem;
   overflow-y: auto;
-  padding: 0.875rem 1rem 1rem;
+  padding: 16px;
 }
 
-/* The sidebar's rows. showPane() toggles `is-active`, so the state has to live in a
-   stylesheet rather than in the markup — these are the same three tokens the web app's
-   nav uses, written as plain CSS because a class is what the JS has to work with. */
-.nav-item {
-  color: var(--fg-secondary);
+/* A list page is the web's `flush` layout: the filter bar (`.viewbar-row`) and the count
+   line (`.viewbar`) run edge to edge across the top of the panel, and the table under
+   them starts at its left edge. The pane gives up its padding to make that possible;
+   anything inside that wants it back uses `.panel-body`. */
+.pane.pane-flush.is-active {
+  padding: 0;
+  gap: 0;
 }
 
-.nav-item:hover {
-  background-color: var(--color-base-200);
-  color: var(--color-base-content);
-}
-
-.nav-item.is-active {
-  background-color: var(--color-base-200);
-  color: var(--color-base-content);
-  font-weight: 500;
+/* An empty list's message sits in the middle of what is left of the panel. */
+.pane-flush .empty {
+  flex: 1 1 auto;
 }
 
 /* ------------------------------------------------------------------- sections
@@ -454,10 +412,11 @@ button.section-head:focus-visible {
   transform: rotate(180deg);
 }
 
-.section-title {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  letter-spacing: -0.01em;
+/* The title is the kit's `.section-title` — the web's 13px semibold section heading. In a
+   head row it sits on the row's baseline, so it drops the margin the kit gives it for
+   standing alone. */
+.section-head .section-title {
+  margin-bottom: 0;
 }
 
 /* What the section says about itself. On a folded one it stands in for the body; on an
@@ -527,7 +486,7 @@ button.section-head:focus-visible {
   min-height: 0;
   overflow: hidden;
   gap: 0;
-  padding: 0.875rem 1rem 0.75rem;
+  padding: 16px 16px 12px;
 }
 
 .pane-scroll {
@@ -548,79 +507,6 @@ button.section-head:focus-visible {
   gap: 0.75rem;
   padding-top: 0.625rem;
   background-color: var(--color-base-200);
-}
-
-/* ---------------------------------------------------------------- data tables
-
-   One grid, used by every table that lists records. Two things make a dense table
-   readable, and the app had neither: a column separator, so the eye can travel down one
-   column without drifting into the next, and a header band, so the labels read as a
-   header rather than as a first row.
-
-   Both are hairlines, not boxes. Stage 21 took the panels off the data and that still
-   holds — a rule between two columns is not a card around a table.
-
-   Written here rather than as a dozen utility classes per cell so every table in the app
-   agrees, and so changing the grid is one edit. */
-.grid-table {
-  border-collapse: separate;
-  border-spacing: 0;
-}
-
-.grid-table thead th {
-  height: var(--row-head-h);
-  background-color: var(--color-surface);
-  border-bottom: 1px solid var(--color-line);
-  /* Twenty heads a column the same size as the cells under it — 13px, medium, sentence
-     case — and separates it by colour alone. Written here because the weight and the
-     case are properties of "this is a column header", not decisions to retake on each of
-     the hundred-odd cells that are one. Unlayered, so it beats the utilities the markup
-     still carries. */
-  color: var(--fg-tertiary);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  letter-spacing: normal;
-  text-transform: none;
-  /* Padding lives here rather than as a utility on every cell: twenty tables agreeing by
-     repetition is twenty chances to disagree. */
-  padding: 0 0.625rem;
-  border-right: 1px solid var(--color-line-soft);
-  white-space: nowrap;
-}
-
-.grid-table thead th:last-child,
-.grid-table tbody td:last-child {
-  border-right: 0;
-}
-
-.grid-table tbody td {
-  height: var(--row-h);
-  border-bottom: 1px solid var(--color-line-soft);
-  border-right: 1px solid var(--color-line-soft);
-  padding: 0.25rem 0.625rem;
-  vertical-align: middle;
-}
-
-/* A row of inputs — the billing lines, the purchase lines — needs a little less, or the
-   boxes inside it push the row taller than the ones around it. */
-.grid-table tbody td:has(input),
-.grid-table tbody td:has(select) {
-  padding-top: 0.3125rem;
-  padding-bottom: 0.3125rem;
-}
-
-.grid-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-.grid-table tbody tr:hover td {
-  background-color: var(--color-subtle);
-}
-
-/* The icon that labels a column. Muted, so it marks the column without competing with
-   the word beside it. */
-.grid-table thead th .col-icon {
-  color: var(--fg-light);
 }
 
 /* ------------------------------------------------------------ identity tiles
