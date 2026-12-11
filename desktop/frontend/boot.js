@@ -22,4 +22,7 @@
 
   var theme = saved === "light" || saved === "dark" ? saved : fromOs;
   document.documentElement.setAttribute("data-theme", theme);
+  // The web's palette keys dark mode on a .dark class, and the desktop now wears that
+  // palette verbatim — so the class is set alongside the attribute daisyUI reads.
+  document.documentElement.classList.toggle("dark", theme === "dark");
 })();

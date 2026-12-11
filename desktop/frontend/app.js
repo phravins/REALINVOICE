@@ -683,39 +683,92 @@
   var navItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item"));
 
   /**
-   * Writes the topbar's page title.
+   * What each screen is called, the icon beside its name, and the one line under it —
+   * the web's page header, written down once. The web names these in each LiveView's
+   * `page_title`/`page_icon`/`page_subtitle`; the desktop has one script, so one table.
    *
-   * Billing and Quotations are the same screen in two modes and name themselves — "New
-   * Transaction", "Quotation RI-2026-0001" — so `setDocMode` owns the title there and
-   * this steps aside. Everywhere else the nav label is the title.
+   * Billing and Quotations are the same screen in two modes and name themselves ("New
+   * invoice", "Quotation"), so `setDocMode` owns the title there and this steps aside.
    */
+  var PAGES = {
+    billing:    { title: "New invoice", icon: "hero-document-text",
+                  subtitle: "Billed at this till" },
+    history:    { title: "Invoices", icon: "hero-document-text",
+                  subtitle: "Everything this till has billed" },
+    quotations: { title: "Quotations", icon: "hero-document-duplicate",
+                  subtitle: "Offers that have not been billed yet" },
+    customers:  { title: "Customers", icon: "hero-users",
+                  subtitle: "The people this till bills, and what they owe" },
+    inventory:  { title: "Items & services", icon: "hero-cube",
+                  subtitle: "What this till sells, and at what price" },
+    analytics:  { title: "Dashboard", icon: "hero-squares-2x2",
+                  subtitle: "How this till is doing" },
+    reports:    { title: "Reports & exports", icon: "hero-chart-bar",
+                  subtitle: "Registers and summaries for your accountant" },
+    sync:       { title: "Sync", icon: "hero-arrow-path",
+                  subtitle: "This till's connection to the back office" },
+    settings:   { title: "Settings", icon: "hero-cog-6-tooth",
+                  subtitle: "This till and the business" },
+    users:      { title: "Users", icon: "hero-user-group",
+                  subtitle: "Who can sign in on this till" }
+  };
+
+  /** The pane on screen, so a count that arrives late is only shown where it belongs. */
+  var currentPane = "billing";
+
   function setPageTitle(name) {
     var el = $("page-title");
     if (!el) return;
-    if (name === "billing" || name === "quotations") {
-      if (typeof setDocMode === "function" && lastTitle) {
-        el.textContent = lastTitle;
-        return;
-      }
-    }
-    var item = navItems.filter(function (n) { return n.dataset.pane === name; })[0];
-    // The label span only. `textContent` on the button would sweep up the count badge
-    // beside it and title the page "Inventory 2".
-    var span = item ? item.querySelector(".nav-label, .truncate") : null;
-    var label = span ? span.textContent.trim() : item ? item.textContent.trim() : name;
-    el.textContent = label;
-    lastTitle = null;
+    var page = PAGES[name] || { title: name, icon: "", subtitle: "" };
+    var icon = $("page-icon");
+    if (icon) icon.className = "size-4 shrink-0 text-ink-3 " + page.icon;
+    var sub = $("page-subtitle");
+    if (sub) sub.textContent = page.subtitle;
+    setPageCount(null);
+    // Every screen but the bill itself offers a way to start one, because a till's first
+    // job is billing and the sidebar no longer has a separate "Billing" item.
+    var add = $("page-new-invoice");
+    if (add) add.hidden = name === "billing";
+    // The bill keeps the name `setDocMode` gave it ("Quotation"), so leaving for another
+    // screen and coming back does not turn an open quotation into "New invoice".
+    el.textContent = name === "billing" && lastTitle ? lastTitle : page.title;
+  }
+
+  /**
+   * Lights the sidebar item a screen belongs to. The bill belongs to Invoices — or to
+   * Quotations while a quotation is on it, since that is where the user came from.
+   */
+  function lightNav(name) {
+    var lit = name === "billing" && docMode === "quotation" ? "quotations" : name;
+    navItems.forEach(function (item) {
+      // `data-also` lights an item for a screen that belongs to it without being listed:
+      // Invoices for a bill being written, as the web lights Invoices on /invoices/new.
+      var also = (item.dataset.also || "").split(" ");
+      var active = item.dataset.pane === lit || also.indexOf(lit) !== -1;
+      item.classList.toggle("is-active", active);
+      item.setAttribute("aria-selected", active ? "true" : "false");
+    });
+  }
+
+  /**
+   * The grey count beside the title ("Invoices 42"), as the web shows the size of the
+   * list under it. Null hides it. Ignored if the user has moved on to another screen.
+   */
+  function setPageCount(count, pane) {
+    var el = $("page-count");
+    if (!el) return;
+    if (pane && pane !== currentPane) return;
+    var shown = count !== null && count !== undefined && count !== "";
+    el.hidden = !shown;
+    el.textContent = shown ? String(count) : "";
   }
 
   /** What `setDocMode` last called the open document, so returning to it keeps the name. */
   var lastTitle = null;
 
   function showPane(name) {
-    navItems.forEach(function (item) {
-      var active = item.dataset.pane === name;
-      item.classList.toggle("is-active", active);
-      item.setAttribute("aria-selected", active ? "true" : "false");
-    });
+    currentPane = name;
+    lightNav(name);
     Array.prototype.forEach.call(document.querySelectorAll(".pane"), function (pane) {
       pane.classList.toggle("is-active", pane.id === "pane-" + name);
     });
@@ -724,6 +777,8 @@
     // word comes from the nav item that opened it, which is the same word the user just
     // clicked — one source, so the two can never disagree.
     setPageTitle(name);
+    var keys = $("shortcuts");
+    if (keys) keys.hidden = name !== "billing";
 
     // Folds are a preference, not a property of the screen, so they survive leaving it.
     var shown = $("pane-" + name);
@@ -752,17 +807,6 @@
       loadQuotations();
       status("What a sale would come to, before it is one.");
     } else if (name === "billing") {
-      // Billing and Quotations are the same screen in two modes, so arriving here from an
-      // open quotation used to leave the quote on screen with the Billing tab lit. An
-      // empty one is nothing to lose, so it becomes a bill; one with a customer or a line
-      // on it is somebody's work, and it stays until they say otherwise.
-      if (docMode === "quotation" && !customer && rows.length === 0) {
-        setDocMode("invoice", null);
-        newTransaction();
-      } else if (docMode === "quotation") {
-        status("Still editing " + (openQuote ? openQuote.quote_no : "a quotation") +
-               " — save or abandon it to start a bill.");
-      }
       // A sale or a credit note moves stock, so what was low a minute ago may not be.
       refreshLowStockBadge();
     } else if (name === "analytics") {
@@ -785,6 +829,26 @@
     item.addEventListener("click", function () {
       showPane(item.dataset.pane);
     });
+  });
+
+  /**
+   * The topbar's "New invoice". It used to be the Billing tab, and does what that did: an
+   * open quotation with nothing on it is nothing to lose, so it becomes a bill; one with a
+   * customer or a line on it is somebody's work, and it stays until they say otherwise.
+   *
+   * Here and not in showPane("billing"), which "New quotation" and "Open" also go through
+   * — there the empty quotation is the point, and turning it into a bill on arrival made
+   * the New quotation button open an invoice.
+   */
+  $("page-new-invoice").addEventListener("click", function () {
+    if (docMode === "quotation" && !customer && rows.length === 0) {
+      setDocMode("invoice", null);
+      newTransaction();
+    } else if (docMode === "quotation") {
+      status("Still editing " + (openQuote ? openQuote.quote_no : "a quotation") +
+             " — save or abandon it to start a bill.");
+    }
+    showPane("billing");
   });
 
   /* --------------------------------------------------------- title bar status */
@@ -2254,6 +2318,7 @@
     })
       .then(function (list) {
         historyRows = list;
+        setPageCount(list.length, "history");
         $("history-empty").hidden = list.length > 0;
 
         body.innerHTML = list
@@ -2605,15 +2670,35 @@
     $("setup-name").focus();
   }
 
+  /**
+   * The web's avatar: up to two initials, white, on a colour that comes from the person
+   * so they keep it everywhere (`user_avatar/1` and `Banner.accent/1` on the web).
+   */
+  function paintAvatar(el, person) {
+    var name = (person.display_name || person.username || "?").trim();
+    el.textContent = name.split(/\s+/).slice(0, 2).map(function (word) {
+      return word.charAt(0).toUpperCase();
+    }).join("") || "?";
+    var key = person.username || name;
+    var hash = 0;
+    for (var i = 0; i < key.length; i++) hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
+    el.style.backgroundColor = "hsl(" + (hash % 360) + ", 42%, 40%)";
+  }
+
+  function roleLabel(role) {
+    return role ? role.charAt(0).toUpperCase() + role.slice(1) : "";
+  }
+
   function showShell() {
     $("login-screen").hidden = true;
     $("setup-screen").hidden = true;
     $("shell").hidden = false;
     // Cashiers never see the Users item. The commands behind it refuse them anyway.
     $("nav-users").hidden = user.role !== "owner";
-    $("avatar-initial").textContent = (user.display_name || user.username || "?").trim().charAt(0);
-    $("menu-name").textContent = user.display_name;
-    $("menu-role").textContent = user.role + " · " + user.username;
+    paintAvatar($("avatar-initial"), user);
+    $("menu-name").textContent = user.display_name || user.username;
+    $("menu-role").textContent = roleLabel(user.role);
+    $("menu-user-line").textContent = user.username;
     loadNodeStatus();
     // Before anything is billed: the picker quotes from the active list, so it has to
     // exist before the first search, and the panel has to know where the discount
@@ -3045,9 +3130,11 @@
     lastTitle = quoting
       ? openQuote
         ? "Quotation"
-        : "New Quotation"
-      : "New Transaction";
-    $("page-title").textContent = lastTitle;
+        : "New quotation"
+      : "New invoice";
+    if (currentPane === "billing" || currentPane === "quotations") {
+      $("page-title").textContent = lastTitle;
+    }
     $("quote-fields").hidden = !quoting;
     $("quote-abandon").hidden = !quoting;
 
@@ -3249,6 +3336,7 @@
     invoke("list_quotations", { filter: filter })
       .then(function (list) {
         quotations = list;
+        setPageCount(list.length, "quotations");
         $("quotes-body").innerHTML = list
           .map(function (entry, index) {
             var q = entry.quotation;
@@ -3525,6 +3613,8 @@
    */
   function applyTheme(theme) {
     document.documentElement.setAttribute("data-theme", theme);
+    // The web's palette keys on .dark; see boot.js.
+    document.documentElement.classList.toggle("dark", theme === "dark");
     try {
       localStorage.setItem("ui.theme", theme);
     } catch (err) {
@@ -3651,6 +3741,7 @@
     })
       .then(function (rows) {
         customerRows = rows;
+        setPageCount(rows.length, "customers");
         $("customers-body").innerHTML = rows
           .map(function (row, index) {
             var owed = row.outstanding;
@@ -4301,6 +4392,7 @@
     invoke("list_items", { filter: { text: text || null, low_stock_only: lowStockOnly } })
       .then(function (items) {
         catalogue = items;
+        setPageCount(items.length, "inventory");
         $("catalogue-body").innerHTML = items
           .map(function (item, index) {
             return (

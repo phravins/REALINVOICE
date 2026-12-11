@@ -1,5 +1,15 @@
 /*
- * RealInvoice — design tokens.
+ * RealInvoice — print-sheet tokens.
+ *
+ * NO LONGER the app's palette. That is RealInvoice Web's, copied into
+ * desktop/assets/css/web/ by tools/sync-web-css.sh. What is left here serves the printed
+ * invoice in styles.css (--paper-*, the --s1..--s6 spacing, the mono stack) until that
+ * sheet is rebuilt on the web's invoice document.
+ *
+ * Three names were removed because they collided with the web's and won by loading
+ * later: --border (a cool #dde3ec where the web's line is a warm #e5e0d6), --accent (an
+ * indigo #4f46e5 left over from an earlier brand — nothing read it, but it shadowed the
+ * web's) and --sidebar-w (216px against the web's 232).
  *
  * The only file in the app that names a colour. Every component in styles.css references
  * a token from here, so both themes flip from one attribute on <html> and a new component
@@ -45,7 +55,6 @@
   /* -------------------------------------------------------------- chrome size */
   --control-h: 36px;
   --topbar-h: 52px;
-  --sidebar-w: 216px;
 
   /* ------------------------------------------------------------------ top bar
      The bar stays dark in both themes, the way the reference does it — it is app
@@ -98,11 +107,9 @@
   --text-on-accent: #ffffff;
 
   /* Lines. */
-  --border: #23303f;
   --border-strong: #324254;
 
   /* Accent — indigo. Confident and quiet: this is a ledger, not a dashboard. */
-  --accent: #6366f1;
   --accent-hover: #7c7ff5;
   --accent-soft: rgba(99, 102, 241, 0.16);
   --accent-text: #a5b0ff;
@@ -140,10 +147,8 @@
   --text-muted: #7b8798;
   --text-on-accent: #ffffff;
 
-  --border: #dde3ec;
   --border-strong: #c3ccda;
 
-  --accent: #4f46e5;
   --accent-hover: #4338ca;
   --accent-soft: rgba(79, 70, 229, 0.1);
   --accent-text: #4338ca;

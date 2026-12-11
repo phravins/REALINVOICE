@@ -74,7 +74,7 @@ Linux build dependencies and release/bundling notes are in
 RealInvoice ships as REALINVOICE-WEB (Phoenix LiveView, Elixir) and this Office Console
 (Tauri, Rust). The runtime is the only thing that differs.
 
-- `design-system/` — every colour, radius, control height and type step, declared once and
-  imported by **both** repositories byte for byte. Neither app may define one of its own.
+- REALINVOICE-WEB's CSS is the design. `tools/sync-web-css.sh` copies it verbatim into
+  `desktop/assets/css/web/`; the console adds no colour, radius or type step of its own.
 - `docs/parity.md` — what must be identical between the two, what may differ, and where
   each stands today.
