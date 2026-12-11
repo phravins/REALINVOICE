@@ -99,6 +99,11 @@ stamp stands in for it. That is what stops a deleted customer coming back. A til
 offline during the deletion still holds the old row and will push it; that push is older
 than the tombstone, so it loses.
 
+The tombstone is one stamp among the others, not the answer: a customer with bills keeps
+its row when the far end deletes it, and an edit made here afterwards is later than the
+deletion and wins against anything older. An edit that is accepted after a deletion
+clears the tombstone rather than leaving it beside a live row.
+
 The merge is **commutative** — two nodes handed the same writes in different orders end up
 holding the same row. `both_ends_reach_the_same_answer_whatever_order_they_see_things_in`
 is the test.
@@ -424,10 +429,16 @@ migration 016), so documents naming either uid land on the same customer.
 
 The back office still holds two records, and nothing merges them on its own. The owner
 merges them on the web (Customers → Possible duplicates): one is kept, the other's
-documents move to it, and the other is deleted there. Here that arrives as a deletion
-of one uid and an update of the other. A till whose bills point at the deleted record
-keeps it (a deletion never orphans a bill), and the kept record, under the same mobile,
-is recorded as its alias — so the till ends up with one customer, by either name.
+documents move to it, and the other is deleted there. Here that arrives as a deletion of
+one uid, then an update of the other, stamped later.
+
+An ordinary deletion of either uid deletes the record: the two are one record here, and
+clearing the shared samples on one node has to clear them on the other. A merge is not
+that. Its tombstone names the uid it was merged into (`merged_into` in the payload), and
+when that uid is the same record here, only the merged-away uid is retired: the row
+stays, under the same local id, and takes the kept record's details when they arrive. A
+merge into a record this till holds separately (or does not hold) is an ordinary
+deletion: the merged-away row goes, unless its bills point at it.
 
 ## Still to do
 
