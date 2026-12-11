@@ -25,7 +25,7 @@ interface Theme {
   "--radius-box": string
   "--size-selector": string
   "--size-field": string
-  "--border": string
+  "--dz-border": string
   "--depth": string
   "--noise": string
 }

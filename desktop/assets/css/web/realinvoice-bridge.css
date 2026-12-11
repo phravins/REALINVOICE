@@ -1,0 +1,106 @@
+/* Copied verbatim from REALINVOICE-WEB assets/css/realinvoice-bridge.css at 25fe6ec.
+   Do not edit: change it there and run tools/sync-web-css.sh. */
+
+/* TransAcct UI kit -> RealInvoice bridge
+   Points the kit's tokens at RealInvoice's own palette (assets/css/app.css in
+   REALINVOICE-WEB: OSWORKS rust accent, cream neutrals, `.dark` theme), so the
+   TransAcct layout and components wear RealInvoice's brand and follow its
+   light/dark toggle. Import it after transacct-ui.css.
+
+   Works because these are plain custom properties set on <html>: when the
+   theme toggle puts `.dark` on <html>, every var() below resolves to the dark
+   value. */
+
+@layer base {
+  :root {
+    --color-canvas: var(--sidebar-background); /* app background + sidebar */
+    --color-surface: var(--card);              /* panels, inputs, menus */
+    --color-subtle: var(--background);         /* table header/footer, quiet fills */
+    --color-hover: var(--secondary);
+    --color-press: var(--sidebar-accent);
+
+    --color-ink: var(--foreground);
+    --color-ink-2: var(--muted-foreground);
+    --color-ink-3: var(--tertiary-foreground);
+    --color-ink-4: var(--faint-foreground);
+
+    --color-line: var(--border);
+    --color-line-strong: var(--input);
+    --color-line-soft: var(--muted);
+
+    --color-brand: var(--primary);
+    --color-brand-hover: color-mix(in oklab, var(--primary) 86%, black);
+    --color-brand-soft: color-mix(in oklab, var(--primary) 12%, var(--card));
+
+    --color-neg: var(--destructive);
+
+    --ta-ring: 0 0 0 3px color-mix(in oklab, var(--primary) 18%, transparent);
+    --ta-radius-sm: calc(var(--radius) * 0.67); /* 4px at RealInvoice's 6px radius */
+    --ta-radius-md: calc(var(--radius) * 1.33); /* 8px */
+  }
+}
+
+/* Dark mode for the kit's light-only pastels. Each is a low tint of its hue
+   over the card colour, with light text in the same hue. */
+@layer components {
+  .dark {
+    --color-pos: #5fc48c;
+    --color-warn: #e3a25a;
+  }
+
+  .dark .tag-gray { background: color-mix(in oklab, #8a8a8a 18%, var(--card)); color: #d6d6d6; }
+  .dark .tag-green { background: color-mix(in oklab, #1a7f45 18%, var(--card)); color: #82d6a4; }
+  .dark .tag-blue { background: color-mix(in oklab, #1961ed 18%, var(--card)); color: #a3c0f8; }
+  .dark .tag-sky { background: color-mix(in oklab, #0b6aa2 18%, var(--card)); color: #8fcdf1; }
+  .dark .tag-turquoise { background: color-mix(in oklab, #0f766e 18%, var(--card)); color: #80d9cd; }
+  .dark .tag-orange { background: color-mix(in oklab, #b55400 18%, var(--card)); color: #f2b27c; }
+  .dark .tag-red { background: color-mix(in oklab, #c62828 18%, var(--card)); color: #f39c9c; }
+  .dark .tag-purple { background: color-mix(in oklab, #6b3fd4 18%, var(--card)); color: #c4b0f6; }
+  .dark .tag-pink { background: color-mix(in oklab, #be185d 18%, var(--card)); color: #f2a5c7; }
+  .dark .tag-yellow { background: color-mix(in oklab, #b08800 18%, var(--card)); color: #ebd47c; }
+
+  .dark .avatar-c0 { background: color-mix(in oklab, #1961ed 24%, var(--card)); color: #a3c0f8; }
+  .dark .avatar-c1 { background: color-mix(in oklab, #1a7f45 24%, var(--card)); color: #82d6a4; }
+  .dark .avatar-c2 { background: color-mix(in oklab, #6b3fd4 24%, var(--card)); color: #c4b0f6; }
+  .dark .avatar-c3 { background: color-mix(in oklab, #b55400 24%, var(--card)); color: #f2b27c; }
+  .dark .avatar-c4 { background: color-mix(in oklab, #be185d 24%, var(--card)); color: #f2a5c7; }
+  .dark .avatar-c5 { background: color-mix(in oklab, #0f766e 24%, var(--card)); color: #80d9cd; }
+  .dark .avatar-c6 { background: color-mix(in oklab, #b08800 24%, var(--card)); color: #ebd47c; }
+  .dark .avatar-c7 { background: color-mix(in oklab, #0b6aa2 24%, var(--card)); color: #8fcdf1; }
+
+  .dark .callout-warning { background: color-mix(in oklab, #b08800 14%, var(--card)); border-color: color-mix(in oklab, #b08800 38%, var(--card)); color: #ebd47c; }
+  .dark .callout-error { background: color-mix(in oklab, #c62828 14%, var(--card)); border-color: color-mix(in oklab, #c62828 38%, var(--card)); color: #f39c9c; }
+  .dark .callout-info { background: color-mix(in oklab, #1961ed 14%, var(--card)); border-color: color-mix(in oklab, #1961ed 38%, var(--card)); color: #a3c0f8; }
+  .dark .callout-success { background: color-mix(in oklab, #1a7f45 14%, var(--card)); border-color: color-mix(in oklab, #1a7f45 38%, var(--card)); color: #82d6a4; }
+
+  .dark .btn-success { color: #82d6a4; border-color: color-mix(in oklab, #1a7f45 38%, var(--card)); background: color-mix(in oklab, #1a7f45 14%, var(--card)); }
+  .dark .btn-success:hover { color: #82d6a4; background: color-mix(in oklab, #1a7f45 24%, var(--card)); }
+  .dark .btn-icon.is-danger:hover { color: #f39c9c; background: color-mix(in oklab, #c62828 20%, var(--card)); }
+  .dark .nav-badge { background: color-mix(in oklab, #b08800 28%, var(--card)); color: #ebd47c; }
+}
+
+/* The spec's forms end in `.form-actions`, which the kit itself doesn't define:
+   the buttons of a form or dialog, right-aligned under a hairline. */
+@layer components {
+  .form-actions {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px;
+    margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--color-line);
+  }
+}
+
+/* Icon sizes. The heroicons plugin sizes every `hero-*` icon as a Tailwind
+   utility (24px), and utilities outrank the kit's component layer, so the
+   kit's own icon sizes are restated here where they can win. */
+@layer utilities {
+  .search > .hero-magnifying-glass { width: 14px; height: 14px; }
+  .btn [class^="hero-"], .btn [class*=" hero-"] { width: 16px; height: 16px; }
+  .btn-xs [class^="hero-"], .btn-xs [class*=" hero-"] { width: 14px; height: 14px; }
+  .dt th .th > [class^="hero-"], .dt th .th > [class*=" hero-"] { width: 14px; height: 14px; }
+  .menu-item > [class^="hero-"], .menu-item > [class*=" hero-"] { width: 16px; height: 16px; }
+  .fields > dt > [class^="hero-"] { width: 14px; height: 14px; }
+  .stat-label > [class^="hero-"] { width: 14px; height: 14px; }
+  .callout > [class^="hero-"] { width: 16px; height: 16px; }
+  .empty > .empty-icon > [class^="hero-"] { width: 20px; height: 20px; }
+  .nav-item > .nav-icon { width: 16px; height: 16px; }
+  .toast > .toast-icon { width: 18px; height: 18px; }
+}

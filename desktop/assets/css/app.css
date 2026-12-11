@@ -26,16 +26,36 @@
 @source "../../frontend/app.js";
 @source "../../frontend/ui.js";
 
-/* ------------------------------------------------------- the shared design system
+/* ------------------------------------------------------------ RealInvoice Web's design
 
-   RealInvoice is one product with two runtimes: this console (Rust, Tauri) and
-   REALINVOICE-WEB (Elixir, Phoenix). The runtime is the only thing allowed to differ, so
-   every colour, radius, control height and type step is declared once in design-system/
-   and imported by both, byte for byte. Nothing below may define one of its own.
+   The desktop wears the web's design. These three are COPIES of the web's own CSS,
+   made by tools/sync-web-css.sh and stamped with the commit they came from — not
+   values re-typed here. The order is the web's own: the TransAcct kit, then the bridge
+   that points it at RealInvoice's palette, then the palette itself.
 
-   See design-system/README.md for the contract and docs/parity.md for what must match. */
-@import "../../../design-system/tokens.css";
-@import "../../../design-system/components.css";
+   This replaces design-system/, which re-typed the values instead of copying them and
+   drifted within a week: a cool grey canvas where the web is cream, and a kit whose
+   buttons never rendered because daisyUI's .btn sat in a higher layer. */
+@import "./web/transacct-ui.css";
+@import "./web/realinvoice-bridge.css";
+@import "./web/palette.css";
+
+/* --------------------------------------------------- old names, until they are gone
+
+   Layout constants the earlier design-system/ defined and the console's markup still
+   reads. The values are the web's RENDERED ones (a table cell is 36px tall there, its
+   header 34px, a small button 28px), so nothing moves. Each goes as the screens that
+   use it are rebuilt on the web's markup — this block should shrink to nothing. */
+:root {
+  --ri-radius-sm: var(--ta-radius-sm);
+  --ri-radius-md: var(--ta-radius-md);
+  --ri-ring: var(--ta-ring);
+  --topbar-h: 52px;
+  --control-h: 32px;
+  --control-h-sm: 28px;
+  --row-h: 36px;
+  --row-head-h: 34px;
+}
 
 /* Heroicons v2 as `hero-*` mask classes — a CSS class, not an inline SVG and not a JS
    import. The vendored set is curated; see the plugin's own note to add one. */
@@ -154,6 +174,12 @@
    whole palette. */
 @plugin "../vendor/daisyui/index.js" {
   themes: false;
+  /* daisyUI's .btn compiles into Tailwind's utilities layer, which outranks the kit's
+     .btn in the components layer — so .btn-primary, .btn-danger and the rest matched
+     the element and then lost, with no error anywhere. Excluded so the web's button is
+     the only button. The component is called `button` in daisyUI's own index, which is
+     the name `exclude` matches against — `btn`, the class, excludes nothing. */
+  exclude: button;
 }
 
 @plugin "../vendor/daisyui/theme/index.js" {
@@ -161,9 +187,9 @@
   default: false;
   prefersdark: true;
   color-scheme: "dark";
-  /* daisyUI's four rungs, pointed at the shared tokens. Every bg-base-100,
-     border-base-300 and text-base-content already in the markup therefore renders from
-     design-system/tokens.css without one of them being rewritten. */
+  /* daisyUI's four rungs, pointed at the web's tokens. Every bg-base-100,
+     border-base-300 and text-base-content already in the markup therefore renders in the
+     web's palette (web/palette.css) without one of them being rewritten. */
   --color-base-100: var(--color-surface);
   --color-base-200: var(--color-subtle);
   --color-base-300: var(--color-line);
@@ -178,18 +204,18 @@
   --color-neutral-content: oklch(98% 0 0);
   --color-info: oklch(70% 0.04 256);
   --color-info-content: oklch(21% 0.006 285.885);
-  --color-success: oklch(69% 0.121 162.48);
+  --color-success: var(--color-pos);
   --color-success-content: oklch(21% 0.006 285.885);
-  --color-warning: oklch(76% 0.145 70.08);
+  --color-warning: var(--color-warn);
   --color-warning-content: oklch(21% 0.006 285.885);
-  --color-error: oklch(67% 0.17 17.585);
+  --color-error: var(--color-neg);
   --color-error-content: oklch(21% 0.006 285.885);
   --radius-selector: var(--ri-radius-sm);
   --radius-field: var(--ri-radius-sm);
   --radius-box: var(--ri-radius-md);
   --size-selector: 0.21875rem;
   --size-field: 0.21875rem;
-  --border: 1px;
+  --dz-border: 1px; /* daisyUI's width; see tools/patch-daisyui.sh */
   --depth: 0;
   --noise: 0;
 }
@@ -199,8 +225,8 @@
   default: true;
   prefersdark: false;
   color-scheme: "light";
-  /* The same mapping in light. The values live in design-system/tokens.css; this block
-     only says which of daisyUI's names points at which of them. */
+  /* The same mapping in light. The values live in web/palette.css; this block only says
+     which of daisyUI's names points at which of them. */
   --color-base-100: var(--color-surface);
   --color-base-200: var(--color-subtle);
   --color-base-300: var(--color-line);
@@ -215,30 +241,39 @@
   --color-neutral-content: oklch(98% 0 0);
   --color-info: oklch(55% 0.03 256);
   --color-info-content: oklch(98% 0 0);
-  --color-success: oklch(60% 0.108 162.48);
+  --color-success: var(--color-pos);
   --color-success-content: oklch(98% 0.014 180.72);
-  --color-warning: oklch(64% 0.14 70.08);
+  --color-warning: var(--color-warn);
   --color-warning-content: oklch(98% 0.022 95.277);
-  --color-error: oklch(58% 0.19 17.585);
+  --color-error: var(--color-neg);
   --color-error-content: oklch(98% 0.015 12.422);
   --radius-selector: var(--ri-radius-sm);
   --radius-field: var(--ri-radius-sm);
   --radius-box: var(--ri-radius-md);
   --size-selector: 0.21875rem;
   --size-field: 0.21875rem;
-  --border: 1px;
+  --dz-border: 1px; /* daisyUI's width; see tools/patch-daisyui.sh */
   --depth: 0;
   --noise: 0;
 }
 
 /* Dark mode is the data-attribute boot.js already sets before first paint, so a theme is
    a token swap rather than a parallel set of classes. */
-@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *, .dark, .dark *));
 
 /* The console's equivalent of LiveView's phx-*-loading: app.js puts `is-busy` on a
    control while a command is in flight, so a slow save looks deliberate rather than
    frozen. */
 @custom-variant busy (.is-busy&, .is-busy &);
+
+/* The web's nav items are links, which a flex column stretches; the desktop's are
+   buttons, which it does not. Without this the active item's white pill hugs its label
+   instead of running the width of the sidebar. */
+button.nav-item,
+button.workspace-btn {
+  width: 100%;
+  text-align: left;
+}
 
 /* ------------------------------------------------------- micro-interactions
 
