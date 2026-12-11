@@ -535,18 +535,20 @@ button.section-head:focus-visible {
 
 /* The Reports tabs. A selected tab is stated once, in CSS, rather than by each click
    handler remembering to add and remove four classes. */
+/* The web's report tabs (`#report-tabs`): an underline under the open one. */
 .report-tab {
-  color: var(--fg-secondary);
+  margin-bottom: -1px;
+  padding: 8px 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--color-ink-2);
+  transition: color 120ms ease, border-color 120ms ease;
 }
-
 .report-tab:hover {
-  background-color: var(--color-base-200);
-  color: var(--color-base-content);
+  color: var(--color-ink);
 }
-
-.report-tab[aria-selected="true"] {
-  background-color: var(--color-base-200);
-  color: var(--color-base-content);
+.report-tab[data-active="true"] {
+  border-bottom-color: var(--color-brand);
+  color: var(--color-ink);
   font-weight: 500;
 }
 

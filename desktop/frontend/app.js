@@ -901,7 +901,6 @@
       loadCatalogue();
       status("The catalogue the billing screen prices from.");
     } else if (name === "reports") {
-      loadGlance();
       loadReport();
       status("Net of credit notes, every figure.");
     } else if (name === "quotations") {
@@ -5508,70 +5507,25 @@
   }
 
   /** One figure on the glance card. */
-  function glanceCard(label, value, note, tone) {
-    return (
-      '<div class="flex flex-col gap-1 border-t-2 border-base-content/15 pt-2">' +
-      '<span class="text-2xs font-medium uppercase tracking-wider text-ink-4">' +
-      escapeHtml(label) + "</span>" +
-      '<span class="font-mono text-2xl font-semibold tabular-nums ' + (tone || "") + '">' +
-      value + "</span>" +
-      (note
-        ? '<span class="text-xs text-ink-2">' + escapeHtml(note) + "</span>"
-        : "") +
-      "</div>"
-    );
+  /** The web's report figure card: a label over a figure. */
+  function figureCard(label, value, tone) {
+    return '<div class="card p-3"><p class="text-xs text-ink-3">' + escapeHtml(label) +
+      '</p><p class="text-base font-semibold tnum' + (tone ? " " + tone : "") + '">' + value + "</p></div>";
   }
 
-  function loadGlance() {
-    if (!invoke || !user) return;
-    invoke("glance_today")
-      .then(function (glance) {
-        $("glance-cards").innerHTML =
-          glanceCard(
-            "Net sales today",
-            rupees(glance.net_sales),
-            glance.invoice_count === 1 ? "1 invoice" : glance.invoice_count + " invoices"
-          ) +
-          glanceCard(
-            "Collected today",
-            rupees(glance.collected),
-            "money received, any invoice"
-          ) +
-          glanceCard(
-            "Outstanding created",
-            rupees(glance.outstanding_created),
-            "still owed on today's bills",
-            // `text-warning` and not `text-warning-content`: the latter is the colour for
-            // text *on* solid amber — near-white in the light theme — so on the page
-            // background the figure disappears. The same trap the stock badges hit.
-            glance.outstanding_created > 0 ? "text-warning" : ""
-          ) +
-          (glance.low_stock_count
-            ? glanceCard(
-                "Low stock",
-                glance.low_stock_count,
-                glance.low_stock_count === 1 ? "item to reorder" : "items to reorder",
-                "text-warning"
-              )
-            : "");
-      })
-      .catch(function (err) {
-        $("glance-cards").innerHTML = "";
-        status("glance_today failed: " + errText(err));
-      });
+  /** A report section: the web's titled block. */
+  function reportSection(title, note, body) {
+    return '<section><div class="mb-3"><h2 class="section-title mb-0">' + escapeHtml(title) + "</h2>" +
+      (note ? '<p class="mt-0.5 text-ink-2">' + escapeHtml(note) + "</p>" : "") + "</div>" + body + "</section>";
   }
 
   /** A totals line in a report footer. */
   function totalRow(label, value, note, strong) {
     return (
-      '<div class="flex items-baseline justify-between gap-4 py-1.5' +
-      (strong ? " border-t-2 border-base-content/15 text-base font-semibold" : "") +
-      '"><span>' + escapeHtml(label) +
-      (note
-        ? '<span class="ml-2 text-xs font-normal text-ink-3">' +
-          escapeHtml(note) + "</span>"
-        : "") +
-      '</span><span class="font-mono tabular-nums">' + value + "</span></div>"
+      '<div class="flex items-baseline justify-between gap-6 py-3">' +
+      '<dt class="' + (strong ? "font-medium" : "text-ink-2") + '">' + escapeHtml(label) +
+      (note ? '<span class="ml-2 text-xs font-normal text-ink-3">' + escapeHtml(note) + "</span>" : "") +
+      "</dt><dd" + (strong ? ' class="text-base font-semibold"' : "") + ">" + value + "</dd></div>"
     );
   }
 
@@ -5586,7 +5540,7 @@
    * the next. `whitespace-nowrap` on every cell is the other half: a wrapped cell makes
    * its row two ragged lines tall, and a column of those reads as one grey block.
    */
-  var TR = '<tr class="text-sm [&>td]:whitespace-nowrap">';
+  var TR = '<tr class="[&>td]:whitespace-nowrap">';
 
   function renderRegister(register) {
     var totals = register.totals;
@@ -5595,34 +5549,20 @@
       .map(function (inv) {
         return (
           TR +
-          '<td class="font-mono">' + escapeHtml(inv.invoice_no) + "</td>" +
-          // The year is already stated in the period filter above, so repeating it on
-          // every row costs a column's width to say nothing.
-          '<td class="text-ink-2">' + escapeHtml(dayLabel(inv.date)) + "</td>" +
-          // Truncated rather than wrapped: a long name should cost an ellipsis, not turn
-          // its whole row into two ragged lines.
-          '<td class="truncate" title="' + escapeHtml(inv.customer_name) + '">' +
-          named(inv.customer_name) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + money(inv.gross_subtotal) + "</td>" +
-          '<td class="text-right font-mono tabular-nums' +
-          (inv.discount_amount > 0 ? " text-error" : " text-ink-4") + '">' +
-          (inv.discount_amount > 0 ? money(inv.discount_amount) : "—") + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + money(inv.tax_total) + "</td>" +
-          '<td class="text-right font-mono tabular-nums' +
-          (inv.credited_total > 0 ? " text-error" : " text-ink-4") + '">' +
-          (inv.credited_total > 0 ? "−" + money(inv.credited_total) : "—") + "</td>" +
-          '<td class="text-right font-mono tabular-nums font-medium">' +
-          money(inv.net_total) + "</td>" +
-          // The shared badge stays silent on a paid invoice, which is right in History
-          // where blank means "the ordinary case". In a register a blank Status cell
-          // reads as missing data, so paid is said out loud here.
-          "<td>" +
-          (inv.payment_status === "paid"
-            ? '<span class="text-xs text-ink-3">Paid</span>'
-            : '<span class="whitespace-nowrap rounded-field bg-info/15 px-1.5 py-0.5 ' +
-              'text-2xs font-medium uppercase tracking-wider text-info">' +
-              (inv.payment_status === "unpaid" ? "Unpaid" : "Part paid") + "</span>") +
-          "</td>" +
+          '<td class="sno-cell cell-id"></td>' +
+          '<td class="font-medium">' + escapeHtml(inv.invoice_no) + "</td>" +
+          '<td class="tnum text-ink-2">' + escapeHtml(shortDate(inv.date)) + "</td>" +
+          // Truncated rather than wrapped: a long name costs an ellipsis, not a ragged row.
+          '<td class="max-w-56 truncate" title="' + escapeHtml(inv.customer_name) + '">' +
+          escapeHtml(inv.customer_name) + "</td>" +
+          '<td class="num">' + rupees(inv.gross_subtotal) + "</td>" +
+          '<td class="num' + (inv.discount_amount > 0 ? " neg" : " text-ink-4") + '">' +
+          (inv.discount_amount > 0 ? "−" + rupees(inv.discount_amount) : "—") + "</td>" +
+          '<td class="num">' + rupees(inv.tax_total) + "</td>" +
+          '<td class="num' + (inv.credited_total > 0 ? " neg" : " text-ink-4") + '">' +
+          (inv.credited_total > 0 ? "−" + rupees(inv.credited_total) : "—") + "</td>" +
+          '<td class="num font-medium">' + rupees(inv.net_total) + "</td>" +
+          "<td>" + invoiceStatusTag(inv) + "</td>" +
           "</tr>"
         );
       })
@@ -5632,75 +5572,80 @@
       .map(function (note) {
         return (
           TR +
-          '<td class="font-mono">' + escapeHtml(note.credit_note_no) + "</td>" +
-          '<td class="text-ink-2">' + escapeHtml(dayLabel(note.date)) + "</td>" +
-          '<td class="truncate" title="' + escapeHtml(note.customer_name) + '">' +
-          named(note.customer_name) + "</td>" +
-          '<td class="font-mono text-ink-2">' +
-          escapeHtml(note.original_invoice_no) + "</td>" +
-          // The reason is free text and the only cell here that may legitimately be long,
-          // so it truncates with the full text on hover.
-          '<td class="truncate text-ink-2" title="' + escapeHtml(note.reason) + '">' +
+          '<td class="sno-cell cell-id"></td>' +
+          '<td class="font-medium">' + escapeHtml(note.credit_note_no) + "</td>" +
+          '<td class="tnum text-ink-2">' + escapeHtml(shortDate(note.date)) + "</td>" +
+          '<td class="max-w-48 truncate" title="' + escapeHtml(note.customer_name) + '">' +
+          escapeHtml(note.customer_name) + "</td>" +
+          '<td class="text-ink-2">' + escapeHtml(note.original_invoice_no) + "</td>" +
+          '<td class="max-w-64 truncate text-ink-2" title="' + escapeHtml(note.reason) + '">' +
           escapeHtml(note.reason) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + money(note.tax_total) + "</td>" +
-          '<td class="text-right font-mono tabular-nums text-error">−' +
-          money(note.grand_total) + "</td></tr>"
+          '<td class="num">' + rupees(note.tax_total) + "</td>" +
+          '<td class="num neg">−' + rupees(note.grand_total) + "</td></tr>"
         );
       })
       .join("");
 
+    var empty = function (text) {
+      return '<div class="empty py-8"><p class="text-ink-2">' + escapeHtml(text) + "</p></div>";
+    };
+
     return (
-      '<div class="flex flex-col gap-2">' +
-      '<h2 class="section-title mb-0">Invoices</h2>' +
-      (register.invoices.length
-        ? '<table class="dt w-full table-fixed text-left"><thead>' + TH +
-          colHead("hero-document-text", "Invoice #", "w-28") +
-          colHead("hero-calendar-days", "Date", "w-16") +
-          colHead("hero-identification", "Customer", "") +
-          colHead("hero-currency-rupee", "Gross", "w-28 text-right") +
-          colHead("hero-receipt-percent", "Discount", "w-24 text-right") +
-          colHead("hero-scale", "Tax", "w-24 text-right") +
-          colHead("hero-arrow-path", "Credited", "w-28 text-right") +
-          colHead("hero-banknotes", "Net", "w-28 text-right") +
-          colHead("hero-check-circle", "Status", "w-24") +
-          "</tr></thead><tbody>" + invoiceRows + "</tbody></table>"
-        : '<p class="py-4 text-sm text-ink-3">Nothing was billed in this period.</p>') +
+      '<div class="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">' +
+      figureCard("Net sales", rupees(totals.net_sales)) +
+      figureCard("Tax charged", rupees(totals.total_tax)) +
+      figureCard("Discounts", rupees(totals.total_discounts)) +
+      figureCard("Credited", rupees(totals.credited_total)) +
+      figureCard("Collected", rupees(totals.collected)) +
+      figureCard("Put on account", rupees(totals.outstanding_created),
+                 totals.outstanding_created > 0 ? "text-warn" : "") +
       "</div>" +
-      '<div class="flex flex-col gap-2">' +
-      '<h2 class="section-title mb-0">Credit notes issued</h2>' +
-      (register.credit_notes.length
-        ? '<table class="dt w-full table-fixed text-left"><thead>' + TH +
-          colHead("hero-arrow-path", "Note #", "w-28") +
-          colHead("hero-calendar-days", "Date", "w-20") +
-          colHead("hero-identification", "Customer", "w-44") +
-          colHead("hero-document-text", "Against", "w-28") +
-          colHead("hero-information-circle", "Reason", "") +
-          colHead("hero-scale", "Tax", "w-24 text-right") +
-          colHead("hero-currency-rupee", "Amount", "w-28 text-right") +
-          "</tr></thead><tbody>" + creditRows + "</tbody></table>"
-        : '<p class="py-4 text-sm text-ink-3">Nothing came back in this period.</p>') +
-      "</div>" +
-      '<div class="flex w-full max-w-lg flex-col self-end">' +
-      totalRow("Gross sales", rupees(totals.gross_sales), "before discounts") +
-      totalRow("Less discounts", "−" + rupees(totals.total_discounts)) +
-      totalRow("Taxable value", rupees(totals.taxable_value)) +
-      totalRow("Tax charged", rupees(totals.total_tax), "CGST + SGST + IGST") +
-      totalRow("Invoiced total", rupees(totals.gross_total)) +
-      totalRow("Less credit notes", "−" + rupees(totals.credited_total)) +
-      totalRow("Net sales", rupees(totals.net_sales), null, true) +
-      // Deliberately separated from net sales by its own rule and its own note: these
-      // two are the pair most often misread as one number.
-      totalRow(
-        "Collected",
-        rupees(totals.collected),
-        totals.collected_against_earlier > 0
-          ? "incl. " + rupees(totals.collected_against_earlier) + " against earlier bills"
-          : "money received in this period",
-        true
-      ) +
-      totalRow("Outstanding created", rupees(totals.outstanding_created),
-               "still owed on this period's bills") +
-      "</div>"
+      reportSection("Invoices", plural(register.invoices.length, "invoice") + " in this period",
+        register.invoices.length
+          ? '<div class="dt-wrap"><table class="dt"><thead>' + TH +
+            '<th class="sno-col cell-id"><span class="th">S.No</span></th>' +
+            colHead("hero-hashtag", "Invoice No", "") +
+            colHead("hero-calendar", "Date", "") +
+            colHead("hero-user", "Customer", "") +
+            colHead("hero-currency-rupee", "Gross", "text-right") +
+            colHead("hero-receipt-percent", "Discount", "text-right") +
+            colHead("hero-scale", "Tax", "text-right") +
+            colHead("hero-receipt-refund", "Credited", "text-right") +
+            colHead("hero-banknotes", "Net", "text-right") +
+            colHead("hero-check-circle", "Status", "") +
+            "</tr></thead><tbody>" + invoiceRows + "</tbody></table></div>"
+          : empty("Nothing was billed in this period.")) +
+      reportSection("Credit notes issued", null,
+        register.credit_notes.length
+          ? '<div class="dt-wrap"><table class="dt"><thead>' + TH +
+            '<th class="sno-col cell-id"><span class="th">S.No</span></th>' +
+            colHead("hero-receipt-refund", "Note No", "") +
+            colHead("hero-calendar", "Date", "") +
+            colHead("hero-user", "Customer", "") +
+            colHead("hero-document-text", "Against", "") +
+            colHead("hero-information-circle", "Reason", "") +
+            colHead("hero-scale", "Tax", "text-right") +
+            colHead("hero-currency-rupee", "Amount", "text-right") +
+            "</tr></thead><tbody>" + creditRows + "</tbody></table></div>"
+          : empty("Nothing came back in this period.")) +
+      reportSection("Reconciliation", "From gross sales to what was collected.",
+        '<dl class="max-w-lg divide-y divide-line border-y border-line tnum">' +
+        totalRow("Gross sales", rupees(totals.gross_sales), "before discounts") +
+        totalRow("Less discounts", "−" + rupees(totals.total_discounts)) +
+        totalRow("Taxable value", rupees(totals.taxable_value)) +
+        totalRow("Tax charged", rupees(totals.total_tax), "CGST + SGST + IGST") +
+        totalRow("Invoiced total", rupees(totals.gross_total)) +
+        totalRow("Less credit notes", "−" + rupees(totals.credited_total)) +
+        totalRow("Net sales", rupees(totals.net_sales), null, true) +
+        // Its own line and its own note: net sales and collected are the pair most often
+        // misread as one number.
+        totalRow("Collected", rupees(totals.collected),
+          totals.collected_against_earlier > 0
+            ? "incl. " + rupees(totals.collected_against_earlier) + " against earlier bills"
+            : "money received in this period", true) +
+        totalRow("Put on account", rupees(totals.outstanding_created),
+                 "still owed on this period's bills") +
+        "</dl>")
     );
   }
 
@@ -5712,58 +5657,45 @@
    * shop's IGST is noise.
    */
   function signed(value, negative) {
-    return (negative && Math.abs(value) >= 0.005 ? "−" : "") + money(value);
+    return (negative && Math.abs(value) >= 0.005 ? "−" : "") + rupees(value);
   }
 
   function rateRows(rows, negative) {
     if (!rows.length) {
-      return '<tr><td colspan="6" class="py-3 text-sm text-ink-3">Nothing at any rate.</td></tr>';
+      return '<tr><td colspan="6" class="cell-empty">Nothing at any rate.</td></tr>';
     }
     return rows
       .map(function (r) {
         return (
           TR +
-          '<td class="font-mono">' + money(r.tax_rate) + "%</td>" +
-          '<td class="text-right font-mono tabular-nums">' + signed(r.taxable_value, negative) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + signed(r.cgst, negative) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + signed(r.sgst, negative) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + signed(r.igst, negative) + "</td>" +
-          '<td class="text-right font-mono tabular-nums font-medium">' +
-          signed(r.tax_total, negative) + "</td></tr>"
+          "<td>" + escapeHtml(String(Number(r.tax_rate))) + "%</td>" +
+          '<td class="num">' + signed(r.taxable_value, negative) + "</td>" +
+          '<td class="num">' + signed(r.cgst, negative) + "</td>" +
+          '<td class="num">' + signed(r.sgst, negative) + "</td>" +
+          '<td class="num">' + signed(r.igst, negative) + "</td>" +
+          '<td class="num font-medium">' + signed(r.tax_total, negative) + "</td></tr>"
         );
       })
       .join("");
   }
 
   function rateBlock(title, note, rows, totals, negative) {
-    return (
-      '<div class="flex flex-col gap-2">' +
-      '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
-      '<h2 class="section-title mb-0">' + escapeHtml(title) + "</h2>" +
-      (note ? '<p class="text-xs text-ink-2">' + escapeHtml(note) + "</p>" : "") +
-      "</div>" +
-      '<table class="dt"><thead>' + TH +
-      colHead("hero-receipt-percent", "Rate", "w-28") +
+    return reportSection(title, note,
+      '<div class="dt-wrap"><table class="dt"><thead>' + TH +
+      colHead("hero-receipt-percent", "Rate", "") +
       colHead("hero-currency-rupee", "Taxable value", "text-right") +
-      colHead("hero-scale", "CGST", "w-32 text-right") +
-      colHead("hero-scale", "SGST", "w-32 text-right") +
-      colHead("hero-scale", "IGST", "w-32 text-right") +
-      colHead("hero-banknotes", "Total tax", "w-36 text-right") +
-      "</tr></thead><tbody>" + rateRows(rows, negative) +
-      '<tr class="border-t-2 border-base-content/15 text-sm font-semibold ' +
-      '[&>td]:whitespace-nowrap">' + "<td>Total</td>" +
-      '<td class="text-right font-mono tabular-nums">' +
-      signed(totals.taxable_value, negative) + "</td>" +
-      '<td class="text-right font-mono tabular-nums">' +
-      signed(totals.cgst, negative) + "</td>" +
-      '<td class="text-right font-mono tabular-nums">' +
-      signed(totals.sgst, negative) + "</td>" +
-      '<td class="text-right font-mono tabular-nums">' +
-      signed(totals.igst, negative) + "</td>" +
-      '<td class="text-right font-mono tabular-nums">' +
-      signed(totals.tax_total, negative) + "</td></tr>" +
-      "</tbody></table></div>"
-    );
+      colHead("hero-scale", "CGST", "text-right") +
+      colHead("hero-scale", "SGST", "text-right") +
+      colHead("hero-scale", "IGST", "text-right") +
+      colHead("hero-banknotes", "Total tax", "text-right") +
+      "</tr></thead><tbody>" + rateRows(rows, negative) + "</tbody>" +
+      "<tfoot><tr><td>Total</td>" +
+      '<td class="num">' + signed(totals.taxable_value, negative) + "</td>" +
+      '<td class="num">' + signed(totals.cgst, negative) + "</td>" +
+      '<td class="num">' + signed(totals.sgst, negative) + "</td>" +
+      '<td class="num">' + signed(totals.igst, negative) + "</td>" +
+      '<td class="num">' + signed(totals.tax_total, negative) + "</td></tr></tfoot>" +
+      "</table></div>");
   }
 
   function renderGst(summary) {
@@ -5771,107 +5703,97 @@
       .map(function (p) {
         return (
           TR +
-          '<td class="font-mono">' + escapeHtml(p.place_of_supply) + "</td>" +
-          '<td class="font-mono text-ink-2">' +
-          (p.gstin ? escapeHtml(p.gstin) : '<span class="text-ink-3">B2C</span>') +
-          "</td>" +
-          '<td class="font-mono">' + money(p.tax_rate) + "%</td>" +
-          '<td class="text-right font-mono tabular-nums">' + money(p.taxable_value) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + money(p.cgst) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + money(p.sgst) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + money(p.igst) + "</td>" +
+          '<td class="sno-cell cell-id"></td>' +
+          "<td>" + escapeHtml(stateName(p.place_of_supply)) + "</td>" +
+          "<td>" + (p.gstin ? escapeHtml(p.gstin) : kitTag("gray", "B2C")) + "</td>" +
+          "<td>" + escapeHtml(String(Number(p.tax_rate))) + "%</td>" +
+          '<td class="num">' + rupees(p.taxable_value) + "</td>" +
+          '<td class="num">' + rupees(p.cgst) + "</td>" +
+          '<td class="num">' + rupees(p.sgst) + "</td>" +
+          '<td class="num">' + rupees(p.igst) + "</td>" +
           "</tr>"
         );
       })
       .join("");
 
+    var net = summary.net_total;
     return (
-      rateBlock("Sales", "Tax charged on what was billed", summary.sales,
-                summary.sales_total, false) +
-      rateBlock("Credit notes issued", "Tax reversed by returns and corrections",
+      '<div class="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">' +
+      figureCard("Taxable value", rupees(net.taxable_value)) +
+      figureCard("CGST", rupees(net.cgst)) +
+      figureCard("SGST", rupees(net.sgst)) +
+      figureCard("IGST", rupees(net.igst)) +
+      figureCard("Total tax", rupees(net.tax_total)) +
+      figureCard("Reversed by credits", rupees(summary.credits_total.tax_total)) +
+      "</div>" +
+      rateBlock("Sales", "Tax charged on what was billed.", summary.sales, summary.sales_total, false) +
+      rateBlock("Credit notes issued", "Tax reversed by returns and corrections.",
                 summary.credits, summary.credits_total, true) +
-      rateBlock("Net — the figure to file",
+      rateBlock("Net: the figure to file",
                 "Sales less credit notes. Gross invoice tax alone would overstate this.",
                 summary.net, summary.net_total, false) +
-      '<div class="flex flex-col gap-2">' +
-      '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
-      '<h2 class="section-title mb-0">By place of supply</h2>' +
-      '<p class="text-xs text-ink-2">Sales only — GSTR-1 reports credit notes ' +
-      "separately</p></div>" +
-      (summary.by_place.length
-        ? '<table class="dt"><thead>' + TH +
-          colHead("hero-building-office", "Place", "w-32") +
-          colHead("hero-hashtag", "GSTIN", "w-56") +
-          colHead("hero-receipt-percent", "Rate", "w-24") +
-          colHead("hero-currency-rupee", "Taxable value", "text-right") +
-          colHead("hero-scale", "CGST", "w-32 text-right") +
-          colHead("hero-scale", "SGST", "w-32 text-right") +
-          colHead("hero-scale", "IGST", "w-32 text-right") +
-          "</tr></thead><tbody>" + placeRows + "</tbody></table>"
-        : '<p class="py-4 text-sm text-ink-3">Nothing was billed in this period.</p>') +
-      "</div>"
+      reportSection("By place of supply", "Sales only: GSTR-1 reports credit notes separately.",
+        summary.by_place.length
+          ? '<div class="dt-wrap"><table class="dt"><thead>' + TH +
+            '<th class="sno-col cell-id"><span class="th">S.No</span></th>' +
+            colHead("hero-map-pin", "Place of supply", "") +
+            colHead("hero-identification", "GSTIN", "") +
+            colHead("hero-receipt-percent", "Rate", "") +
+            colHead("hero-currency-rupee", "Taxable value", "text-right") +
+            colHead("hero-scale", "CGST", "text-right") +
+            colHead("hero-scale", "SGST", "text-right") +
+            colHead("hero-scale", "IGST", "text-right") +
+            "</tr></thead><tbody>" + placeRows + "</tbody></table></div>"
+          : '<div class="empty py-8"><p class="text-ink-2">Nothing was billed in this period.</p></div>')
     );
   }
 
   function renderTopItems(items) {
     if (!items.length) {
-      return '<p class="py-6 text-sm text-ink-3">Nothing sold in this period.</p>';
+      return '<div class="empty"><span class="empty-icon"><span class="hero-cube" aria-hidden="true"></span></span>' +
+        '<p class="empty-title">Nothing sold in this period</p><p class="text-ink-2">Pick a longer period.</p></div>';
     }
     var rows = items
       .map(function (item) {
         return (
           TR +
-          '<td class="font-mono">' +
-          '<span class="flex min-w-0 items-center gap-2">' + tile(item.item_code) +
-          '<span class="truncate">' + escapeHtml(item.item_code) + "</span></span></td>" +
-          '<td class="truncate" title="' + escapeHtml(item.description) + '">' +
+          '<td class="sno-cell cell-id"></td>' +
+          '<td class="font-medium">' + escapeHtml(item.item_code) + "</td>" +
+          '<td class="max-w-72 truncate" title="' + escapeHtml(item.description) + '">' +
           escapeHtml(item.description) + "</td>" +
-          '<td class="text-right font-mono tabular-nums">' + item.qty + "</td>" +
-          '<td class="text-right font-mono tabular-nums' +
-          (item.credited_qty > 0 ? " text-error" : " text-ink-4") + '">' +
-          (item.credited_qty > 0 ? "−" + item.credited_qty : "—") + "</td>" +
-          '<td class="text-right font-mono tabular-nums font-medium">' +
-          money(item.revenue) + "</td>" +
-          // The whole reason stock is on this report: "best seller AND nearly out" in one
-          // glance, rather than two screens and a memory.
-          '<td class="text-right">' +
+          '<td class="num">' + countOf(item.qty) + "</td>" +
+          '<td class="num' + (item.credited_qty > 0 ? " neg" : " text-ink-4") + '">' +
+          (item.credited_qty > 0 ? "−" + countOf(item.credited_qty) : "—") + "</td>" +
+          '<td class="num font-medium">' + rupees(item.revenue) + "</td>" +
+          // Best seller and nearly out, in one glance rather than two screens.
+          '<td class="num">' +
           (item.stock_quantity == null
             ? '<span class="text-ink-4">—</span>'
-            : '<span class="font-mono text-sm tabular-nums">' + item.stock_quantity +
-              "</span>" +
-              (item.low_stock
-                ? '<span class="ml-2 rounded-field bg-warning px-1.5 py-0.5 align-middle ' +
-                  'text-2xs font-semibold uppercase tracking-wider text-warning-content">Low</span>'
-                : "")) +
+            : (item.low_stock ? kitTag("orange", "Low") + " " : "") + countOf(item.stock_quantity)) +
           "</td></tr>"
         );
       })
       .join("");
 
-    return (
-      '<div class="flex flex-col gap-2">' +
-      '<div class="flex flex-wrap items-baseline justify-between gap-2">' +
-      '<h2 class="section-title mb-0">Top selling items</h2>' +
-      '<p class="text-xs text-ink-2">Quantity and revenue are both net of ' +
-      "returns; revenue is after discounts</p></div>" +
-      '<table class="dt w-full table-fixed text-left"><thead>' + TH +
-      colHead("hero-cube", "Item Code", "w-44") +
-      colHead("hero-document-text", "Description", "") +
-      colHead("hero-bars-3", "Qty sold", "w-28 text-right") +
-      colHead("hero-arrow-path", "Returned", "w-28 text-right") +
-      colHead("hero-currency-rupee", "Revenue", "w-36 text-right") +
-      colHead("hero-cube", "In stock", "w-36 text-right") +
-      "</tr></thead><tbody>" + rows + "</tbody></table></div>"
-    );
+    return reportSection("Top selling items",
+      "Quantity and revenue are both net of returns; revenue is after discounts.",
+      '<div class="dt-wrap"><table class="dt"><thead>' + TH +
+      '<th class="sno-col cell-id"><span class="th">S.No</span></th>' +
+      colHead("hero-hashtag", "Code", "") +
+      colHead("hero-bars-3-bottom-left", "Description", "") +
+      colHead("hero-bars-3", "Qty sold", "text-right") +
+      colHead("hero-receipt-refund", "Returned", "text-right") +
+      colHead("hero-currency-rupee", "Revenue", "text-right") +
+      colHead("hero-cube", "In stock", "text-right") +
+      "</tr></thead><tbody>" + rows + "</tbody></table></div>");
   }
 
   function loadReport() {
     if (!invoke || !user) return;
 
     var custom = $("rp-range").value === "custom";
-    $("rp-from-box").hidden = !custom;
-    $("rp-to-box").hidden = !custom;
-    $("rp-sort-box").hidden = openReport !== "items";
+    $("rp-custom").hidden = !custom;
+    $("rp-sort").hidden = openReport !== "items";
     setMsg("rp-msg", "", false);
 
     var range = reportRange();
@@ -5905,6 +5827,7 @@
         document.querySelectorAll("[data-report]"),
         function (other) {
           other.setAttribute("aria-selected", String(other === tab));
+          other.dataset.active = String(other === tab);
         }
       );
       loadReport();
