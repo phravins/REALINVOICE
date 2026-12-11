@@ -979,7 +979,10 @@ fn a_rate_on_a_price_list_crosses_with_its_item_and_its_list() {
     let list = web.db().create_price_list("Wholesale").unwrap();
     let item = web.db().upsert_item(&new_item("BOLT-8", 100.0)).unwrap();
     web.db()
-        .set_item_prices(item.id, &[ItemPrice { item_id: item.id, price_list_id: list.id, rate: 88.0 }])
+        .set_item_prices(
+            item.id,
+            &[ItemPrice { item_id: item.id, price_list_id: list.id, rate: 88.0 }],
+        )
         .unwrap();
 
     let applied = till.apply_all(&page(&web));
@@ -1047,7 +1050,10 @@ fn withdrawing_a_rate_tombstones_it_rather_than_leaving_it_behind() {
     let list = web.db().create_price_list("Wholesale").unwrap();
     let item = web.db().upsert_item(&new_item("WASHER-8", 10.0)).unwrap();
     web.db()
-        .set_item_prices(item.id, &[ItemPrice { item_id: item.id, price_list_id: list.id, rate: 8.0 }])
+        .set_item_prices(
+            item.id,
+            &[ItemPrice { item_id: item.id, price_list_id: list.id, rate: 8.0 }],
+        )
         .unwrap();
     till.apply_all(&page(&web));
 
@@ -1121,10 +1127,7 @@ fn editing_a_quotation_replaces_its_lines_on_the_other_node_too() {
         discount_value: 0.0,
     };
 
-    let quote = web
-        .db()
-        .create_quotation(&new_quote(customer.id, vec![line(4.0)]))
-        .unwrap();
+    let quote = web.db().create_quotation(&new_quote(customer.id, vec![line(4.0)])).unwrap();
     till.apply_all(&page(&web));
 
     web.db()
@@ -1326,10 +1329,8 @@ fn two_bills_issued_the_same_number_are_refused_rather_than_fused() {
     );
 
     let applied = till.apply_all(&page(&web));
-    let clash = applied
-        .iter()
-        .find(|a| a.table_name == "invoices")
-        .expect("the invoice was considered");
+    let clash =
+        applied.iter().find(|a| a.table_name == "invoices").expect("the invoice was considered");
     match &clash.decision {
         Decision::Collision(why) => {
             assert!(
@@ -1377,12 +1378,8 @@ fn deleting_a_price_list_takes_its_rates_with_it_on_both_nodes() {
     web.db().delete_catalogue_row("price_lists", list.id, Some("discontinued")).unwrap();
 
     // The rate went locally, and as its own queued deletion rather than silently.
-    let queued: Vec<String> = web
-        .outbox()
-        .into_iter()
-        .filter(|r| r.op == "delete")
-        .map(|r| r.table_name)
-        .collect();
+    let queued: Vec<String> =
+        web.outbox().into_iter().filter(|r| r.op == "delete").map(|r| r.table_name).collect();
     assert!(
         queued.contains(&"item_prices".to_string()),
         "the rate needs a deletion of its own: {queued:?}"
@@ -1718,7 +1715,10 @@ fn two_properly_named_nodes_can_settle_a_tie() {
     // And what used to happen: one name on both sides is a tie nothing breaks, so each
     // keeps its own and they stay diverged.
     let same = Stamp::new(at_once, "POS-01");
-    assert_eq!(merge("customers", Some(&same), &same.clone(), SyncOp::Update), Decision::AlreadyHave);
+    assert_eq!(
+        merge("customers", Some(&same), &same.clone(), SyncOp::Update),
+        Decision::AlreadyHave
+    );
 }
 
 #[test]
@@ -1731,4 +1731,187 @@ fn a_node_name_is_checked_before_it_can_stamp_anything() {
     assert!(db.set_node_id("POS 1").is_err(), "a space would order oddly in a tie-break");
     assert!(db.set_node_id(&"X".repeat(40)).is_err(), "too long to read off a screen");
     assert_eq!(db.set_node_id("POS-02").unwrap(), "POS-02");
+}
+
+/* ======================================================= the office cancels a bill */
+
+#[test]
+fn a_bill_the_office_cancels_is_marked_cancelled_here_and_only_once() {
+    let till = Node::new("POS-01");
+    let (invoice_id, invoice_uid) = {
+        let mut db = till.db();
+        let c = db.create_customer(&new_customer("Sri Balaji Traders", "9840012345")).unwrap();
+        let i = db.upsert_item(&new_item("CEM-OPC-53", 410.0)).unwrap();
+        let saved = db
+            .create_invoice(&NewInvoice {
+                customer_id: c.id,
+                date: None,
+                payment_type: "cash".into(),
+                invoice_discount_type: Default::default(),
+                invoice_discount_value: 0.0,
+                created_by_user_id: None,
+                lines: vec![NewInvoiceLine {
+                    item_id: i.id,
+                    qty: 1.0,
+                    rate: None,
+                    tax_rate: None,
+                    discount_type: Default::default(),
+                    discount_value: 0.0,
+                }],
+            })
+            .unwrap();
+        let conn = rusqlite::Connection::open(&till.path).unwrap();
+        let uid: String = conn
+            .query_row("SELECT uid FROM invoices WHERE id = ?1", [saved.id], |r| r.get(0))
+            .unwrap();
+        (saved.id, uid)
+    };
+    assert_eq!(till.db().invoice_cancellation(invoice_id).unwrap(), None);
+    let queued_before = till.db().pending_sync_count().unwrap();
+
+    // The server sends the event under the invoice's own uid.
+    let cancellation = |reason: &str, ms: i64| RemoteRow {
+        server_seq: 900,
+        table_name: "invoice_cancellations".into(),
+        uid: invoice_uid.clone(),
+        op: "insert".into(),
+        updated_at_ms: ms,
+        origin_node: "CLOUD".into(),
+        payload: serde_json::json!({
+            "uid": invoice_uid,
+            "invoice_uid": invoice_uid,
+            "cancelled_at": "2026-12-08T11:00:00Z",
+            "reason": reason,
+        }),
+    };
+
+    let out = till.apply_all(&[cancellation("Billed twice", 5_000)]);
+    assert_eq!(out[0].decision, Decision::Accept);
+    let (at, why) = till.db().invoice_cancellation(invoice_id).unwrap().expect("cancelled");
+    assert_eq!(at, "2026-12-08T11:00:00Z");
+    assert_eq!(why.as_deref(), Some("Billed twice"));
+
+    // A replay changes nothing, and nothing is queued back to the server.
+    let out = till.apply_all(&[cancellation("Billed twice", 5_000)]);
+    assert_eq!(out[0].decision, Decision::AlreadyHave);
+    assert_eq!(till.db().pending_sync_count().unwrap(), queued_before, "nothing echoed back");
+
+    // A later copy with another reason does not rewrite the first cancellation.
+    till.apply_all(&[cancellation("Something else", 9_000)]);
+    let (_, why) = till.db().invoice_cancellation(invoice_id).unwrap().unwrap();
+    assert_eq!(why.as_deref(), Some("Billed twice"));
+}
+
+#[test]
+fn a_cancellation_for_a_bill_this_till_never_had_is_not_an_error() {
+    let till = Node::new("POS-01");
+    let uid = "00000000-0000-4000-8000-00000000c0de".to_string();
+    let out = till.apply_all(&[RemoteRow {
+        server_seq: 1,
+        table_name: "invoice_cancellations".into(),
+        uid: uid.clone(),
+        op: "insert".into(),
+        updated_at_ms: 1,
+        origin_node: "CLOUD".into(),
+        payload: serde_json::json!({"uid": uid, "invoice_uid": uid, "reason": "x"}),
+    }]);
+    // Accepted, so the cursor moves past it; there was simply nothing to mark.
+    assert_eq!(out[0].decision, Decision::Accept);
+}
+
+/* ====================================== a cancelled bill counts towards nothing */
+
+fn credit_bill(node: &Node, mobile: &str) -> (i64, String, i64) {
+    let mut db = node.db();
+    let c = db.create_customer(&new_customer("Kaveri Infotech", mobile)).unwrap();
+    let i = db.upsert_item(&new_item("SW-24P", 1000.0)).unwrap();
+    let invoice = db
+        .create_invoice(&NewInvoice {
+            customer_id: c.id,
+            date: None,
+            payment_type: "credit".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: i.id,
+                qty: 1.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .unwrap();
+    let conn = rusqlite::Connection::open(&node.path).unwrap();
+    let uid: String = conn
+        .query_row("SELECT uid FROM invoices WHERE id = ?1", [invoice.id], |r| r.get(0))
+        .unwrap();
+    (invoice.id, uid, c.id)
+}
+
+fn cancellation(invoice_uid: &str) -> RemoteRow {
+    RemoteRow {
+        server_seq: 77,
+        table_name: "invoice_cancellations".into(),
+        uid: invoice_uid.to_string(),
+        op: "insert".into(),
+        updated_at_ms: 1,
+        origin_node: "CLOUD".into(),
+        payload: serde_json::json!({"uid": invoice_uid, "invoice_uid": invoice_uid,
+                                    "cancelled_at": "2026-12-08T11:00:00Z", "reason": "Billed twice"}),
+    }
+}
+
+#[test]
+fn a_bill_the_office_cancels_leaves_the_figures_and_the_balance() {
+    use realinvoice_core::models::DateRange;
+    let till = Node::new("POS-01");
+    let (invoice_id, uid, customer_id) = credit_bill(&till, "9840011111");
+    let all = DateRange { from: None, to: None };
+
+    let before = till.db().sales_summary(&all).unwrap();
+    assert_eq!(before.invoice_count, 1);
+    assert!(till.db().customer_balance(customer_id).unwrap() > 0.0, "a credit bill is owed");
+
+    till.apply_all(&[cancellation(&uid)]);
+
+    let after = till.db().sales_summary(&all).unwrap();
+    assert_eq!(after.invoice_count, 0, "a cancelled bill is not a sale");
+    assert_eq!(after.grand_total, 0.0);
+    assert_eq!(till.db().customer_balance(customer_id).unwrap(), 0.0, "and nobody owes it");
+    assert!(till.db().open_invoices(customer_id).unwrap().is_empty());
+
+    // It is still on record, marked.
+    let held = till.db().get_invoice(invoice_id).unwrap().unwrap();
+    assert_eq!(held.cancel_reason.as_deref(), Some("Billed twice"));
+}
+
+#[test]
+fn a_cancelled_bill_takes_no_payment_and_no_credit_note() {
+    use realinvoice_core::{NewCreditNote, NewCreditNoteLine};
+    let till = Node::new("POS-01");
+    let (invoice_id, uid, customer_id) = credit_bill(&till, "9840022222");
+    till.apply_all(&[cancellation(&uid)]);
+
+    let paid = till.db().record_payment(&NewPayment {
+        customer_id,
+        invoice_id: Some(invoice_id),
+        amount: 100.0,
+        payment_method: "cash".into(),
+        date: None,
+        notes: None,
+        created_by_user_id: None,
+    });
+    assert!(format!("{:?}", paid.unwrap_err()).contains("cancelled"));
+
+    let line_id = till.db().invoice_lines(invoice_id).unwrap()[0].id;
+    let credited = till.db().create_credit_note(&NewCreditNote {
+        original_invoice_id: invoice_id,
+        reason: "returned".into(),
+        date: None,
+        created_by_user_id: None,
+        lines: vec![NewCreditNoteLine { invoice_line_id: line_id, qty: 1.0 }],
+    });
+    assert!(format!("{:?}", credited.unwrap_err()).contains("cancelled"));
 }

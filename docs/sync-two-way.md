@@ -193,47 +193,20 @@ The subtlety is **why** the worker woke. A timer already running when somebody s
 to manual must not fire one last sync; a person pressing the button always gets one. The
 two reasons are kept apart rather than collapsed into "something happened".
 
-## Signing every request
-
-The back office registers every new desk as `signed` and refuses an unsigned request
-from one with `401 signature_required`. Signing is therefore not hardening on top of the
-protocol — it **is** the protocol, and a till that does not sign cannot sync at all.
-
-Three headers, alongside the bearer token:
-
-| Header | Contents |
-| --- | --- |
-| `x-ri-timestamp` | Unix seconds |
-| `x-ri-nonce` | 16–64 of `[A-Za-z0-9_-]`, never reused |
-| `x-ri-signature` | lowercase hex HMAC-SHA256 of the canonical string |
-
-```
-METHOD \n PATH \n QUERY \n TIMESTAMP \n NONCE \n hex(SHA-256(body))
-```
-
-The key is the signing secret the back office issues beside the token, as the ASCII
-`ris_…` string it shows — not decoded. The PATH is what the far end's router sees, with
-no scheme or host. The body hash is over exactly the bytes sent, which is why the
-request body is serialised explicitly rather than left to the HTTP client.
-
-A desk registered as `legacy` has no secret, signs nothing, and is still accepted. An
-empty secret therefore sends **no** signature headers rather than empty ones, which
-would turn a working legacy desk into one refused for a bad signature.
-
-`core/tests/pull_loop.rs` pins the canonical string and the signature against vectors
-produced by the back office's own `Connectivity.Signature` module. Two implementations
-in two languages, written months apart from a prose description, agreeing with
-themselves proves nothing.
-
 ## A row this till cannot store
 
-An apply that fails is **named**, not just counted. It used to be counted and the cursor
-moved on, so a record the office sent simply never arrived and nothing anywhere said so.
+An apply that fails is **named**, not just counted. `pull_refused` says how many records
+did not land; this says which one and why.
 
-The cursor still moves. One row the office cannot phrase in terms a till accepts must not
-stop that shop receiving everything behind it — but the till now says which table and
-which record, on the Sync screen, so somebody can go and look. Catalogue rows re-sync on
-their next change, so this is visible rather than final.
+A count alone leaves somebody knowing a record went missing with no way to find out
+which, so there is nothing they can do about it — and what goes wrong here is usually a
+single field on a single row, which is a five-second fix once you know. It was found
+exactly that way: a customer arrived from the office with a null place of supply, the
+till's `NOT NULL` refused it, and the row was counted and forgotten.
+
+The cursor still moves. One row the office cannot phrase in terms a till accepts must
+not stop that shop receiving everything behind it. Catalogue rows re-sync on their next
+change, so this is visible rather than final.
 
 ## Paused by the back office
 
@@ -419,6 +392,43 @@ ends cannot disagree about what is safe to remove.
 On the desktop it is `delete_record`, owner-only, and it syncs immediately rather than
 waiting for the next tick.
 
+## When the office cancels a bill
+
+A tax invoice is never deleted. When the owner cancels one of this till's bills in the back
+office, the next pull carries an `invoice_cancellations` row — not a table, an event — with
+the invoice's uid, when and why:
+
+```json
+{ "table_name": "invoice_cancellations", "uid": "<invoice uid>", "op": "insert",
+  "payload": { "invoice_uid": "…", "invoice_no": "RI-2026-0001",
+               "cancelled_at": "2026-12-08T11:00:00Z", "reason": "Billed twice" } }
+```
+
+It is applied by setting `invoices.cancelled_at` and `cancel_reason` (migration 015) on the
+bill with that uid. The first cancellation stands; a replay is "already have"; a bill this
+till never held is accepted and ignored, so the cursor moves past it. Only the till that
+issued the bill is sent it.
+
+A cancelled bill **counts towards nothing**: its `amount_due` goes to zero (so it leaves
+the customer's balance, the open invoices a payment can go against, and the customer
+list's outstanding), and the sales register, GST summary, sales summary, daily totals,
+top items and payment mix all skip it. It stays on record, tagged "Cancelled" with the
+office's reason. The till refuses a payment or a credit note against it.
+
+## When the office merges two customers
+
+Two tills can each save their own record of one person under the same mobile. When the
+other till's record arrives here, the natural key (the mobile) connects the two: this node
+keeps its own row and records the far end's uid as an alias of it (`uid_aliases`,
+migration 016), so documents naming either uid land on the same customer.
+
+The back office still holds two records, and nothing merges them on its own. The owner
+merges them on the web (Customers → Possible duplicates): one is kept, the other's
+documents move to it, and the other is deleted there. Here that arrives as a deletion
+of one uid and an update of the other. A till whose bills point at the deleted record
+keeps it (a deletion never orphans a bill), and the kept record, under the same mobile,
+is recorded as its alias — so the till ends up with one customer, by either name.
+
 ## Still to do
 
 - **Ten thousand invoices in one year from one tagged node** would produce a
@@ -426,8 +436,7 @@ waiting for the next tick.
   `numbering.rs` rather than handled.
 - **Retention.** `deletes` and `sync_applied` grow without bound. Both are small per row,
   but neither is ever pruned.
-- **Only customers have been round-tripped live.** A real till and a real back office
-  have now been pointed at each other: a customer crossed each way, signed, with the
-  cursor advancing. Items, invoices, payments and the rest have not been exercised that
-  way, and the first live run of the two found three defects, so the others should not be
-  assumed to work.
+- **Nothing has run against the real back office.** The Phoenix side implements this
+  protocol (`POST /api/sync/v2` and `/v2/pull`, which answer `{rows, cursor, more}`), and
+  both ends have been tested — but only separately, each against the other's described
+  shape. The two have never been pointed at each other.

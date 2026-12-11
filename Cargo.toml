@@ -22,10 +22,6 @@ thiserror = "2"
 bcrypt = "0.19"
 uuid = { version = "1", features = ["v4", "serde"] }
 rand = "0.9"
-# Request signing for desk sync. The back office verifies an HMAC-SHA256 over a
-# canonical string; see docs/sync-two-way.md.
-hmac = "0.12"
-sha2 = "0.10"
 tokio = { version = "1", features = ["rt", "time", "sync", "macros"] }
 # rustls rather than the system OpenSSL: the installer has to work on a counter PC
 # without anyone installing a TLS library first.
