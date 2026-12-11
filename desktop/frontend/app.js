@@ -5851,19 +5851,13 @@
     if (view.pull_refused > 0) {
       rows.push(["Not applied", view.pull_refused + " record(s) this till cannot take"]);
     }
+    if (view.last_apply_error) {
+      // Beside the count, because the count alone gives somebody no way to find the
+      // record — and what goes wrong here is usually one field on one row.
+      rows.push(["Record not stored", view.last_apply_error]);
+    }
     if (view.last_error) {
       rows.push(["Last problem", view.last_error]);
-    }
-    if (view.last_pulled > 0) {
-      rows.push(["Last received", view.last_pulled + " record(s)"]);
-    }
-    if (view.pull_deferred > 0) {
-      // Not a fault: these are offered again on the next pull, and the cursor has not
-      // moved past them. Said plainly so it does not read as data gone missing.
-      rows.push([
-        "Waiting for related records",
-        view.pull_deferred + " record(s) — they will arrive on the next sync",
-      ]);
     }
     if (view.paused_by_office) {
       rows.push([
