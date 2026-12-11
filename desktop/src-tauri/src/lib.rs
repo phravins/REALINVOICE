@@ -10,7 +10,7 @@ pub mod state;
 
 use tauri::Manager;
 
-pub use state::{AppState, DB_FILE_NAME, NODE_NAME};
+pub use state::{AppState, DB_FILE_NAME, NODE_PREFIX};
 
 /// Boots the Office Console.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -99,6 +99,10 @@ pub fn run() {
             commands::set_sync_endpoint,
             commands::set_sync_token,
             commands::set_sync_signing_secret,
+            commands::set_sync_auto,
+            commands::set_node_id,
+            commands::series_tag,
+            commands::set_series_tag,
             commands::create_invoice,
             commands::add_line_item,
             commands::list_todays_invoices,

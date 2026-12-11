@@ -769,6 +769,8 @@
       loadAnalytics();
     } else if (name === "sync") {
       refreshSync();
+      refreshSeries();
+      if (syncState) renderNode(syncState.node_id);
       status("Copies of what this till bills are sent to the back office.");
     } else if (name === "users") {
       showUserForm(false);
@@ -5703,6 +5705,15 @@
       tone = "bad";
       text = "Sync disabled — invalid token";
       title = view.last_error || "The back office rejected this till's token";
+    } else if (view.paused_by_office) {
+      // Checked before anything that could read as a fault. Nothing is wrong here: the
+      // back office answered, the credential is fine, and it asked this till to stop for
+      // now. Red would send somebody looking for a problem that does not exist.
+      tone = "warn";
+      text = "Paused by the back office";
+      title =
+        "The back office has paused syncing for this till. It keeps billing, and " +
+        "everything waiting goes as soon as somebody turns it back on there.";
     } else if (view.configured && !view.token_set) {
       tone = "idle";
       text = "Not registered";
@@ -5789,12 +5800,18 @@
     var state;
     if (view.token_rejected) {
       state = "Sync disabled — invalid token";
+    } else if (view.paused_by_office) {
+      state = "Paused by the back office";
     } else if (!view.configured) {
       state = "Not linked — no address set";
     } else if (!view.token_set) {
       state = "Not registered — no token entered";
     } else if (view.healthy) {
-      state = "Connected";
+      state = view.auto ? "Connected" : "Connected — syncing only when you ask";
+    } else if (!view.auto) {
+      // A till deliberately on manual looks exactly like a till that is silently broken,
+      // and at a counter that difference matters.
+      state = "Waiting — syncing only when you ask";
     } else {
       state = "Offline — retrying";
     }
@@ -5848,6 +5865,13 @@
         view.pull_deferred + " record(s) — they will arrive on the next sync",
       ]);
     }
+    if (view.paused_by_office) {
+      rows.push([
+        "Paused",
+        "The back office has stopped this till sending for now. Billing is unaffected, " +
+          "and everything waiting goes when it is turned back on there.",
+      ]);
+    }
     if (view.last_collision) {
       // The one sync outcome a person has to settle themselves, so it gets its own row
       // and the full message rather than a count.
@@ -5866,6 +5890,12 @@
     }
 
     rowList($("sync-rows"), rows);
+
+    // The switch shows the worker's own state, not what was last clicked: if a save
+    // failed, or the setting was changed elsewhere, this is the honest answer.
+    var auto = $("auto-sync");
+    if (document.activeElement !== auto) auto.checked = view.auto !== false;
+    renderNode(view.node_id);
 
     // Do not fight somebody who is mid-edit in the address box.
     var box = $("sync-endpoint");
@@ -5920,6 +5950,136 @@
       .catch(function (err) {
         button.disabled = false;
         setMsg("endpoint-msg", errText(err), true);
+      });
+  }
+
+  /* ------------------------------------------------- automatic or by hand */
+
+  function saveAutoSync() {
+    if (!invoke) return bridgeMissing("set_sync_auto");
+    var box = $("auto-sync");
+    var wanted = box.checked;
+    box.disabled = true;
+
+    invoke("set_sync_auto", { enabled: wanted })
+      .then(function (view) {
+        box.disabled = false;
+        syncState = view;
+        paintBadge(view);
+        renderSyncPage(view);
+        status(
+          wanted
+            ? "This till will sync on its own."
+            : "This till will only sync when you press Sync Now."
+        );
+      })
+      .catch(function (err) {
+        box.disabled = false;
+        // Put the switch back where it was: it has not taken effect, and a switch that
+        // shows a state the till is not in is worse than one that refuses to move.
+        box.checked = !wanted;
+        status(errText(err));
+      });
+  }
+
+  /* ----------------------------------------------------- this till's name */
+
+  function renderNode(id) {
+    var box = $("node-id");
+    if (document.activeElement !== box) box.value = id || "";
+  }
+
+  function saveNode(event) {
+    if (event) event.preventDefault();
+    if (!invoke) return bridgeMissing("set_node_id");
+
+    var button = $("node-save");
+    button.disabled = true;
+    setMsg("node-msg", "Saving…", false);
+
+    invoke("set_node_id", { id: $("node-id").value })
+      .then(function (saved) {
+        button.disabled = false;
+        renderNode(saved);
+        setMsg("node-msg", "Saved. This till is now " + saved + ".", false);
+        status("This till is now called " + saved + ".");
+        refreshSync();
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("node-msg", errText(err), true);
+      });
+  }
+
+  /* ----------------------------------------------------- this till's series */
+
+  /**
+   * Draws the series block from what core reports.
+   *
+   * The sample number comes from core rather than being assembled here, for the same
+   * reason no money is computed in JavaScript: there would then be two places that
+   * decide what an invoice number looks like, and the screen would eventually promise a
+   * shape the biller does not produce.
+   */
+  function renderSeries(view) {
+    if (!view) return;
+    var box = $("series-tag");
+    // Do not fight somebody mid-edit.
+    if (document.activeElement !== box) box.value = view.tag || "";
+    box.maxLength = view.max_length;
+    $("series-sample").textContent = view.sample;
+  }
+
+  function refreshSeries() {
+    if (!invoke) return;
+    invoke("series_tag").then(renderSeries).catch(function () {
+      // Silent: this is drawn as part of opening a screen, and a till that cannot read
+      // its own setting has a louder problem that the status rows above already report.
+    });
+  }
+
+  function saveSeries(event) {
+    if (event) event.preventDefault();
+    if (!invoke) return bridgeMissing("set_series_tag");
+
+    var button = $("series-save");
+    var wanted = $("series-tag").value.trim();
+    var current = ($("series-sample").textContent || "").trim();
+
+    // Changing a series does not renumber anything — it closes the old one and starts a
+    // new count at 0001. That is legal and it is also the kind of thing somebody should
+    // mean, so it is said plainly before it happens rather than explained afterwards.
+    if (current && current !== "—") {
+      var preview = wanted ? "RI-" + wanted.toUpperCase() + "-" : "RI-";
+      if (current.indexOf(preview) !== 0) {
+        var ok = window.confirm(
+          "Change this till's invoice series?\n\n" +
+          "Invoices already issued keep their numbers — nothing is renumbered. " +
+          "The new series starts again at 0001, and the old one is closed.\n\n" +
+          "Do this before the till starts billing, not in the middle of a year, " +
+          "unless you mean to run two series."
+        );
+        if (!ok) return;
+      }
+    }
+
+    button.disabled = true;
+    setMsg("series-msg", "Saving…", false);
+
+    invoke("set_series_tag", { tag: wanted })
+      .then(function (view) {
+        button.disabled = false;
+        renderSeries(view);
+        setMsg(
+          "series-msg",
+          view.tag ? "Saved. This till now bills " + view.sample + "." : "Cleared.",
+          false
+        );
+        status(view.tag ? "Invoice series set to " + view.tag + "." : "Invoice series cleared.");
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("series-msg", errText(err), true);
       });
   }
 
@@ -5985,6 +6145,9 @@
   $("signing-form").addEventListener("submit", saveSigningSecret);
   $("sync-now").addEventListener("click", syncNow);
   $("endpoint-form").addEventListener("submit", saveEndpoint);
+  $("series-form").addEventListener("submit", saveSeries);
+  $("node-form").addEventListener("submit", saveNode);
+  $("auto-sync").addEventListener("change", saveAutoSync);
   // The badge is a shortcut to the page that explains it.
   $("conn-badge").addEventListener("click", function () {
     showPane("sync");

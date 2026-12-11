@@ -1440,6 +1440,299 @@ fn clearing_the_demo_data_clears_it_on_the_other_node_too() {
     );
 }
 
+/* ====================================================== two nodes, two series
+ *
+ * Every node counts from the highest number in its own database, so two nodes that have
+ * never spoken both issue RI-2026-0001 — and go on agreeing forever, because the second
+ * node's bills are refused as a collision and so never reach the first to push its
+ * counter along. A shop with a till and a back office could not bill from both.
+ *
+ * A series tag is what separates them. These are the tests that say so.
+ */
+
+#[test]
+fn two_tagged_nodes_can_both_bill_without_colliding() {
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+    web.db().set_series_tag("W").unwrap();
+    till.db().set_series_tag("T").unwrap();
+
+    let bill = |node: &Node, mobile: &str, code: &str| {
+        let mut db = node.db();
+        let c = db.create_customer(&new_customer("Somebody", mobile)).unwrap();
+        let i = db.upsert_item(&new_item(code, 100.0)).unwrap();
+        db.create_invoice(&NewInvoice {
+            customer_id: c.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: i.id,
+                qty: 1.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .expect("bill it")
+    };
+
+    let theirs = bill(&web, "9840011111", "WEB-ITEM");
+    let ours = bill(&till, "9840022222", "TILL-ITEM");
+    assert_ne!(theirs.invoice_no, ours.invoice_no, "two series, two numbers");
+    assert!(theirs.invoice_no.starts_with("RI-W-"), "{}", theirs.invoice_no);
+    assert!(ours.invoice_no.starts_with("RI-T-"), "{}", ours.invoice_no);
+
+    // The web's bill lands on the till instead of being refused — which is the whole
+    // point, and is exactly what failed before tags existed.
+    let applied = till.apply_all(&page(&web));
+    let stuck: Vec<_> = applied
+        .iter()
+        .filter(|a| matches!(a.decision, Decision::Collision(_) | Decision::Deferred(_)))
+        .collect();
+    assert!(stuck.is_empty(), "nothing should be refused: {stuck:?}");
+
+    // Both bills are now on the till, under their own numbers.
+    let numbers: Vec<String> = rusqlite::Connection::open(&till.path)
+        .unwrap()
+        .prepare("SELECT invoice_no FROM invoices ORDER BY invoice_no")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(numbers, vec![ours.invoice_no.clone(), theirs.invoice_no.clone()]);
+}
+
+#[test]
+fn a_node_keeps_counting_its_own_series_and_not_the_other_nodes() {
+    // The subtler half. Once the web's bills are sitting in the till's database, the
+    // till's next number must still come from the till's own series: a counter that read
+    // "the highest invoice number here" would jump to whatever the web had reached, and
+    // the two would walk over each other from then on.
+    let web = Node::new(WEB);
+    let till = Node::new(TILL);
+    web.db().set_series_tag("W").unwrap();
+    till.db().set_series_tag("T").unwrap();
+
+    let customer = till.db().create_customer(&new_customer("Local", "9840033333")).unwrap();
+    let item = till.db().upsert_item(&new_item("LOCAL-1", 50.0)).unwrap();
+    let line = || NewInvoiceLine {
+        item_id: item.id,
+        qty: 1.0,
+        rate: None,
+        tax_rate: None,
+        discount_type: Default::default(),
+        discount_value: 0.0,
+    };
+    let first = till
+        .db()
+        .create_invoice(&NewInvoice {
+            customer_id: customer.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![line()],
+        })
+        .unwrap();
+    assert_eq!(first.invoice_no, format!("RI-T-{}-0001", year_of(&first.invoice_no)));
+
+    // The web races ahead in its own series, and all of it arrives.
+    let wc = web.db().create_customer(&new_customer("Local", "9840033333")).unwrap();
+    let wi = web.db().upsert_item(&new_item("LOCAL-1", 50.0)).unwrap();
+    for _ in 0..5 {
+        web.db()
+            .create_invoice(&NewInvoice {
+                customer_id: wc.id,
+                date: None,
+                payment_type: "cash".into(),
+                invoice_discount_type: Default::default(),
+                invoice_discount_value: 0.0,
+                created_by_user_id: None,
+                lines: vec![NewInvoiceLine {
+                    item_id: wi.id,
+                    qty: 1.0,
+                    rate: None,
+                    tax_rate: None,
+                    discount_type: Default::default(),
+                    discount_value: 0.0,
+                }],
+            })
+            .unwrap();
+    }
+    till.apply_all(&page(&web));
+
+    // The till's next bill is 0002 in ITS series, not 0006.
+    let second = till
+        .db()
+        .create_invoice(&NewInvoice {
+            customer_id: customer.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![line()],
+        })
+        .unwrap();
+    assert!(
+        second.invoice_no.ends_with("-0002"),
+        "the till must continue its own series, got {}",
+        second.invoice_no
+    );
+    assert!(second.invoice_no.starts_with("RI-T-"), "{}", second.invoice_no);
+}
+
+/// The financial year out of a number, so a test does not have to know today's date.
+///
+/// Counted from the right, because that is the one position the year holds in both
+/// shapes: `RI-2026-0001` and `RI-T-2026-0001` differ at the front and agree at the back.
+fn year_of(number: &str) -> String {
+    number.rsplit('-').nth(1).unwrap_or_default().to_string()
+}
+
+#[test]
+fn an_untagged_node_numbers_exactly_as_it_did_before_tags_existed() {
+    // A shop running today has no tag and must see no change at all: its numbers are on
+    // printed invoices and in filed returns.
+    let shop = Node::new("SHOP");
+    let customer = shop.db().create_customer(&new_customer("Walk-in", "9840044444")).unwrap();
+    let item = shop.db().upsert_item(&new_item("THING-1", 10.0)).unwrap();
+
+    let bill = shop
+        .db()
+        .create_invoice(&NewInvoice {
+            customer_id: customer.id,
+            date: None,
+            payment_type: "cash".into(),
+            invoice_discount_type: Default::default(),
+            invoice_discount_value: 0.0,
+            created_by_user_id: None,
+            lines: vec![NewInvoiceLine {
+                item_id: item.id,
+                qty: 1.0,
+                rate: None,
+                tax_rate: None,
+                discount_type: Default::default(),
+                discount_value: 0.0,
+            }],
+        })
+        .unwrap();
+
+    assert_eq!(bill.invoice_no, format!("RI-{}-0001", year_of(&bill.invoice_no)));
+    assert!(!bill.invoice_no.contains("--"), "no empty tag segment: {}", bill.invoice_no);
+    assert_eq!(bill.invoice_no.matches('-').count(), 2, "{}", bill.invoice_no);
+}
+
+/* ============================================ a node has to know who it is
+ *
+ * The desktop shipped with its name as a compiled-in constant, identical on every
+ * install — and never wrote it to `settings` at all, so the stamp trigger read nothing
+ * and every row went out with an empty origin.
+ *
+ * Both halves of that matter. `Stamp` is a total order ONLY because node ids are unique:
+ * two nodes writing in the same millisecond under one name compare equal, so the merge
+ * answers AlreadyHave to both, each keeps its own version, and neither ever wins. An
+ * empty origin is the degenerate case of the same bug.
+ */
+
+#[test]
+fn a_fresh_node_names_itself_and_no_two_agree() {
+    let a = tempfile::tempdir().unwrap();
+    let b = tempfile::tempdir().unwrap();
+    let mut first = Db::open(a.path().join("n.db")).unwrap();
+    let mut second = Db::open(b.path().join("n.db")).unwrap();
+
+    let one = first.ensure_node_id("POS").unwrap();
+    let two = second.ensure_node_id("POS").unwrap();
+
+    assert!(one.starts_with("POS-"), "{one}");
+    assert_ne!(one, two, "two installs must not pick the same name");
+}
+
+#[test]
+fn a_node_that_has_a_name_keeps_it() {
+    // Called on every start, so it has to be idempotent: a till that renamed itself must
+    // not be renamed back by the next launch.
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Db::open(dir.path().join("n.db")).unwrap();
+
+    let generated = db.ensure_node_id("POS").unwrap();
+    assert_eq!(db.ensure_node_id("POS").unwrap(), generated, "unchanged on a second call");
+
+    db.set_node_id("counter-2").unwrap();
+    assert_eq!(db.node_id().unwrap(), "COUNTER-2", "stored upper case");
+    assert_eq!(db.ensure_node_id("POS").unwrap(), "COUNTER-2", "a chosen name is not replaced");
+}
+
+#[test]
+fn a_named_node_stamps_its_writes_with_that_name() {
+    // The half that was missing entirely: the name has to reach the `settings` row the
+    // `sync_queue_stamp` trigger reads, or every row goes out stamped with nothing.
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("n.db");
+    let name = {
+        let mut db = Db::open(&path).unwrap();
+        let name = db.ensure_node_id("POS").unwrap();
+        db.create_customer(&new_customer("Stamped", "9840077777")).unwrap();
+        name
+    };
+
+    let db = Db::open(&path).unwrap();
+    let queued = db.pending_sync_rows().unwrap();
+    let row = queued.iter().find(|r| r.table_name == "customers").expect("the write was queued");
+    assert_eq!(row.origin_node, name, "the row carries this node's name");
+    assert!(!row.origin_node.is_empty(), "and not the empty origin that loses every tie");
+}
+
+#[test]
+fn two_properly_named_nodes_can_settle_a_tie() {
+    // The failure the names exist to prevent. Same table, same record, same millisecond:
+    // one of them has to win, and which one does not matter so long as BOTH ends pick
+    // the same one.
+    let at_once = 1_765_200_000_000;
+    let west = Stamp::new(at_once, "POS-K4M2PQ");
+    let east = Stamp::new(at_once, "POS-R7NXBD");
+
+    assert_ne!(west, east, "two names, two stamps");
+    let winner = if west > east { &west } else { &east };
+
+    // Both ends compute it from the same rule, so both reach the same winner.
+    assert_eq!(
+        merge("customers", Some(&west), &east, SyncOp::Update),
+        if winner.origin_node == east.origin_node { Decision::Accept } else { Decision::Keep }
+    );
+    assert_eq!(
+        merge("customers", Some(&east), &west, SyncOp::Update),
+        if winner.origin_node == west.origin_node { Decision::Accept } else { Decision::Keep }
+    );
+
+    // And what used to happen: one name on both sides is a tie nothing breaks, so each
+    // keeps its own and they stay diverged.
+    let same = Stamp::new(at_once, "POS-01");
+    assert_eq!(
+        merge("customers", Some(&same), &same.clone(), SyncOp::Update),
+        Decision::AlreadyHave
+    );
+}
+
+#[test]
+fn a_node_name_is_checked_before_it_can_stamp_anything() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = Db::open(dir.path().join("n.db")).unwrap();
+
+    assert!(db.set_node_id("").is_err(), "an unnamed node loses every tie");
+    assert!(db.set_node_id("   ").is_err());
+    assert!(db.set_node_id("POS 1").is_err(), "a space would order oddly in a tie-break");
+    assert!(db.set_node_id(&"X".repeat(40)).is_err(), "too long to read off a screen");
+    assert_eq!(db.set_node_id("POS-02").unwrap(), "POS-02");
+}
+
 /* ======================================================= the office cancels a bill */
 
 #[test]

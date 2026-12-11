@@ -22,6 +22,12 @@ use realinvoice_core::Db;
 struct Script {
     /// Bodies to answer `/pull` with, in order. The last is repeated once exhausted.
     pull_replies: Vec<(u16, String)>,
+    /// Answered to EVERY request, push included, ignoring `pull_replies`.
+    ///
+    /// For the states a server applies to the whole desk rather than to one endpoint. A
+    /// paused desk is refused wherever it knocks, and a script that paused only `/pull`
+    /// would let the push succeed and never reproduce the case at all.
+    everything: Option<(u16, String)>,
     /// Every request it received, as `(path, body)`.
     seen: Vec<(String, String)>,
     /// The lowercased header block of every request, so the token can be checked.
@@ -83,7 +89,9 @@ async fn serve(script: Shared) -> String {
                     let mut s = script.lock().unwrap();
                     s.heads.push(head.to_lowercase());
                     s.seen.push((path.clone(), body));
-                    if path.ends_with("/pull") {
+                    if let Some(answer) = s.everything.clone() {
+                        answer
+                    } else if path.ends_with("/pull") {
                         if s.pull_replies.len() > 1 {
                             s.pull_replies.remove(0)
                         } else {
@@ -321,4 +329,256 @@ async fn the_cursor_it_sends_is_the_one_it_has_applied() {
     })
     .await;
     assert!(asked_again, "the next pull should ask from where it got to");
+}
+
+/* ======================================================= auto-sync, and not
+ *
+ * A till can be told to sync only when asked. The point of testing this over the socket
+ * rather than by reading the loop is that "does not poll" is a claim about time, and the
+ * only honest way to check it is to wait and count what arrived.
+ */
+
+/// A till with auto-sync turned off before its worker starts.
+fn manual_till(endpoint: &str) -> (tempfile::TempDir, Arc<Mutex<Db>>, SyncHandle) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("till.db");
+    let mut db = Db::open(&path).unwrap();
+    db.set_setting("node_id", "POS-MANUAL").unwrap();
+    db.set_setting(ENDPOINT_KEY, endpoint).unwrap();
+    db.set_setting(TOKEN_KEY, "test-token").unwrap();
+    db.set_setting(realinvoice_core::sync::AUTO_KEY, "0").unwrap();
+
+    let config = SyncConfig {
+        endpoint: endpoint.to_string(),
+        node_id: "POS-MANUAL".to_string(),
+        token: "test-token".to_string(),
+        poll_interval: Duration::from_millis(30),
+        batch_size: 100,
+        max_backoff: Duration::from_millis(120),
+    };
+
+    let db = Arc::new(Mutex::new(db));
+    let (handle, worker) = sync::start(Arc::clone(&db), config);
+    tokio::spawn(worker);
+    (dir, db, handle)
+}
+
+/// A till that polls slowly, so a test can switch something off at a known point in the
+/// cycle rather than hoping.
+fn slow_till(endpoint: &str, poll: Duration) -> (tempfile::TempDir, Arc<Mutex<Db>>, SyncHandle) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("till.db");
+    let mut db = Db::open(&path).unwrap();
+    db.set_setting("node_id", "POS-SLOW").unwrap();
+    db.set_setting(ENDPOINT_KEY, endpoint).unwrap();
+    db.set_setting(TOKEN_KEY, "test-token").unwrap();
+
+    let config = SyncConfig {
+        endpoint: endpoint.to_string(),
+        node_id: "POS-SLOW".to_string(),
+        token: "test-token".to_string(),
+        poll_interval: poll,
+        batch_size: 100,
+        max_backoff: poll,
+    };
+
+    let db = Arc::new(Mutex::new(db));
+    let (handle, worker) = sync::start(Arc::clone(&db), config);
+    tokio::spawn(worker);
+    (dir, db, handle)
+}
+
+fn empty_page() -> String {
+    r#"{"rows":[],"cursor":0,"more":false}"#.to_string()
+}
+
+fn asked_count(script: &Shared) -> usize {
+    script.lock().unwrap().seen.iter().filter(|(p, _)| p.ends_with("/pull")).count()
+}
+
+#[tokio::test]
+async fn a_till_on_manual_does_not_reach_out_on_its_own() {
+    let script: Shared = Arc::new(Mutex::new(Script {
+        pull_replies: vec![(200, empty_page())],
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, _db, handle) = till_manual_wait(&script, &url).await;
+
+    assert_eq!(asked_count(&script), 0, "nothing should have been sent");
+    assert!(!handle.status().auto, "and the screen should say it is on manual");
+}
+
+/// Starts a manual till and waits out several poll intervals, so "it did not ask" means
+/// "it had plenty of chances and still did not".
+async fn till_manual_wait(
+    script: &Shared,
+    url: &str,
+) -> (tempfile::TempDir, Arc<Mutex<Db>>, SyncHandle) {
+    let (dir, db, handle) = manual_till(url);
+    let _ = script;
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    (dir, db, handle)
+}
+
+#[tokio::test]
+async fn pressing_sync_now_works_while_on_manual() {
+    // The half that makes manual usable rather than just off.
+    let script: Shared = Arc::new(Mutex::new(Script {
+        pull_replies: vec![(
+            200,
+            page(3, "11111111-0000-4000-a000-000000000001", "Asked For", false),
+        )],
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, handle) = manual_till(&url);
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(asked_count(&script), 0, "still quiet until asked");
+
+    handle.sync_now();
+    let arrived =
+        until(|| db.lock().unwrap().search_customer("9000000003").ok().flatten().is_some()).await;
+    assert!(arrived, "a manual sync should actually fetch");
+}
+
+#[tokio::test]
+async fn turning_auto_back_on_starts_it_polling_again() {
+    // The worker parks with no timer when it is on manual, so switching back on has to
+    // wake it — otherwise it would sit there until somebody pressed the button, which is
+    // exactly what turning auto on was meant to stop.
+    let script: Shared = Arc::new(Mutex::new(Script {
+        pull_replies: vec![(200, empty_page())],
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, handle) = manual_till(&url);
+
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(asked_count(&script), 0);
+
+    db.lock().unwrap().set_setting(realinvoice_core::sync::AUTO_KEY, "1").unwrap();
+    handle.wake();
+
+    let polling = until(|| asked_count(&script) >= 3).await;
+    assert!(polling, "it should be polling on its own again, saw {}", asked_count(&script));
+    assert!(handle.status().auto);
+}
+
+/// Long enough that switching a setting just after a poll lands leaves a clear gap
+/// before the next timer, and short enough that the test is still quick.
+const POLL: Duration = Duration::from_millis(300);
+
+#[tokio::test]
+async fn turning_auto_off_stops_the_polling() {
+    let script: Shared = Arc::new(Mutex::new(Script {
+        pull_replies: vec![(200, empty_page())],
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, _handle) = slow_till(&url, POLL);
+
+    // The bug this guards is worth exactly ONE request: the worker re-reads the setting
+    // at the top of each pass, so a timer already running fires once and then the loop
+    // parks itself. A test that tolerated "one in flight" could not see it at all — so
+    // the switch is thrown immediately after a poll lands, when the next timer is a full
+    // interval away and nothing is on the wire, and the count must not move at all.
+    let started = until(|| asked_count(&script) >= 1).await;
+    assert!(started, "it polls to begin with");
+    let before = asked_count(&script);
+
+    db.lock().unwrap().set_setting(realinvoice_core::sync::AUTO_KEY, "0").unwrap();
+    tokio::time::sleep(POLL.mul_f32(2.5)).await;
+
+    assert_eq!(
+        asked_count(&script) - before,
+        0,
+        "a till switched to manual must go quiet, the timer already running included"
+    );
+}
+
+/* ============================================= paused by the back office
+ *
+ * The other end of the switch the office turns. A 423 is not a fault and not a
+ * credential problem, and treating it as either is what makes a deliberately paused
+ * till look broken at the counter.
+ */
+
+#[tokio::test]
+async fn a_paused_till_says_so_instead_of_looking_broken() {
+    let script: Shared = Arc::new(Mutex::new(Script {
+        everything: Some((
+            423,
+            r#"{"error":"paused","detail":"the back office has paused syncing for this desk"}"#
+                .to_string(),
+        )),
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, _db, handle) = paused_till(&url).await;
+
+    let status = handle.status();
+    assert!(status.paused_by_office, "the till should know it has been paused");
+    assert!(
+        status.last_error.is_none(),
+        "being paused is not a fault, got {:?}",
+        status.last_error
+    );
+    assert!(!status.token_rejected, "and it is not a credential problem either");
+    assert_eq!(
+        status.consecutive_failures, 0,
+        "counting it as a failure would back the worker off to five-minute retries"
+    );
+}
+
+/// Stands up a till against a server that answers 423 to everything, and waits for it to
+/// have tried.
+async fn paused_till(url: &str) -> (tempfile::TempDir, Arc<Mutex<Db>>, SyncHandle) {
+    let (dir, db, handle) = till(url);
+    let saw = until(|| handle.status().paused_by_office).await;
+    assert!(saw, "the worker should have reached the server");
+    (dir, db, handle)
+}
+
+#[tokio::test]
+async fn a_paused_till_keeps_its_queue_and_sends_it_when_the_pause_lifts() {
+    // The promise the screen makes: billing is unaffected and everything waiting goes
+    // when the office turns it back on. Both halves are checked here, because a pause
+    // that quietly dropped the queue would look identical until somebody went looking
+    // for a missing invoice.
+    let script: Shared = Arc::new(Mutex::new(Script {
+        everything: Some((423, r#"{"error":"paused"}"#.to_string())),
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, handle) = paused_till(&url).await;
+
+    // A sale made while paused.
+    db.lock()
+        .unwrap()
+        .create_customer(&realinvoice_core::NewCustomer {
+            name: "Billed While Paused".into(),
+            mobile: "9840099999".into(),
+            gstin: None,
+            place_of_supply: "TN".into(),
+            price_list_id: None,
+            credit_limit: None,
+        })
+        .expect("billing is unaffected by a pause");
+
+    let queued = db.lock().unwrap().pending_sync_count().unwrap();
+    assert!(queued > 0, "the row is waiting, not lost");
+
+    // The office turns it back on.
+    {
+        let mut s = script.lock().unwrap();
+        s.everything = None;
+        s.pull_replies = vec![(200, r#"{"rows":[],"cursor":0,"more":false}"#.to_string())];
+    }
+    handle.sync_now();
+
+    let cleared = until(|| db.lock().unwrap().pending_sync_count().unwrap_or(1) == 0).await;
+    assert!(cleared, "the queue should go the moment the pause lifts");
+    assert!(!handle.status().paused_by_office, "and the screen should stop saying paused");
 }

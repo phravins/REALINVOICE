@@ -6,8 +6,18 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use realinvoice_core::{seed, sync, Db, SyncHandle, User};
 use serde::{Deserialize, Serialize};
 
-/// Name of this billing node. Hardcoded until the Settings pane exists.
-pub const NODE_NAME: &str = "POS-01";
+/// What a till is called before anybody renames it.
+///
+/// A PREFIX, not the name. The name itself is generated once, on first run, and stored —
+/// because this used to be the whole name, identical on every install, which meant every
+/// till in the world called itself POS-01. That is not cosmetic: `Stamp` is only a
+/// *total* order because node ids are unique, so two tills editing one customer in the
+/// same millisecond compared equal, each kept its own version, and neither ever won.
+///
+/// Worse, the name was never written to `settings` at all — only handed to the sync
+/// config — so the `sync_queue_stamp` trigger read nothing and stamped every row with an
+/// empty origin, which loses every tie-break there is.
+pub const NODE_PREFIX: &str = "POS";
 
 /// The desktop app's own database file, inside Tauri's app config dir. Deliberately
 /// separate from anything the other runtimes use: the console must keep billing when
@@ -49,6 +59,10 @@ impl AppState {
         let mut db = Db::open(&path).map_err(|e| e.to_string())?;
         seed::seed_if_empty(&mut db).map_err(|e| e.to_string())?;
 
+        // Before anything can be written, because every write is stamped with it. An
+        // install that has one keeps it; one that does not gets it now, once.
+        db.ensure_node_id(NODE_PREFIX).map_err(|e| e.to_string())?;
+
         Ok(Self {
             db: Arc::new(Mutex::new(db)),
             db_path: path,
@@ -62,9 +76,15 @@ impl AppState {
         Arc::clone(&self.db)
     }
 
+    /// What this till calls itself. Stored, not compiled in.
+    pub fn node_id(&self) -> String {
+        self.db().node_id().unwrap_or_default()
+    }
+
     /// How the worker is configured for this node, read from the settings table.
     pub fn sync_config(&self) -> Result<sync::SyncConfig, String> {
-        sync::SyncConfig::load(&self.db(), NODE_NAME).map_err(|e| e.to_string())
+        let node = self.node_id();
+        sync::SyncConfig::load(&self.db(), &node).map_err(|e| e.to_string())
     }
 
     /// Remembers the worker's handle so the commands can read its status and nudge it.
