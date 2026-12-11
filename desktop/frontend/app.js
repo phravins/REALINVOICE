@@ -259,56 +259,41 @@
   var openTotals = {};
 
   function renderTotals(el, t) {
-    function row(label, value, style) {
-      var discount = style === "discount";
-      var taxable = style === "taxable";
+    // The web's summary (`#invoice-summary`): one row per figure that is not zero, the
+    // grand total last. No fold: on the web the working is always shown, and a cashier
+    // asked "why is this not the shelf price" needs the discount row in sight.
+    function row(label, value, cls) {
       return (
-        '<div class="flex items-baseline justify-between gap-4 ' +
-        (taxable
-          ? 'mt-1 border-t border-line py-1 pt-2"><dt class="text-sm font-medium">'
-          : 'py-1"><dt class="text-sm ' +
-            (discount ? "text-error" : "text-ink-2") + '">') +
-        label +
-        '</dt><dd class="font-mono text-sm tabular-nums' +
-        (discount ? ' text-error">−' : '">') +
-        rupees(value) +
-        "</dd></div>"
+        '<div class="flex items-baseline justify-between gap-6 py-3">' +
+        '<dt class="text-ink-2">' + label + "</dt>" +
+        '<dd' + (cls ? ' class="' + cls + '"' : "") + ">" + value + "</dd></div>"
       );
     }
-
-    var discounted = t.discount_amount > 0;
-    var open = !!openTotals[el.id];
-
-    // With a discount the first line is what it would have cost; without one there is
-    // nothing to distinguish, so it stays the plain "Subtotal" it has always been.
-    var detail = row(discounted ? "Subtotal (before discount)" : "Subtotal",
-                     discounted ? t.pre_discount_subtotal : t.subtotal);
-    if (discounted) {
-      detail += row("Discount", t.discount_amount, "discount");
-      detail += row("Taxable Value", t.subtotal, "taxable");
+    var rows = "";
+    if (t.discount_amount > 0) {
+      rows += row("Before discount", rupees(t.pre_discount_subtotal));
+      rows += row("Discount", "−" + rupees(t.discount_amount), "neg");
     }
-    detail += t.intra_state
-      ? row("CGST", t.cgst) + row("SGST", t.sgst)
-      : row("IGST", t.igst);
-
-    // The summary line doubles as the control. A whole row is an easier target than a
-    // chevron on its own, and it is the obvious thing to press.
+    rows += row("Taxable value", rupees(t.subtotal));
+    if (t.intra_state) {
+      rows += row("CGST", rupees(t.cgst)) + row("SGST", rupees(t.sgst));
+    } else {
+      rows += row("IGST", rupees(t.igst));
+    }
     el.innerHTML =
-      '<button type="button" data-totals-toggle class="flex w-full items-baseline ' +
-      'justify-between gap-4 border-t-2 border-base-content/15 py-2 text-left ' +
-      'transition-colors hover:bg-base-200/60" aria-expanded="' + open + '">' +
-      '<span class="flex items-baseline gap-2 text-base font-semibold">Grand Total' +
-      '<span class="hero-chevron-down size-4 shrink-0 self-center text-ink-3 ' +
-      'transition-transform' + (open ? " rotate-180" : "") + '" aria-hidden="true"></span>' +
-      (discounted && !open
-        ? '<span class="text-2xs font-normal text-error">' + rupees(t.discount_amount) +
-          " off</span>"
-        : "") +
-      "</span>" +
-      '<span class="font-mono text-2xl font-semibold tabular-nums">' +
-      rupees(t.grand_total) + "</span></button>" +
-      '<div class="pb-1"' + (open ? "" : " hidden") + ">" + detail + "</div>";
+      '<dl class="divide-y divide-line border-y border-line tnum">' + rows +
+      '<div class="flex items-baseline justify-between gap-6 py-3">' +
+      '<dt class="font-medium">Grand total</dt>' +
+      '<dd class="text-xl font-semibold" data-grand-total>' + rupees(t.grand_total) + "</dd></div>" +
+      "</dl>";
   }
+
+  // An empty bill shows a summary of noughts, as the web's does, rather than a blank
+  // space where the total will be: the shape of the answer is there before the question.
+  renderTotals($("billing-totals"), {
+    intra_state: true, discount_amount: 0, pre_discount_subtotal: 0, subtotal: 0,
+    cgst: 0, sgst: 0, igst: 0, grand_total: 0,
+  });
 
   /**
    * One listener for every fold on every page, present and future.
@@ -483,76 +468,58 @@
     return lines
       .map(function (line, index) {
         var qty = editable
-          ? '<input class="h-7 w-full max-w-20 rounded-field border border-line ' +
-            'bg-surface px-2 text-right font-mono text-sm tabular-nums ' +
-            'focus:border-base-content/30 focus:outline-none focus:ring-2 ' +
-            'focus:ring-base-content/10" type="number" min="0" step="any" value="' +
-            line.qty + '" data-index="' + index + '" aria-label="Quantity for ' +
-            escapeHtml(line.item_code) + '" />'
-          : '<span class="font-mono tabular-nums">' + line.qty + "</span>";
+          ? '<input class="input input-sm w-full text-right tnum" type="number" min="0" ' +
+            'step="any" value="' + line.qty + '" data-index="' + index +
+            '" aria-label="Quantity for ' + escapeHtml(line.item_code) + '" />'
+          : escapeHtml(String(line.qty));
 
         var remove = editable
-          ? '<td class="text-right"><button class="flex size-7 items-center ' +
-            'justify-center rounded-field text-ink-3 transition-colors ' +
-            'hover:bg-base-200 hover:text-error" data-remove="' + index +
-            '" title="Remove row" aria-label="Remove ' + escapeHtml(line.item_code) +
-            '"><span class="hero-x-mark size-4" aria-hidden="true"></span></button></td>'
+          ? '<td class="cell-actions"><button type="button" class="btn btn-ghost btn-sm" ' +
+            'data-remove="' + index + '" title="Remove line" aria-label="Remove ' +
+            escapeHtml(line.item_code) + '"><span class="hero-x-mark size-4" ' +
+            'aria-hidden="true"></span></button></td>'
           : "";
 
-        // The discount control lives under the Rate, collapsed to a single icon until
-        // the row actually has one. Most rows never do, and a discount box on every line
-        // is a discount box nobody reads.
+        // The web's Disc column. Here it opens the one discount editor rather than being
+        // a box per row: most rows never carry one.
         var discounted = line.discount_type && line.discount_type !== "none" &&
                          line.discount_value > 0;
-        var discountCell = "";
+        var disc;
         if (editable) {
-          discountCell =
+          disc =
             '<button type="button" data-discount="' + index + '" ' +
-            'title="Discount this line" aria-label="Discount ' +
-            escapeHtml(line.item_code) + '" class="mt-0.5 flex items-center gap-1 ' +
-            'text-2xs ' + (discounted ? "text-error" : "text-ink-3") +
-            ' transition-colors hover:text-ink">' +
-            '<span class="hero-receipt-percent size-3.5" aria-hidden="true"></span>' +
-            (discounted ? escapeHtml(discountLabel(line)) : "Discount") +
-            "</button>";
+            'title="Discount this line" aria-label="Discount ' + escapeHtml(line.item_code) +
+            '" class="btn btn-ghost btn-xs ' + (discounted ? "text-neg" : "text-ink-3") + '">' +
+            (discounted ? escapeHtml(discountLabel(line)) : "—") + "</button>";
         } else if (discounted) {
-          // A flat discount's label is the same number as its amount, so it is only
-          // spelled out for a percentage, where the two genuinely differ.
-          discountCell =
-            '<span class="mt-0.5 block text-2xs text-error">−' +
-            money(line.discount_amount) +
-            (line.discount_type === "percentage"
-              ? " (" + escapeHtml(discountLabel(line)) + ")"
-              : "") +
+          disc = '<span class="neg">−' + money(line.discount_amount) +
+            (line.discount_type === "percentage" ? " (" + escapeHtml(discountLabel(line)) + ")" : "") +
             "</span>";
+        } else {
+          disc = '<span class="text-ink-4">—</span>';
         }
 
-        var num = ' class="py-2 text-right font-mono tabular-nums"';
-
-        // A one-off's item code is a generated key, not something anyone reads out. The
-        // cell carries a tag instead, which is also the visual mark that this line came
-        // off the counter rather than out of the catalogue.
+        // The item as the web shows it, by what it is called, with the code under it. A
+        // one-off's code is a generated key nobody reads, so it carries a tag instead.
         var code = line.custom
-          ? '<span class="rounded-field bg-base-300 px-1.5 py-0.5 text-2xs font-medium ' +
-            'uppercase tracking-wider text-ink-2">custom</span>'
-          : '<span class="font-mono">' + escapeHtml(line.item_code) + "</span>";
+          ? kitTag("gray", "One-off")
+          : '<span class="text-xs text-ink-3">' + escapeHtml(line.item_code) + "</span>";
 
         return (
-          '<tr class="border-b border-line text-sm last:border-0 hover:bg-base-200/60">' +
-          '<td class="py-2">' + code + "</td>" +
-          '<td class="py-2">' + escapeHtml(line.description) +
+          "<tr>" +
+          '<td class="sno-cell cell-id"></td>' +
+          '<td class="min-w-56"><span class="block">' + escapeHtml(line.description) + "</span>" +
+          code +
           // Filled in by showStockWarnings() once core has answered. An id per row rather
           // than a re-render, so a warning appearing cannot move the caret out of the
           // quantity box that is being typed in.
           '<span data-stock-warn="' + index + '"></span>' +
           "</td>" +
-          '<td class="py-2 text-right">' + qty + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums">' + money(line.rate) +
-          (discountCell ? '<span class="block font-sans">' + discountCell + "</span>" : "") +
-          "</td>" +
-          "<td" + num + ">" + money(line.tax_rate) + "</td>" +
-          '<td class="py-2 text-right font-mono tabular-nums" data-total="' + index +
-          '">' + money(line.total) + "</td>" +
+          '<td class="' + (editable ? "" : "num") + '">' + qty + "</td>" +
+          '<td class="num">' + money(line.rate) + "</td>" +
+          '<td class="num">' + disc + "</td>" +
+          '<td class="num">' + escapeHtml(String(Number(line.tax_rate))) + "%</td>" +
+          '<td class="num font-medium" data-total="' + index + '">' + money(line.total) + "</td>" +
           remove +
           "</tr>"
         );
@@ -855,7 +822,11 @@
     var icon = $("page-icon");
     if (icon) icon.className = "size-4 shrink-0 text-ink-3 " + page.icon;
     var sub = $("page-subtitle");
-    if (sub) sub.textContent = page.subtitle;
+    if (sub) {
+      sub.textContent = name === "billing" && docMode === "quotation"
+        ? "An offer, priced as it would be billed. Nothing is billed until it is converted"
+        : page.subtitle;
+    }
     setPageCount(null);
     currentView = null;
     refreshPageActions();
@@ -1181,14 +1152,22 @@
             countOf(units) + (units === 1 ? " unit" : " units")
     );
 
-    sectionSummary("payment", paymentLabel(selectedPayment()));
+    // What the choice means, under the control that already says which it is.
+    sectionSummary("payment", {
+      cash: "Paid in cash at the counter",
+      upi: "Paid by UPI",
+      card: "Paid by card",
+      credit: "Not paid now: it goes on the customer's account",
+    }[selectedPayment()] || paymentLabel(selectedPayment()));
 
     // What the discount actually came to, not what was typed into the box: a 10% that
     // core resolved to ₹123.00 is more use than "10".
-    var amount = lastQuote ? lastQuote.discount_amount : 0;
+    // Only the bill's own discount: the line discounts are in their rows, and counting
+    // them here too would say the bill was discounted when only a line was.
+    var amount = lastQuote ? lastQuote.invoice_discount_amount || 0 : 0;
     sectionSummary(
       "discount",
-      invoiceDiscount.type === "none" && amount <= 0.005
+      invoiceDiscount.type === "none" || amount <= 0.005
         ? "No discount"
         : (invoiceDiscount.type === "percentage" ? money(invoiceDiscount.value) + "% · " : "") +
             "−" + rupees(amount)
@@ -1498,7 +1477,7 @@
     var list = $("picker-results");
     if (!invoke) {
       list.innerHTML =
-        '<li class="px-3 py-2 text-sm text-error">Tauri bridge unavailable.</li>';
+        '<li class="px-2 py-2 text-neg">Tauri bridge unavailable.</li>';
       return;
     }
 
@@ -1515,9 +1494,9 @@
 
         if (!items.length) {
           list.innerHTML = query.trim()
-            ? '<li class="px-3 py-2 text-sm text-ink-2">No catalogue item ' +
+            ? '<li class="px-2 py-2 text-ink-2">No catalogue item ' +
               "matches “" + escapeHtml(query.trim()) + "”.</li>"
-            : '<li class="px-3 py-2 text-sm text-ink-2">No items match.</li>';
+            : '<li class="px-2 py-2 text-ink-2">No items match.</li>';
           return;
         }
         // `items` are PricedItems: the rate shown is the rate this customer will be
@@ -1527,19 +1506,14 @@
             var item = priced.item;
             return (
               '<li><button type="button" data-pick="' + index + '" ' +
-              'class="flex w-full items-baseline gap-3 rounded-field px-3 py-2 ' +
-              'text-left text-sm transition-colors hover:bg-base-200">' +
-              '<span class="w-32 shrink-0 font-mono">' + escapeHtml(item.item_code) +
-              "</span>" +
+              'class="menu-item h-auto min-h-9 items-baseline gap-3 py-1.5">' +
               '<span class="min-w-0 flex-1 truncate">' + escapeHtml(item.description) +
-              "</span>" +
+              ' <span class="text-xs text-ink-3">' + escapeHtml(item.item_code) + "</span></span>" +
               (priced.from_price_list
-                ? '<span class="shrink-0 rounded-field bg-base-300 px-1.5 py-0.5 ' +
-                  'text-2xs font-medium uppercase tracking-wider text-ink-2">' +
-                  escapeHtml(activeList ? activeList.name : "list") + "</span>"
+                ? '<span class="tag tag-gray">' + escapeHtml(activeList ? activeList.name : "List") + "</span>"
                 : "") +
-              '<span class="shrink-0 font-mono text-xs text-ink-3">₹' +
-              money(priced.rate) + " · " + money(item.tax_rate) + "% · " +
+              '<span class="shrink-0 text-xs text-ink-3 tnum">' + rupees(priced.rate) +
+              " · " + escapeHtml(String(Number(item.tax_rate))) + "% · " +
               escapeHtml(item.uom) + "</span>" +
               "</button></li>"
             );
@@ -1550,7 +1524,7 @@
       .catch(function (err) {
         if (seq !== pickerSeq) return;
         list.innerHTML =
-          '<li class="px-3 py-2 text-sm text-error">' + escapeHtml(errText(err)) + "</li>";
+          '<li class="px-2 py-2 text-neg">' + escapeHtml(errText(err)) + "</li>";
       });
   }
 
@@ -2166,7 +2140,8 @@
     // The editing header (customer search) and the editing controls are removed, not
     // disabled. A row of greyed-out buttons reads as broken; their absence reads as
     // finished.
-    $("txn-head").hidden = on && !quoting;
+    // The header carries a quotation's number, status and way back; a bill has none.
+    $("txn-head").hidden = !quoting;
     $("saved-banner").hidden = !on || quoting;
 
     // The Customer section stays — a locked card must still say who it was billed to —
@@ -2182,6 +2157,7 @@
     renderPricing();
     $("add-item").hidden = on;
     $("txn-actions").hidden = on && !quoting;
+    $("saved-actions").hidden = !on || quoting;
     // A saved invoice's discount is part of the document now, not a control.
     $("invoice-discount").hidden = on;
     if (on) closeLineDiscount();
@@ -2349,8 +2325,8 @@
     // A credit sale's locked card says what is still owed, not just how it was billed.
     $("pay-static").textContent =
       invoice.amount_due > 0
-        ? invoice.payment_type.toUpperCase() + " · " + rupees(invoice.amount_due) + " DUE"
-        : invoice.payment_type.toUpperCase();
+        ? titleCase(invoice.payment_type) + " · " + rupees(invoice.amount_due) + " due"
+        : titleCase(invoice.payment_type);
 
     // Keep the saved invoice for the print preview the locked card now offers.
     lastSaved = saved;
@@ -3276,9 +3252,7 @@
         ? "Quotation"
         : "New quotation"
       : "New invoice";
-    if (currentPane === "billing" || currentPane === "quotations") {
-      $("page-title").textContent = lastTitle;
-    }
+    if (currentPane === "billing") setPageTitle("billing");
     $("quote-fields").hidden = !quoting;
     $("quote-abandon").hidden = !quoting;
 
@@ -3294,7 +3268,13 @@
 
     var badge = $("quote-status");
     badge.hidden = !(quoting && openQuote);
-    if (quoting && openQuote) badge.textContent = openQuote.status;
+    if (quoting && openQuote) {
+      badge.className = "tag tag-" + ({ draft: "gray", sent: "blue", converted: "green",
+        rejected: "red", expired: "orange" }[openQuote.status] || "gray");
+      badge.textContent = titleCase(openQuote.status);
+    }
+    $("doc-section-title").textContent = quoting ? "Quotation" : "Invoice";
+    $("txn-head").hidden = !quoting;
 
     $("inv-no").hidden = !(quoting && openQuote);
     if (quoting && openQuote) $("inv-no").textContent = openQuote.quote_no;

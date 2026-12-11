@@ -307,129 +307,114 @@
       </header>
 
       <main class="panel">
-      <section class="pane pane-split is-active" id="pane-billing" role="tabpanel">
-        <!-- The bill scrolls; the footer under it does not. Splitting the pane this way
-             rather than sticking the footer to the scrollport is what actually works
-             here: the pane is a flex item, so it was being sized to the viewport and a
-             sticky child had no room inside it to move. -->
-        <div class="pane-scroll">
-        <!-- Shown only once an invoice is saved. It replaces the editing header, so a
-             locked card reads as a finished record rather than a form full of
-             greyed-out controls. -->
-        <div class="flex flex-wrap items-center gap-3 rounded-box border border-success/30 bg-success/10 px-4 py-3"
-             id="saved-banner" hidden>
-          <span class="hero-check-circle size-6 shrink-0 text-success" aria-hidden="true"></span>
-          <div class="min-w-0 flex-1">
-            <p class="text-sm font-medium text-ink" id="saved-title"></p>
-            <p class="text-xs text-ink-2" id="saved-sub"></p>
-          </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <button id="print-preview" type="button" class="btn">Print preview</button>
-            <button id="new-txn" type="button" class="btn btn-primary">New Transaction</button>
-          </div>
-        </div>
-
-        <header class="flex flex-wrap items-center justify-between gap-4" id="txn-head">
-          <div class="flex items-center gap-3">
-            <span class="rounded-field bg-base-300 px-2 py-0.5 font-mono text-xs text-ink"
-                  id="inv-no" hidden></span>
-            <span class="rounded-field bg-base-300 px-2 py-0.5 text-2xs font-semibold uppercase tracking-wider text-ink-2"
-                  id="quote-status" hidden></span>
-          </div>
-          <button id="quote-abandon" type="button" hidden
-                  class="btn">
-            <span class="hero-arrow-left size-4" aria-hidden="true"></span> All quotations
-          </button>
-        </header>
-
-        <!-- Quotation-only. Everything else on this screen — the customer, the item rows,
-             the price-list resolution, the per-line and per-bill discounts, the GST
-             summary — is the billing screen itself, running in a different mode. A second
-             copy of it would be a second set of arithmetic to keep in step. -->
-        <div class="flex flex-wrap items-end gap-3" id="quote-fields" hidden>
-          <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 w-44">Valid until
-            <input id="q-valid" type="date"
-                   class="input w-full mt-auto" />
-          </label>
-          <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs font-medium text-ink-2">Note
-            <input id="q-notes" type="text" placeholder="Anything the customer should read with it"
-                   class="input w-full mt-auto" />
-          </label>
-          <p class="text-xs text-ink-3">Leave the date blank for an offer that does not lapse</p>
-        </div>
-
-        <div class="flex flex-1 flex-col gap-4">
-          <!-- The Customer section. Previously this was an unlabelled box in the page
-               header that read as a global search, so people did not find it and hit
-               "Attach a customer first" with nowhere to go. It is now a titled section at
-               the top of the card, where a bill starts. -->
-          <section class="section section-first" id="customer-section">
-            <div class="section-head section-head-static">
-              <span class="section-title">Customer</span>
-              <span class="section-summary" data-section-summary="customer">Walk-in — no customer attached</span>
+      <!-- The bill, as the web's /invoices/new: an Invoice section (who, how it is paid),
+           Line items, then the Summary beside them with the total and the way to save it.
+           The web puts the summary beside the form only on very wide screens; a till
+           needs the total in sight on a laptop too, so here it sits beside the form from
+           1024px and stays there as the lines scroll. Every key — F2, F5, Esc, a scanner —
+           works exactly as before: only the markup around the ids changed. -->
+      <section class="pane is-active" id="pane-billing" role="tabpanel">
+        <div class="grid gap-10 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div class="min-w-0 space-y-10">
+            <!-- Shown once an invoice is saved, in place of the editing controls, so a
+                 locked bill reads as a finished record. -->
+            <div class="callout callout-success items-center" id="saved-banner" hidden>
+              <span class="hero-check-circle" aria-hidden="true"></span>
+              <div class="min-w-0 flex-1">
+                <p class="font-medium" id="saved-title"></p>
+                <p class="text-xs" id="saved-sub"></p>
+              </div>
             </div>
-            <div class="section-body">
 
-            <!-- Shown while nobody is attached. -->
-            <div class="flex flex-wrap items-end gap-2" id="customer-search">
-              <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs font-medium text-ink-2">
-                Mobile Number
-                <input id="mobile-input" type="tel" inputmode="numeric" autocomplete="off"
-                       placeholder="e.g. 9840012345" class="input w-full" />
-              </label>
-              <button id="search-btn" type="button" class="btn btn-primary">
-                <span class="hero-magnifying-glass size-4" aria-hidden="true"></span> Search
+            <!-- Quotation mode: its number and status, and the way back to the list. -->
+            <header class="flex flex-wrap items-center gap-2" id="txn-head" hidden>
+              <span class="tag tag-gray" id="inv-no" hidden></span>
+              <span class="tag tag-blue" id="quote-status" hidden></span>
+              <button id="quote-abandon" type="button" hidden class="btn btn-ghost btn-sm ml-auto">
+                <span class="hero-arrow-left size-4" aria-hidden="true"></span> All quotations
               </button>
-            </div>
+            </header>
 
-            <!-- Shown instead, once somebody is attached, and it stays put for the whole
-                 bill rather than flashing once. -->
-            <div class="flex flex-wrap items-center gap-3 rounded-field border border-line bg-base-200/60 px-3 py-2"
-                 id="customer-chip" hidden>
-              <span class="hero-user-circle size-5 shrink-0 text-ink-3" aria-hidden="true"></span>
-              <p class="min-w-0 flex-1 text-sm" id="customer-line" aria-live="polite"></p>
+            <section id="customer-section">
+              <div class="mb-3">
+                <h2 class="section-title mb-0" id="doc-section-title">Invoice</h2>
+                <p class="mt-0.5 text-ink-2" data-section-summary="customer">Walk-in — no customer attached</p>
+              </div>
 
-              <!-- What they already owe, beside who they are. Somebody deciding whether
-                   to put another bill on this account needs the number before they
-                   decide, not after. -->
-              <span id="customer-outstanding"
-                    class="shrink-0 rounded-field bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning"
-                    hidden></span>
+              <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                <!-- The customer, by mobile number: the till's way in, where the web has a
+                     dropdown. Shown while nobody is attached. -->
+                <div class="space-y-1.5 sm:col-span-2" id="customer-search">
+                  <label class="field-label" for="mobile-input">Customer</label>
+                  <div class="flex gap-2">
+                    <input id="mobile-input" type="tel" inputmode="numeric" autocomplete="off"
+                           placeholder="Mobile number, e.g. 9840012345" class="input w-full" />
+                    <button id="search-btn" type="button" class="btn">
+                      <span class="hero-magnifying-glass size-4" aria-hidden="true"></span> Find
+                    </button>
+                  </div>
+                </div>
 
-              <!-- Which rates are being applied, next to who is being billed. A cashier
-                   comparing a total against the sticker price on the shelf needs to be
-                   able to see the answer without opening another screen. For an owner it
-                   is also the control: the place you notice the wrong list is the place
-                   you should be able to fix it. -->
-              <label class="sr-only" for="pricing-select">Price list for this customer</label>
-              <select id="pricing-select" hidden
-                      class="h-7 w-auto shrink-0 appearance-none rounded-field border border-line bg-surface py-0 pl-2 pr-6 text-xs text-ink focus:border-base-content/30 focus:outline-none focus:ring-2 focus:ring-base-content/10"></select>
-              <span id="pricing-badge"
-                    class="shrink-0 rounded-field bg-base-300 px-2 py-0.5 text-2xs font-medium uppercase tracking-wider text-ink-2"
-                    hidden></span>
+                <!-- Once somebody is attached: who, what they already owe, which price
+                     list is billing them, and the way to detach them. -->
+                <div class="space-y-1.5 sm:col-span-2" id="customer-chip" hidden>
+                  <span class="field-label">Customer</span>
+                  <div class="flex min-h-8 flex-wrap items-center gap-2 rounded-[var(--ta-radius-sm)] border border-line bg-subtle px-2 py-1">
+                    <span class="hero-user-circle size-5 shrink-0 text-ink-3" aria-hidden="true"></span>
+                    <p class="min-w-0 flex-1" id="customer-line" aria-live="polite"></p>
+                    <span id="customer-outstanding" class="tag tag-orange" hidden></span>
+                    <label class="sr-only" for="pricing-select">Price list for this customer</label>
+                    <select id="pricing-select" hidden class="select input-xs w-auto"></select>
+                    <span id="pricing-badge" class="tag tag-gray" hidden></span>
+                    <button id="customer-detach" type="button" title="Detach this customer"
+                            aria-label="Detach this customer" class="btn btn-icon btn-xs is-danger">
+                      <span class="hero-x-mark size-4" aria-hidden="true"></span>
+                    </button>
+                  </div>
+                </div>
 
-              <button id="customer-detach" type="button" title="Detach this customer"
-                      aria-label="Detach this customer"
-                      class="flex size-7 shrink-0 items-center justify-center rounded-field text-ink-3 transition-colors hover:bg-base-200 hover:text-error">
-                <span class="hero-x-mark size-4" aria-hidden="true"></span>
-              </button>
-            </div>
+                <!-- Payment type. Hidden for a quotation: nothing has been paid. -->
+                <div class="space-y-1.5" id="payment-section">
+                  <span class="field-label" id="pay-label">Payment type</span>
+                  <div class="seg flex w-full" id="pay-group" role="radiogroup" aria-labelledby="pay-label">
+                    <label class="seg-item"><input type="radio" name="payment" value="cash" checked class="sr-only" />Cash</label>
+                    <label class="seg-item"><input type="radio" name="payment" value="upi" class="sr-only" />UPI</label>
+                    <label class="seg-item"><input type="radio" name="payment" value="card" class="sr-only" />Card</label>
+                    <!-- The one choice that does not mean money changed hands: the bill
+                         stays unpaid, on the customer's account. -->
+                    <label class="seg-item"><input type="radio" name="payment" value="credit" class="sr-only" />Credit</label>
+                  </div>
+                  <p class="flex h-8 items-center text-ink" id="pay-static" hidden></p>
+                  <p class="text-xs text-ink-3" data-section-summary="payment">Paid in cash</p>
+                </div>
 
-            <!-- Offered inline the moment a number matches nobody, rather than sending
-                 somebody to another screen mid-sale. -->
-            <div class="flex flex-wrap items-center gap-3 rounded-field border border-dashed border-line px-3 py-2"
-                 id="customer-miss" hidden>
-              <p class="min-w-0 flex-1 text-sm text-ink-2" id="customer-miss-text"></p>
-              <button id="nc-open" type="button" class="btn">
-                <span class="hero-user-plus size-4" aria-hidden="true"></span> Add New Customer
-              </button>
-            </div>
+                <!-- Quotation-only: how long the offer stands, and a note for the buyer. -->
+                <div class="contents" id="quote-fields" hidden>
+                  <div class="space-y-1.5">
+                    <label class="field-label" for="q-valid">Valid until</label>
+                    <input id="q-valid" type="date" class="input w-full" />
+                    <p class="field-hint">Blank for an offer that does not lapse.</p>
+                  </div>
+                  <div class="space-y-1.5 sm:col-span-2">
+                    <label class="field-label" for="q-notes">Note</label>
+                    <input id="q-notes" type="text" placeholder="Anything the customer should read with it"
+                           class="input w-full" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Offered the moment a number matches nobody, rather than sending somebody
+                   to another screen mid-sale. -->
+              <div class="callout mt-4 items-center" id="customer-miss" hidden>
+                <span class="hero-user-plus" aria-hidden="true"></span>
+                <p class="min-w-0 flex-1" id="customer-miss-text"></p>
+                <button id="nc-open" type="button" class="btn btn-sm">Add new customer</button>
+              </div>
 
             <!-- Opened by "Add New Customer" above; saves and attaches in one step. -->
-            <div class="flex flex-col gap-4 rounded-field border border-line bg-base-200/60 p-4"
-                 id="new-customer" hidden>
-              <p class="text-2xs font-medium uppercase tracking-wider text-ink-4">Add new customer</p>
-              <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4">
+            <div class="card mt-4 flex flex-col gap-4 p-4" id="new-customer" hidden>
+              <p class="font-semibold">New customer</p>
+              <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
                 <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Name
                   <input id="nc-name" type="text" autocomplete="off" class="input w-full mt-auto" /></label>
                 <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Mobile
@@ -444,99 +429,89 @@
               </div>
               <div class="flex flex-wrap items-center gap-3">
                 <button id="nc-save" type="button" class="btn btn-primary">Save &amp; attach</button>
-                <button id="nc-cancel" type="button" class="btn">Cancel</button>
+                <button id="nc-cancel" type="button" class="btn btn-ghost">Cancel</button>
                 <span class="text-xs text-ink-2" id="nc-msg"></span>
               </div>
             </div>
-            </div>
-          </section>
 
-          <!-- The lines themselves. Foldable like the rest, because consistency is worth
-               more than protecting somebody from a fold they can see the chevron for —
-               and the summary keeps saying what is on the bill either way. -->
-          <section class="section" id="items-section">
-            <div class="section-head section-head-static">
-              <span class="section-title">Items</span>
-              <span class="section-summary" data-section-summary="items">Nothing added yet</span>
-            </div>
-            <div class="section-body">
-          <div class="flex flex-col overflow-x-auto">
-            <table class="dt" id="items-table">
-              <thead>
-                <tr>
-                  <th class="w-32"><span class="th"><span class="hero-cube" aria-hidden="true"></span>Item Code</span></th>
-                  <th><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Description</span></th>
-                  <th class="w-20 num"><span class="th"><span class="hero-bars-3" aria-hidden="true"></span>Qty</span></th>
-                  <th class="w-28 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Rate</span></th>
-                  <th class="w-20 num"><span class="th"><span class="hero-receipt-percent" aria-hidden="true"></span>Tax %</span></th>
-                  <th class="w-32 num"><span class="th"><span class="hero-banknotes" aria-hidden="true"></span>Total</span></th>
-                  <th class="w-10"><span class="sr-only">Remove</span></th>
-                </tr>
-              </thead>
-              <tbody id="items-body"></tbody>
-            </table>
-            <div class="flex flex-col items-center justify-center gap-2 px-4 py-8 text-center"
-                 id="empty-rows">
-              <span class="hero-document-text size-8 text-ink-4" aria-hidden="true"></span>
-              <p class="text-sm font-medium text-ink">No items added yet</p>
-              <p class="text-xs text-ink-2">Press
-                <kbd class="kbd">F2</kbd>
-                or use Add Item to start a bill</p>
-            </div>
-          </div>
+              <!-- How the tax splits, under the details that decide it — the web's
+                   "tax regime" line. -->
+              <p class="mt-3 text-xs text-ink-3" id="gst-mode"></p>
+            </section>
 
-          <div id="add-item">
-            <button id="add-item-btn" type="button" class="btn">
-              <span class="hero-plus size-4" aria-hidden="true"></span> Add Item
-            </button>
-          </div>
+            <section id="items-section">
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Line items</h2>
+                <p class="mt-0.5 text-ink-2" data-section-summary="items">Nothing added yet</p>
+              </div>
+              <div class="dt-wrap">
+                <table class="dt min-w-[46rem]" id="items-table">
+                  <thead>
+                    <tr>
+                      <th class="sno-col cell-id"><span class="th">S.No</span></th>
+                      <th><span class="th">Item</span></th>
+                      <th class="num w-24"><span class="th">Qty</span></th>
+                      <th class="num w-32"><span class="th">Rate</span></th>
+                      <th class="num w-24"><span class="th">Disc</span></th>
+                      <th class="num w-20"><span class="th">Tax %</span></th>
+                      <th class="num w-32"><span class="th">Line total</span></th>
+                      <th class="w-10"><span class="th"><span class="sr-only">Remove</span></span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="items-body"></tbody>
+                </table>
+              </div>
+              <div class="empty py-10" id="empty-rows">
+                <span class="empty-icon"><span class="hero-document-text" aria-hidden="true"></span></span>
+                <p class="empty-title">No items added yet</p>
+                <p class="text-ink-2">Press <kbd class="kbd">F2</kbd> or use Add item, or scan a barcode.</p>
+              </div>
 
-          <!-- Opened by a row's discount button. One editor reused by every row rather
-               than an input per line: a bill of thirty items would otherwise carry thirty
-               discount boxes nobody is looking at. -->
-          <form class="flex flex-col gap-3 rounded-field border border-line bg-base-200/60 p-3"
-                id="line-discount" hidden>
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <p class="text-2xs font-medium uppercase tracking-wider text-ink-4">
-                Discount on <span id="ld-item" class="font-mono normal-case"></span>
-              </p>
-              <p class="text-2xs text-ink-3">Comes off before GST is charged</p>
-            </div>
-            <div class="flex flex-wrap items-end gap-3">
-              <label class="flex min-w-36 flex-col gap-1 text-xs text-ink-2">Type
-                <select id="ld-type" class="select w-full mt-auto">
-                  <option value="none">No discount</option>
-                  <option value="percentage">Percentage</option>
-                  <option value="flat">Flat (₹)</option>
-                </select>
-              </label>
-              <label class="flex min-w-32 flex-col gap-1 text-xs text-ink-2">Value
-                <input id="ld-value" type="number" min="0" step="any"
-                       class="input w-full mt-auto text-right tnum" />
-              </label>
-              <button type="submit" id="ld-apply" class="btn btn-primary">Apply</button>
-              <button type="button" id="ld-clear" class="btn">Remove</button>
-              <button type="button" id="ld-cancel" class="btn">Cancel</button>
-              <span class="text-xs text-ink-2" id="ld-msg" aria-live="polite"></span>
-            </div>
-          </form>
+              <div class="mt-3 flex items-center gap-2" id="add-item">
+                <button id="add-item-btn" type="button" class="btn btn-ghost btn-sm">
+                  <span class="hero-plus size-4" aria-hidden="true"></span> Add item
+                  <kbd class="kbd ml-1">F2</kbd>
+                </button>
+              </div>
+
+              <!-- One discount editor, opened by a row's Disc button. -->
+              <form class="card mt-3 flex flex-col gap-3 p-3" id="line-discount" hidden>
+                <div class="flex flex-wrap items-baseline justify-between gap-2">
+                  <p class="font-semibold">Discount on <span id="ld-item"></span></p>
+                  <p class="text-xs text-ink-3">Comes off the line before GST</p>
+                </div>
+                <div class="flex flex-wrap items-end gap-2">
+                  <label class="flex min-w-36 flex-col gap-1 text-xs font-medium text-ink-2">Type
+                    <select id="ld-type" class="select w-full">
+                      <option value="none">No discount</option>
+                      <option value="percentage">Percentage</option>
+                      <option value="flat">Flat (₹)</option>
+                    </select>
+                  </label>
+                  <label class="flex min-w-32 flex-col gap-1 text-xs font-medium text-ink-2">Value
+                    <input id="ld-value" type="number" min="0" step="any" class="input w-full text-right tnum" />
+                  </label>
+                  <button type="submit" id="ld-apply" class="btn btn-primary">Apply</button>
+                  <button type="button" id="ld-clear" class="btn">Remove</button>
+                  <button type="button" id="ld-cancel" class="btn btn-ghost">Cancel</button>
+                  <span class="text-xs text-ink-2" id="ld-msg" aria-live="polite"></span>
+                </div>
+              </form>
 
           <!-- Item picker: opened by Add Item, closed on pick or Escape. -->
-          <div class="flex flex-col gap-2 rounded-field border border-line bg-base-200/60 p-3"
-               id="item-picker" hidden>
+          <div class="card mt-3 flex flex-col gap-1 p-2" id="item-picker" hidden>
             <div class="flex items-center gap-2">
               <label class="sr-only" for="item-query">Search items</label>
               <input id="item-query" type="text" autocomplete="off"
                      placeholder="Item code or description" class="input w-full" />
-              <button id="picker-close" type="button" class="btn">Close</button>
+              <button id="picker-close" type="button" class="btn btn-ghost">Close <kbd class="kbd ml-1">Esc</kbd></button>
             </div>
             <ul class="max-h-64 overflow-y-auto" id="picker-results"></ul>
 
             <!-- A scan that matched nothing. Deliberately not the one-off offer below: a
                  barcode on a packet belongs to something the shop will sell again, so the
                  way out is a real catalogue item, not a line that exists for one bill. -->
-            <div class="flex flex-col gap-2 rounded-field border border-warning/40 bg-warning/10 p-3"
-                 id="scan-miss" hidden>
+            <div class="callout callout-warning flex-col items-start" id="scan-miss" hidden>
               <p class="text-sm text-ink" id="scan-miss-text"></p>
               <button id="scan-miss-new" type="button"
                       class="btn btn-primary">
@@ -548,18 +523,16 @@
                  loose fitting, a one-time delivery. Offered only when nothing matches, and
                  it goes onto this bill without being added to Inventory. -->
             <div id="oneoff-offer" hidden>
-              <button id="oneoff-open" type="button"
-                      class="inline-flex h-9 w-full items-center gap-2 rounded-field border border-dashed border-line px-3 text-left text-sm text-ink-2 transition-colors hover:bg-base-200 hover:text-ink">
+              <button id="oneoff-open" type="button" class="menu-item text-ink-2">
                 <span class="hero-plus size-4 shrink-0" aria-hidden="true"></span>
                 <span class="min-w-0 flex-1 truncate" id="oneoff-offer-text"></span>
               </button>
             </div>
 
-            <form class="flex flex-col gap-3 rounded-field border border-line bg-surface p-3"
-                  id="oneoff-form" hidden>
+            <form class="flex flex-col gap-3 border-t border-line p-2 pt-3" id="oneoff-form" hidden>
               <div class="flex items-baseline justify-between gap-3">
-                <p class="text-2xs font-medium uppercase tracking-wider text-ink-4">One-off item</p>
-                <p class="text-2xs text-ink-3">Billed once — not saved to Inventory</p>
+                <p class="font-semibold">One-off item</p>
+                <p class="text-xs text-ink-3">Billed once, not saved to the catalogue</p>
               </div>
               <div class="grid grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-3">
                 <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 sm:col-span-2">Description
@@ -575,103 +548,69 @@
               </div>
               <div class="flex flex-wrap items-center gap-3">
                 <button id="oo-add" type="submit" class="btn btn-primary">Add to bill</button>
-                <button id="oo-cancel" type="button" class="btn">Cancel</button>
+                <button id="oo-cancel" type="button" class="btn btn-ghost">Cancel</button>
                 <span class="text-xs text-ink-2" id="oo-msg"></span>
               </div>
             </form>
           </div>
-            </div>
-          </section>
+            </section>
 
-          <!-- Payment. Its own section now, ruled off from the lines above it: how a bill
-               was settled is a different question from what is on it, and the two ran
-               together with nothing between them. -->
-          <section class="section" id="payment-section">
-            <div class="section-head section-head-static">
-              <span class="section-title">Payment</span>
-              <span class="section-summary" data-section-summary="payment">Cash</span>
-            </div>
-            <div class="section-body">
-            <div class="flex flex-wrap items-center gap-2" id="pay-group" role="radiogroup"
-                 aria-label="Payment type">
-              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-                <input type="radio" name="payment" value="upi" class="accent-brand" /><span>UPI</span></label>
-              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-                <input type="radio" name="payment" value="cash" checked class="accent-brand" /><span>Cash</span></label>
-              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-                <input type="radio" name="payment" value="card" class="accent-brand" /><span>Card</span></label>
-              <!-- The one option that does not mean "money changed hands". Picking it
-                   leaves the invoice unpaid and puts it on the customer's account. -->
-              <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-warning/50 has-[:checked]:bg-warning/10">
-                <input type="radio" name="payment" value="credit" class="accent-warning" /><span>Credit / On Account</span></label>
-            </div>
-
-            <p class="text-sm text-ink-2" id="pay-static" hidden></p>
-
-            <!-- Placeholder until QR generation lands with the payments stage. -->
-            <div class="flex items-center gap-3 rounded-field border border-line bg-surface p-3"
-                 id="upi-box" hidden>
-              <div class="flex size-16 shrink-0 items-center justify-center rounded-field border border-dashed border-line text-2xs text-ink-3"
-                   aria-hidden="true"><span>QR</span></div>
-              <p class="text-xs text-ink-2">Scan screen code to pay via UPI<br />
-                <span class="text-ink-3">Live QR codes come in a later stage.</span></p>
-            </div>
-
-            </div>
-          </section>
-
-          <!-- The whole-bill discount. Folded away by default: most bills carry none, and
-               a control that says "No discount" on four bills out of five is four bills of
-               nothing. The summary says so while it is shut, and the section opens itself
-               the moment a discount is actually set. -->
-          <section class="section" id="invoice-discount">
-            <button type="button" class="section-head" data-section-toggle="discount"
-                    aria-expanded="false">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
-              <span class="section-title">Discount</span>
-              <span class="section-summary" data-section-summary="discount">No discount</span>
-            </button>
-            <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="text-2xs text-ink-3" id="id-limit"></p>
-              <div class="flex w-full max-w-sm flex-wrap items-end gap-2">
-                <label class="sr-only" for="id-type">Invoice discount type</label>
-                <select id="id-type" class="select w-full w-44 shrink-0">
-                  <option value="none">No discount</option>
-                  <option value="percentage">Percentage</option>
-                  <option value="flat">Flat (₹)</option>
-                </select>
-                <label class="sr-only" for="id-value">Invoice discount value</label>
-                <input id="id-value" type="number" min="0" step="any" disabled placeholder="0"
-                       class="input w-full min-w-24 flex-1 text-right tnum disabled:bg-base-200 disabled:text-ink-4" />
+            <!-- The whole-bill discount. Folded away by default: most bills carry none.
+                 The line under the title says so while it is shut, and it opens itself
+                 the moment a discount is set. -->
+            <section id="invoice-discount">
+              <button type="button" class="section-head" data-section-toggle="discount" aria-expanded="false">
+                <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
+                <span class="section-title">Bill discount</span>
+                <span class="section-summary" data-section-summary="discount">No discount</span>
+              </button>
+              <div class="section-body is-shut" inert aria-hidden="true">
+                <p class="text-xs text-ink-3" id="id-limit"></p>
+                <div class="flex w-full max-w-sm flex-wrap items-end gap-2">
+                  <label class="sr-only" for="id-type">Invoice discount type</label>
+                  <select id="id-type" class="select w-44 shrink-0">
+                    <option value="none">No discount</option>
+                    <option value="percentage">Percentage</option>
+                    <option value="flat">Flat (₹)</option>
+                  </select>
+                  <label class="sr-only" for="id-value">Invoice discount value</label>
+                  <input id="id-value" type="number" min="0" step="any" disabled placeholder="0"
+                         class="input min-w-24 flex-1 text-right tnum" />
+                </div>
+                <p class="text-xs text-ink-2" id="id-msg" aria-live="polite"></p>
               </div>
-              <p class="text-xs text-ink-2" id="id-msg" aria-live="polite"></p>
+            </section>
+
+            <!-- UPI: a placeholder until QR codes land with the payments stage. -->
+            <div class="callout items-center" id="upi-box" hidden>
+              <span class="hero-qr-code" aria-hidden="true"></span>
+              <p>Scan the screen code to pay by UPI. <span class="text-ink-3">Live QR codes come in a later stage.</span></p>
             </div>
-          </section>
-
-          <!-- How the tax was split, above the figures it explains. It sat under Payment
-               until a quotation — which has no payment at all, and still charges GST —
-               took the whole section away with it. -->
-          <p class="pt-2 font-mono text-xs text-ink-3" id="gst-mode"></p>
-        </div>
-        </div>
-
-        <!-- The total and the way to save it, pinned below the scrolling bill.
-             A bill of thirty lines used to push both off the screen, so the figure the
-             customer is about to be told had to be scrolled to. Every modern till keeps
-             the running total in sight; this is that, with the primary action beside it
-             so the common path is never more than one reach. -->
-        <div class="txn-footer" id="txn-footer">
-          <!-- Filled by renderTotals(), the same function every other page uses. It brings
-               its own fold, so it needs no section around it — the rule it draws across
-               the top is the separator. -->
-          <div class="w-full" id="billing-totals"></div>
-
-          <div class="flex flex-wrap items-center justify-end gap-3" id="txn-actions">
-            <span class="text-sm text-ink-2" id="action-msg"></span>
-            <button id="quote-convert" type="button" hidden class="btn">Convert to Invoice</button>
-            <button id="quote-save" type="button" hidden class="btn btn-primary">Save Quotation</button>
-            <button id="print-lock" type="button" class="btn btn-primary">Print &amp; Lock (F5)</button>
           </div>
+
+          <!-- The Summary, as the web's aside: the figures, then the way to save them.
+               Sticky, so a bill of thirty lines never pushes the total out of sight. -->
+          <aside class="lg:sticky lg:top-0 lg:self-start" id="txn-footer">
+            <div class="mb-3"><h2 class="section-title mb-0">Summary</h2></div>
+            <div id="billing-totals"></div>
+
+            <div class="mt-6 flex flex-col gap-2" id="txn-actions">
+              <button id="print-lock" type="button" class="btn btn-primary">
+                Save &amp; print <kbd class="kbd ml-1 border-white/30 bg-white/15 text-white">F5</kbd>
+              </button>
+              <button id="quote-save" type="button" hidden class="btn btn-primary">Save quotation</button>
+              <button id="quote-convert" type="button" hidden class="btn">Convert to invoice</button>
+              <p class="text-xs text-ink-3" id="action-msg"></p>
+            </div>
+
+            <!-- After a save: print it, or start the next bill. -->
+            <div class="mt-6 flex flex-col gap-2" id="saved-actions" hidden>
+              <button id="new-txn" type="button" class="btn btn-primary">New invoice</button>
+              <button id="print-preview" type="button" class="btn">
+                <span class="hero-printer size-4" aria-hidden="true"></span> Print preview
+              </button>
+            </div>
+          </aside>
         </div>
       </section>
 
