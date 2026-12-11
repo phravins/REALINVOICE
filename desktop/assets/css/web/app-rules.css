@@ -1,0 +1,92 @@
+/* Copied verbatim from REALINVOICE-WEB assets/css/app.css (type scale and trailing rules) at 25fe6ec.
+   Do not edit: change it there and run tools/sync-web-css.sh. */
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+
+  /* Twenty's scale, by role rather than by Tailwind's default pixel values:
+     `text-sm` is body text here, exactly as SaladUI and shadcn use it. */
+  --text-2xs: 0.6875rem; /* 11px — Twenty xs: caps labels, the sidebar's section titles */
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem; /* 12px — Twenty sm: captions, hints, table meta */
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.8125rem; /* 13px — Twenty md: body, tables, forms, nav. The default. */
+  --text-sm--line-height: 1.5;
+  --text-base: 1rem; /* 16px — Twenty lg: a figure that needs weight, e.g. a grand total */
+  --text-base--line-height: 1.375rem;
+  --text-lg: 1.25rem; /* 20px — Twenty xl */
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.5rem; /* 24px — Twenty xxl: stat figures, the sign-in title */
+  --text-xl--line-height: 1.875rem;
+  --text-2xl: 1.75rem; /* 28px — above Twenty's ladder; nothing should need it */
+  --text-2xl--line-height: 2.125rem;
+}
+
+/* Live indicator on the dashboard. */
+@keyframes live-pulse {
+  0% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--chart-3) 55%, transparent); }
+  70% { box-shadow: 0 0 0 6px color-mix(in oklab, var(--chart-3) 0%, transparent); }
+  100% { box-shadow: 0 0 0 0 color-mix(in oklab, var(--chart-3) 0%, transparent); }
+}
+
+.live-dot {
+  animation: live-pulse 2s infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-dot { animation: none; }
+}
+
+/* Chart marks dim their siblings on hover so the one under the pointer reads. */
+.chart-marks:hover .chart-mark { opacity: 0.55; }
+.chart-marks .chart-mark:hover { opacity: 1; }
+.chart-mark { transition: opacity 120ms ease; }
+
+/* Overlays (the invoice cancel dialog) fade in rather than pop. */
+@keyframes fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+/* Pages of different heights would otherwise shift sideways as the scrollbar
+   comes and goes, which reads as the sidebar jumping on every navigation. */
+html {
+  scrollbar-gutter: stable;
+}
+
+/* Serial numbers. CSS counters rather than an index assign, so the numbering
+   stays right for LiveView streams, live inserts at the top and filtering. */
+tbody {
+  counter-reset: sno;
+}
+
+tbody tr:has(> .sno-cell) {
+  counter-increment: sno;
+}
+
+.sno-cell::before {
+  content: counter(sno);
+}
+
+/* The in-app confirm dialog (assets/js/confirm_dialog.js). */
+#app-confirm::backdrop {
+  background: color-mix(in oklab, var(--foreground) 35%, transparent);
+}
+
+#app-confirm[open] {
+  animation: confirm-in 140ms ease-out;
+}
+
+#app-confirm[open]::backdrop {
+  animation: fade-in 140ms ease-out;
+}
+
+@keyframes confirm-in {
+  from { opacity: 0; transform: translateY(4px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #app-confirm[open],
+  #app-confirm[open]::backdrop { animation: none; }
+}

@@ -25,7 +25,8 @@ If a change fails that, it is a parity bug, and the fix goes in the desktop.
 | **Vocabulary** | The same thing has the same name on both. Invoices, Quotations, Customers, Items & services, Reports & exports, Settings. A bill being written is a *New invoice*. |
 | **Figures** | Every amount is computed in Rust (`core`) or Elixir (the context) and *displayed*, never recomputed in JavaScript. Both round with the same rule and show `₹` with Indian grouping. |
 | **GST** | Intra-state splits CGST + SGST, inter-state is IGST, decided by place of supply against the home state. Identical wording on both. |
-| **Status words** | `Paid`, `Part-paid`, `Unpaid` for invoices; `Draft`, `Sent`, `Converted`, `Expired`, `Rejected` for quotations. One `.tag` colour per word, the same on both. |
+| **Status words** | `Paid`, `Part-paid`, `Unpaid`, `Cancelled` for invoices; `Draft`, `Sent`, `Converted`, `Expired`, `Rejected` for quotations. One `.tag` colour per word, the same on both. |
+| **Invoice document** | The web's invoice document (`invoice.css`): what the till shows and prints is what the back office shows. |
 | **Permissions** | Owner-only is owner-only on both. |
 
 ## What may differ, and only this
@@ -39,9 +40,10 @@ If a change fails that, it is a parity bug, and the fix goes in the desktop.
 | Install | a URL | an installer and an app icon |
 | Session | cookie, server-held | a row in the local database |
 | Landing | Dashboard | **New invoice** — a till opens on the bill |
-| Keyboard | — | F2 / F5 / F9 / Esc, with their hints under the bill |
-| Sync state | — | a *Connected* badge in the topbar and a *Sync* page |
-| Screens | Purchases, Vendors, Receipts, GST, Billing desks | Quotations, Sync, Users |
+| Keyboard | — | F2 find item, F5 save & print, F9 sync, Esc clear the bill, with their hints under the bill |
+| Sync state | Billing desks (every till) | a *Connected* badge in the topbar, and Settings › Sync (this till) |
+| Screens | Purchases, Vendors, Receipts, GST, Billing desks, Company, Audit log, Backup | Quotations, Price lists, Discount limit, Barcode scanner, Demo data |
+| Summary | beside the form only on very wide screens | beside the form from 1024px, sticky: a till keeps its total in sight |
 
 The last row is a difference of *scope*, not of design: the desktop does not list a
 screen it has no data behind, and its own screens are drawn with the web's parts.
@@ -50,20 +52,20 @@ screen it has no data behind, and its own screens are drawn with the web's parts
 
 | Stage | What | State |
 | --- | --- | --- |
-| 1 | The web's CSS, copied; daisyUI's `.btn` and `--border` collisions removed; the shell — grouped sidebar, workspace button, account menu, page header | **done** |
-| 2 | Lists as the web's tables — Invoices, Customers, Items: S.No, header icons, status tags, row actions, toolbar, count line | next |
-| 3 | The invoice form as the web's (details grid, line items, notes, summary), keeping F2/F5/Esc and the scanner | |
-| 4 | Dashboard (period switcher, stat cards, chart) and the invoice document view | |
-| 5 | Settings as the web's settings shell, with Sync and Users inside it | |
+| 1 | The web's CSS, copied; daisyUI's `.btn` and `--border` collisions removed; the shell — grouped sidebar, workspace button, account menu, page header | done |
+| 2 | Lists as the web's tables — Invoices, Quotations, Customers, Items: filter bar, count line, S.No, icon headers, status tags, row actions. A record opens as the web's record page (customer, item, purchase) | done |
+| 3 | The bill as the web's invoice form (Invoice details, Line items, Summary), keeping F2/F5/F9/Esc and the scanner | done |
+| 4 | Dashboard (period switcher, stat cards, sparklines, daily chart, breakdown cards), the web's invoice document on screen and on paper, and Reports & exports | done |
+| 5 | Settings as the web's settings shell — the sidebar becomes the settings menu, with Sync and Users & roles inside it — plus the sign-in page, dialogs and toasts | done |
 
-Until a screen is rebuilt it still carries daisyUI utility classes. They render in the
-web's palette (daisyUI's theme variables point at the web's tokens in `app.css`), so the
-colours already match; the structure catches up stage by stage.
+No screen still uses daisyUI's components: only its radius utilities are compiled, and
+its theme variables point at the web's tokens.
 
 ## Keeping the copy current
 
 ```
 bash tools/sync-web-css.sh /path/to/REALINVOICE-WEB
+bash tools/vendor-icons.sh /path/to/REALINVOICE-WEB/deps/heroicons/optimized
 bash tools/build-css.sh
 ```
 

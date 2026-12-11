@@ -39,8 +39,10 @@ Tauri's `beforeBuildCommand`: if it were generated-only, every plain cargo build
 produce an unstyled app. `build-release.sh` recompiles it minified before bundling, so a
 release cannot ship a stale one.
 
-`theme.css` and `styles.css` are not part of that system. They are the printed invoice —
-its own paper palette, deliberately not themed — and nothing on screen should use them.
+The design is RealInvoice Web's: `tools/sync-web-css.sh` copies its CSS into
+`desktop/assets/css/web/` (never edit those files here), and `tools/vendor-icons.sh` copies
+the Heroicons the markup names. `styles.css` only frames the printed invoice, which is the
+web's invoice document with its own paper palette (`--invoice-*`).
 
 ## Running
 

@@ -1,170 +1,50 @@
 /*
- * The printable document, and nothing else.
+ * Printing, and nothing else.
  *
- * Everything that used to live here — the shell, the billing card, the history list, the
- * forms — is now expressed in the design system compiled from assets/css/app.css, which
- * the console shares with the Back-Office Web.
- *
- * The sheet stays behind on purpose. A bill on paper is not themed: it is black ink on
- * white, at the same size whichever theme the screen happens to be in, and it takes its
- * own palette from the `--paper-*` tokens in theme.css rather than from the app's. Giving
- * it the screen's tokens would make it follow dark mode onto the page.
+ * The printed bill is the web's invoice document (`.invoice-document`, from
+ * assets/css/web/invoice.css) — the same markup the invoice page shows — so this file
+ * only frames it: an overlay to preview it in, a bar with Print and Close, and a page
+ * width. The document brings its own paper colours (`--invoice-*`), which stay paper
+ * white whatever theme the screen is in: it is what comes out of the printer.
  */
-
-/* Figures line up on the decimal point wherever they appear on the sheet. */
-.mono,
-.num {
-  font-variant-numeric: tabular-nums;
-}
-
-/* ========================================================= 10. Printable sheet */
 
 .print-overlay {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: 60;
   overflow: auto;
-  background: var(--scrim);
+  background: color-mix(in oklab, var(--color-ink) 35%, transparent);
 }
 
 .print-bar {
   position: sticky;
   top: 0;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: var(--s3);
-  padding: var(--s2) var(--s4);
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: 12.5px;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 16px;
+  background: var(--color-surface);
+  border-bottom: 1px solid var(--color-line);
+  color: var(--color-ink-2);
 }
 
 .print-bar #print-now { margin-left: auto; }
 
-/*
- * The document itself. Deliberately paper-white inside the dark shell — it is what comes
- * out of the printer, not part of the console — so it keeps its own small palette.
- */
+/* A document, not a responsive layout: it keeps its page width and the overlay pans,
+   rather than reflowing into something that is not what comes out of the printer. */
 .sheet {
-  /* A document, not a responsive layout. It keeps its page width and the overlay pans,
-     rather than reflowing into something that is not what comes out of the printer.
-     `margin: auto` centres it when there is room and collapses to 0 when there is not. */
-  width: 820px;
-  margin: var(--s5) auto var(--s6);
-  padding: var(--s6);
-  background: var(--paper);
-  color: var(--paper-ink);
-  font-size: 13px;
+  width: 850px;
+  max-width: none;
+  margin: 24px auto 48px;
   -webkit-user-select: text;
   user-select: text;
 }
 
-.sheet-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s4);
-  justify-content: space-between;
-  padding-bottom: var(--s3);
-  border-bottom: 2px solid var(--paper-ink);
-}
-
-.sheet-head h1 { margin: 0; font-size: 20px; letter-spacing: 0.1em; }
-.sheet-seller { margin: var(--s1) 0 0; color: var(--paper-muted); font-size: 12px; }
-
-.sheet-no {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: var(--s1);
-  font-family: var(--font-mono);
-}
-
-.sheet-no strong { font-size: 15px; }
-.sheet-no span { color: var(--paper-muted); font-size: 12px; }
-
-.sheet-buyer { padding: var(--s3) 0; line-height: 1.6; }
-
-.sheet-buyer strong {
-  display: block;
-  margin-bottom: var(--s1);
-  color: var(--paper-muted);
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.sheet-lines {
-  width: 100%;
-  margin-top: var(--s2);
-  border-collapse: collapse;
-  /* Auto layout here: the sheet is a fixed page width, so there is no column-jumping to
-     guard against, and the description deserves whatever the figures do not need. */
-}
-
-.sheet-lines th,
-.sheet-lines td {
-  padding: var(--s2);
-  border-bottom: 1px solid var(--paper-line);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-.sheet-lines thead th {
-  background: var(--paper-head);
-  color: var(--paper-muted);
-  font-size: 11px;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  /* Short captions like UOM would otherwise stack one letter per line in a narrow
-     auto-sized column. */
-  white-space: nowrap;
-}
-
-.sheet-lines .num,
-.sheet-totals td {
-  font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap; /* an amount must never break across lines */
-}
-
-.sheet-totals {
-  width: 300px;
-  max-width: 100%;
-  margin: var(--s4) 0 0 auto;
-  border-collapse: collapse;
-}
-
-.sheet-totals th {
-  padding: var(--s1) var(--s2);
-  color: var(--paper-muted);
-  font-weight: 400;
-  text-align: left;
-}
-
-.sheet-totals td { padding: var(--s1) var(--s2); }
-
-.sheet-totals .grand th,
-.sheet-totals .grand td {
-  border-top: 2px solid var(--paper-ink);
-  color: var(--paper-ink);
-  font-size: 15px;
-  font-weight: 700;
-}
-
-.sheet-foot {
-  margin-top: var(--s5);
-  padding-top: var(--s3);
-  border-top: 1px solid var(--paper-line);
-  color: var(--paper-muted);
-  font-size: 11.5px;
-}
-
-/* Printing sends the sheet alone to paper. */
+/* Printing sends the document alone to paper, with invoice.css's own print rules. */
 @media print {
   #login-screen, #setup-screen, #shell, .print-bar { display: none !important; }
-  .print-overlay { position: static; background: var(--paper); }
-  .sheet { margin: 0; padding: 0; max-width: none; }
+  .print-overlay { position: static; overflow: visible; background: var(--invoice-paper); }
+  .sheet { width: auto; margin: 0; }
 }
