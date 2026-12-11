@@ -178,10 +178,8 @@ async fn a_row_the_server_offers_is_pulled_and_written() {
     let url = serve(Arc::clone(&script)).await;
     let (_dir, db, _handle) = till(&url);
 
-    let arrived = until(|| {
-        db.lock().unwrap().search_customer("9000000007").ok().flatten().is_some()
-    })
-    .await;
+    let arrived =
+        until(|| db.lock().unwrap().search_customer("9000000007").ok().flatten().is_some()).await;
     assert!(arrived, "the worker should have pulled and written the row");
 
     // And the cursor moved to what the server reported.
@@ -199,9 +197,7 @@ async fn a_row_the_server_offers_is_pulled_and_written() {
         "every request must carry the node's token"
     );
     assert!(
-        seen.seen
-            .iter()
-            .any(|(p, b)| p.ends_with("/pull") && b.contains("\"node_id\":\"POS-01\"")),
+        seen.seen.iter().any(|(p, b)| p.ends_with("/pull") && b.contains("\"node_id\":\"POS-01\"")),
         "the pull body should name the node"
     );
 }
@@ -292,7 +288,8 @@ async fn a_back_office_without_a_pull_endpoint_is_not_an_error() {
     let url = serve(Arc::clone(&script)).await;
     let (_dir, _db, handle) = till(&url);
 
-    let asked = until(|| script.lock().unwrap().seen.iter().any(|(p, _)| p.ends_with("/pull"))).await;
+    let asked =
+        until(|| script.lock().unwrap().seen.iter().any(|(p, _)| p.ends_with("/pull"))).await;
     assert!(asked);
     tokio::time::sleep(Duration::from_millis(150)).await;
 
@@ -441,10 +438,8 @@ async fn pressing_sync_now_works_while_on_manual() {
     assert_eq!(asked_count(&script), 0, "still quiet until asked");
 
     handle.sync_now();
-    let arrived = until(|| {
-        db.lock().unwrap().search_customer("9000000003").ok().flatten().is_some()
-    })
-    .await;
+    let arrived =
+        until(|| db.lock().unwrap().search_customer("9000000003").ok().flatten().is_some()).await;
     assert!(arrived, "a manual sync should actually fetch");
 }
 

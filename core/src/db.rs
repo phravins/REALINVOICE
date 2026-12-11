@@ -21,7 +21,7 @@ const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst
      grand_total, payment_type, sync_status, created_at, created_by_user_id,
      pre_discount_subtotal, discount_amount, invoice_discount_type,
      invoice_discount_value, invoice_discount_amount,
-     amount_paid, amount_due, payment_status";
+     amount_paid, amount_due, payment_status, cancelled_at, cancel_reason";
 
 /// Every column of `items`, in the order [`item_from_row`] reads them. Same reason
 /// [`INVOICE_COLUMNS`] exists: the stock columns were added to four queries at once, and
@@ -911,8 +911,8 @@ impl Db {
             let mut stmt = self.conn.prepare(
                 "SELECT id, price_list_id, uid, rate FROM item_prices WHERE item_id = ?1",
             )?;
-            let rows = stmt
-                .query_map([item_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+            let rows =
+                stmt.query_map([item_id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
             rows.collect::<rusqlite::Result<_>>()?
         };
 
@@ -1508,6 +1508,8 @@ impl Db {
             sync_status: "pending".to_string(),
             created_at: created_at.clone(),
             created_by_user_id,
+            cancelled_at: None,
+            cancel_reason: None,
         };
 
         // Queued before its lines, not after. The sync worker sends in queue order, so a
@@ -1729,7 +1731,7 @@ impl Db {
                     i.created_by_user_id, i.pre_discount_subtotal, i.discount_amount,
                     i.invoice_discount_type, i.invoice_discount_value,
                     i.invoice_discount_amount, i.amount_paid, i.amount_due,
-                    i.payment_status, c.name, c.mobile,
+                    i.payment_status, i.cancelled_at, i.cancel_reason, c.name, c.mobile,
                     (SELECT COUNT(*) FROM invoice_lines l WHERE l.invoice_id = i.id),
                     u.display_name
                FROM invoices i
@@ -1754,10 +1756,10 @@ impl Db {
             |row| {
                 Ok(InvoiceSummary {
                     invoice: invoice_from_row(row)?,
-                    customer_name: row.get(21)?,
-                    customer_mobile: row.get(22)?,
-                    line_count: row.get(23)?,
-                    created_by: row.get(24)?,
+                    customer_name: row.get(23)?,
+                    customer_mobile: row.get(24)?,
+                    line_count: row.get(25)?,
+                    created_by: row.get(26)?,
                 })
             },
         )?;
@@ -1895,6 +1897,12 @@ impl Db {
         let invoice = self
             .get_invoice(new.original_invoice_id)?
             .ok_or_else(|| CoreError::NotFound(format!("invoice {}", new.original_invoice_id)))?;
+        if invoice.cancelled_at.is_some() {
+            return Err(CoreError::Invalid(format!(
+                "invoice {} was cancelled in the back office, so there is nothing to credit",
+                invoice.invoice_no
+            )));
+        }
 
         let date = match &new.date {
             Some(d) => NaiveDate::parse_from_str(d, "%Y-%m-%d")
@@ -2191,6 +2199,13 @@ impl Db {
         // negative amount. Money genuinely over-collected lives on the account as a
         // credit, not as a negative balance hidden on one bill.
         let amount_due = gst::round_money((grand_total - amount_paid - credited).max(0.0));
+        // A bill the back office cancelled is owed by nobody.
+        let cancelled: bool = tx.query_row(
+            "SELECT cancelled_at IS NOT NULL FROM invoices WHERE id = ?1",
+            [invoice_id],
+            |row| row.get(0),
+        )?;
+        let amount_due = if cancelled { 0.0 } else { amount_due };
 
         let status = if amount_due <= MONEY_EPSILON {
             PaymentStatus::Paid
@@ -2264,6 +2279,12 @@ impl Db {
                 let invoice = self
                     .get_invoice(id)?
                     .ok_or_else(|| CoreError::NotFound(format!("invoice {id}")))?;
+                if invoice.cancelled_at.is_some() {
+                    return Err(CoreError::Invalid(format!(
+                        "invoice {} was cancelled in the back office and is not owed",
+                        invoice.invoice_no
+                    )));
+                }
                 if invoice.customer_id != customer.id {
                     return Err(CoreError::Invalid(format!(
                         "invoice {} was billed to someone else",
@@ -3661,6 +3682,7 @@ impl Db {
                JOIN customers c ON c.id = v.customer_id
               WHERE (?1 IS NULL OR v.date >= ?1)
                 AND (?2 IS NULL OR v.date <= ?2)
+                AND v.cancelled_at IS NULL
               ORDER BY v.date, v.id",
         )?;
         let invoices = stmt
@@ -3872,6 +3894,7 @@ impl Db {
                    JOIN invoices v ON v.id = l.invoice_id
                   WHERE (?1 IS NULL OR v.date >= ?1)
                     AND (?2 IS NULL OR v.date <= ?2)
+                    AND v.cancelled_at IS NULL
                   GROUP BY l.tax_rate
                   ORDER BY l.tax_rate"
             }
@@ -3931,6 +3954,7 @@ impl Db {
                JOIN customers c ON c.id = v.customer_id
               WHERE (?1 IS NULL OR v.date >= ?1)
                 AND (?2 IS NULL OR v.date <= ?2)
+                AND v.cancelled_at IS NULL
               GROUP BY c.place_of_supply, c.gstin, l.tax_rate
               ORDER BY c.place_of_supply, c.gstin, l.tax_rate",
         )?;
@@ -4274,7 +4298,8 @@ impl Db {
                     COALESCE(SUM(grand_total), 0)
                FROM invoices
               WHERE (?1 IS NULL OR date >= ?1)
-                AND (?2 IS NULL OR date <= ?2)",
+                AND (?2 IS NULL OR date <= ?2)
+                AND cancelled_at IS NULL",
             params![from, to],
             |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?))
@@ -4341,7 +4366,8 @@ impl Db {
                                  SUM(cgst + sgst) AS cgst_sgst,
                                  SUM(igst) AS igst,
                                  SUM(grand_total) AS billed
-                            FROM invoices GROUP BY date) i ON i.date = d.date
+                            FROM invoices WHERE cancelled_at IS NULL
+                           GROUP BY date) i ON i.date = d.date
                LEFT JOIN (SELECT date, SUM(grand_total) AS credited
                             FROM credit_notes GROUP BY date) c ON c.date = d.date
               WHERE (?1 IS NULL OR d.date >= ?1)
@@ -4418,6 +4444,7 @@ impl Db {
                             JOIN invoices v ON v.id = l.invoice_id
                            WHERE (?1 IS NULL OR v.date >= ?1)
                              AND (?2 IS NULL OR v.date <= ?2)
+                             AND v.cancelled_at IS NULL
                            GROUP BY l.item_id) s ON s.item_id = i.id
                LEFT JOIN (SELECT cl.item_id,
                                  SUM(cl.qty) AS qty,
@@ -4465,6 +4492,7 @@ impl Db {
                FROM invoices v
               WHERE (?1 IS NULL OR v.date >= ?1)
                 AND (?2 IS NULL OR v.date <= ?2)
+                AND v.cancelled_at IS NULL
               GROUP BY v.payment_type
               ORDER BY billed DESC",
         )?;
@@ -4575,6 +4603,22 @@ impl Db {
     pub fn apply_remote(&mut self, row: &RemoteRow) -> Result<Applied> {
         let _guard = ApplyGuard::enter();
         let op = row.sync_op().map_err(CoreError::Invalid)?;
+
+        // Not a table but an event about one: the office cancelled one of this till's
+        // bills. It changes columns on that invoice and nothing else.
+        if row.table_name == crate::sync::INVOICE_CANCELLATIONS {
+            let held = self.held_stamp(&row.table_name, &row.uid)?;
+            let decision = merge(&row.table_name, held.as_ref(), &row.stamp(), op);
+            if decision == Decision::Accept {
+                self.apply_cancellation(row)?;
+                self.remember_applied(row)?;
+            }
+            return Ok(Applied {
+                uid: row.uid.clone(),
+                table_name: row.table_name.clone(),
+                decision,
+            });
+        }
 
         let Some(spec) = crate::sync::spec_for(&row.table_name) else {
             return Ok(Applied {
@@ -4694,7 +4738,8 @@ impl Db {
         for column in spec.natural_key {
             let value = match spec.parents.iter().find(|(c, _)| c == column) {
                 Some((_, parent)) => {
-                    let Some(parent_uid) = payload.get(&format!("{column}_uid")).and_then(|v| v.as_str())
+                    let Some(parent_uid) =
+                        payload.get(&format!("{column}_uid")).and_then(|v| v.as_str())
                     else {
                         // No parent uid sent: nothing to match on, so fall through to the
                         // ordinary insert and let the constraint speak if it must.
@@ -4717,10 +4762,8 @@ impl Db {
 
         // Columns come from SYNC_TABLES, never from the payload's keys, so none of this
         // is anything a sender chose.
-        let sql = format!(
-            "SELECT uid FROM {table} WHERE {} AND uid IS NOT NULL",
-            wheres.join(" AND ")
-        );
+        let sql =
+            format!("SELECT uid FROM {table} WHERE {} AND uid IS NOT NULL", wheres.join(" AND "));
         let params: Vec<&dyn rusqlite::ToSql> =
             values.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
         let theirs: Option<String> =
@@ -4774,6 +4817,65 @@ impl Db {
             .query_row(&format!("SELECT id FROM {table} WHERE uid = ?1"), params![uid], |r| {
                 r.get(0)
             })
+            .optional()?)
+    }
+
+    /// Remembered so a replayed page is cheap, and so the cursor can move.
+    fn remember_applied(&mut self, row: &RemoteRow) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO sync_applied (uid, table_name, server_seq, updated_at_ms, origin_node)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (table_name, uid) DO UPDATE
+               SET server_seq = excluded.server_seq,
+                   updated_at_ms = excluded.updated_at_ms,
+                   origin_node = excluded.origin_node,
+                   applied_at = datetime('now')",
+            params![row.uid, row.table_name, row.server_seq, row.updated_at_ms, row.origin_node],
+        )?;
+        Ok(())
+    }
+
+    /// Marks a bill cancelled because the back office cancelled it.
+    ///
+    /// The invoice is found by its uid, which is the only name for it both ends share. A
+    /// bill this till does not hold is not an error — the cancellation is remembered all
+    /// the same, so a replay is a no-op — and a bill already marked keeps the first
+    /// cancellation's time and reason rather than taking a later copy's.
+    fn apply_cancellation(&mut self, row: &RemoteRow) -> Result<()> {
+        let invoice_uid = row
+            .payload
+            .get("invoice_uid")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| CoreError::Invalid("a cancellation must name its invoice".into()))?;
+        let cancelled_at = row.payload.get("cancelled_at").and_then(|v| v.as_str());
+        let reason = row.payload.get("reason").and_then(|v| v.as_str());
+
+        // Nothing is owed on a cancelled bill, so its balance goes to zero with it; that
+        // is what keeps it out of the customer's balance, the open invoices a payment can
+        // go against, and the outstanding column of the customer list.
+        self.conn.execute(
+            "UPDATE invoices
+                SET cancelled_at = COALESCE(?2, datetime('now')), cancel_reason = ?3,
+                    amount_due = 0
+              WHERE uid = ?1 AND cancelled_at IS NULL",
+            params![invoice_uid, cancelled_at, reason],
+        )?;
+        Ok(())
+    }
+
+    /// When and why the back office cancelled a bill, if it did.
+    pub fn invoice_cancellation(
+        &self,
+        invoice_id: i64,
+    ) -> Result<Option<(String, Option<String>)>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT cancelled_at, cancel_reason FROM invoices
+                  WHERE id = ?1 AND cancelled_at IS NOT NULL",
+                [invoice_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
             .optional()?)
     }
 
@@ -4862,10 +4964,8 @@ impl Db {
                 .and_then(|i| values.get(i))
                 .is_some_and(|v| matches!(v, rusqlite::types::Value::Integer(1)));
             if claimed {
-                self.conn.execute(
-                    &format!("UPDATE {table} SET {column} = 0 WHERE {column} = 1"),
-                    [],
-                )?;
+                self.conn
+                    .execute(&format!("UPDATE {table} SET {column} = 0 WHERE {column} = 1"), [])?;
             }
         }
 
@@ -5038,7 +5138,9 @@ impl Db {
         // far end would keep its copies and go on pricing from a list that is gone here.
         // Each dependent gets its own tombstone, which is what makes the deletion
         // reproduce rather than merely happen.
-        for (child, column) in DEPENDENTS.iter().filter(|(p, _, _)| *p == table).map(|(_, c, k)| (c, k)) {
+        for (child, column) in
+            DEPENDENTS.iter().filter(|(p, _, _)| *p == table).map(|(_, c, k)| (c, k))
+        {
             let doomed: Vec<(i64, Option<String>)> = {
                 let mut stmt =
                     tx.prepare(&format!("SELECT id, uid FROM {child} WHERE {column} = ?1"))?;
@@ -5389,11 +5491,7 @@ fn node_of(tx: &Transaction<'_>) -> Result<String> {
 /// `PRAGMA table_info` without being told, and the send path keeps omitting it until
 /// somebody notices a field that never crosses. Reading the row back out of the table it
 /// was just written to means the payload is the row, by construction.
-fn row_as_json(
-    tx: &Transaction<'_>,
-    table_name: &str,
-    row_id: i64,
-) -> Result<serde_json::Value> {
+fn row_as_json(tx: &Transaction<'_>, table_name: &str, row_id: i64) -> Result<serde_json::Value> {
     // `table_name` is a literal at every call site, never anything a user typed. It
     // cannot be bound: SQLite takes parameters for values, not for identifiers.
     let mut stmt = tx.prepare(&format!("SELECT * FROM {table_name} WHERE id = ?1"))?;
@@ -5426,12 +5524,7 @@ fn sql_to_json(value: rusqlite::types::ValueRef<'_>) -> serde_json::Value {
 }
 
 /// Queues a row by reading its own columns back out of the table.
-fn enqueue_row(
-    tx: &Transaction<'_>,
-    table_name: &str,
-    row_id: i64,
-    op: SyncOp,
-) -> Result<()> {
+fn enqueue_row(tx: &Transaction<'_>, table_name: &str, row_id: i64, op: SyncOp) -> Result<()> {
     // Checked before the read so an apply does not pay for a payload it will discard.
     if APPLYING_REMOTE.with(|f| f.get()) {
         return Ok(());
@@ -5664,6 +5757,8 @@ fn invoice_from_row(row: &Row<'_>) -> rusqlite::Result<Invoice> {
         amount_due: row.get(19)?,
         payment_status: PaymentStatus::parse(&row.get::<_, String>(20)?)
             .unwrap_or(PaymentStatus::Unpaid),
+        cancelled_at: row.get(21)?,
+        cancel_reason: row.get(22)?,
     })
 }
 
@@ -5782,9 +5877,11 @@ fn parse_date(raw: Option<&str>) -> Result<Option<NaiveDate>> {
 fn highest_quote_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
     let pattern = crate::numbering::series_like(crate::numbering::QUOTE_PREFIX, tag, fy);
     Ok(conn
-        .query_row("SELECT MAX(quote_no) FROM quotations WHERE quote_no LIKE ?1", [pattern], |row| {
-            row.get::<_, Option<String>>(0)
-        })
+        .query_row(
+            "SELECT MAX(quote_no) FROM quotations WHERE quote_no LIKE ?1",
+            [pattern],
+            |row| row.get::<_, Option<String>>(0),
+        )
         .optional()?
         .flatten())
 }

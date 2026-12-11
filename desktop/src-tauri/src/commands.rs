@@ -42,11 +42,7 @@ pub struct AuthStatus {
 #[tauri::command]
 pub fn auth_status(state: State<'_, AppState>) -> Result<AuthStatus, String> {
     let count = state.db().count_users().map_err(|e| e.to_string())?;
-    Ok(AuthStatus {
-        node: state.node_id(),
-        session: state.session(),
-        needs_setup: count == 0,
-    })
+    Ok(AuthStatus { node: state.node_id(), session: state.session(), needs_setup: count == 0 })
 }
 
 /// Why a sign-in did not work, in a shape the screen can act on.
@@ -608,6 +604,29 @@ pub fn set_sync_token(token: String, state: State<'_, AppState>) -> Result<SyncV
     sync_status(state)
 }
 
+/// Stores the signing secret the back office issued for this node, beside its token.
+/// Owner-only.
+///
+/// Kept exactly like the token: in this node's own `settings` table and nowhere else, and
+/// never returned to the frontend — `sync_status` says only whether one is set. With a
+/// secret stored, every push and pull is signed; a back office that requires signing
+/// refuses anything else. An empty value clears it.
+#[tauri::command]
+pub fn set_sync_signing_secret(
+    secret: String,
+    state: State<'_, AppState>,
+) -> Result<SyncView, String> {
+    require_owner(&state)?;
+    let secret = secret.trim().to_string();
+
+    state.db().set_setting(sync::SIGNING_SECRET_KEY, &secret).map_err(|e| e.to_string())?;
+    if let Some(handle) = state.sync() {
+        handle.signing_changed(!secret.is_empty());
+        handle.sync_now();
+    }
+    sync_status(state)
+}
+
 /// Points this node at a back office. Owner-only: where a shop's invoices are sent is not
 /// a cashier's decision.
 ///
@@ -690,10 +709,7 @@ pub fn series_tag(state: State<'_, AppState>) -> Result<SeriesTagView, String> {
 /// Owner-only, like the endpoint and the token beside it: which series a shop bills from
 /// is a decision with a paper trail, not a preference.
 #[tauri::command]
-pub fn set_series_tag(
-    tag: String,
-    state: State<'_, AppState>,
-) -> Result<SeriesTagView, String> {
+pub fn set_series_tag(tag: String, state: State<'_, AppState>) -> Result<SeriesTagView, String> {
     require_owner(&state)?;
     let stored = state.db().set_series_tag(&tag).map_err(|e| e.to_string())?;
     Ok(SeriesTagView::of(&stored))

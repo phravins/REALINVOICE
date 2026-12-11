@@ -377,6 +377,43 @@ ends cannot disagree about what is safe to remove.
 On the desktop it is `delete_record`, owner-only, and it syncs immediately rather than
 waiting for the next tick.
 
+## When the office cancels a bill
+
+A tax invoice is never deleted. When the owner cancels one of this till's bills in the back
+office, the next pull carries an `invoice_cancellations` row — not a table, an event — with
+the invoice's uid, when and why:
+
+```json
+{ "table_name": "invoice_cancellations", "uid": "<invoice uid>", "op": "insert",
+  "payload": { "invoice_uid": "…", "invoice_no": "RI-2026-0001",
+               "cancelled_at": "2026-12-08T11:00:00Z", "reason": "Billed twice" } }
+```
+
+It is applied by setting `invoices.cancelled_at` and `cancel_reason` (migration 015) on the
+bill with that uid. The first cancellation stands; a replay is "already have"; a bill this
+till never held is accepted and ignored, so the cursor moves past it. Only the till that
+issued the bill is sent it.
+
+A cancelled bill **counts towards nothing**: its `amount_due` goes to zero (so it leaves
+the customer's balance, the open invoices a payment can go against, and the customer
+list's outstanding), and the sales register, GST summary, sales summary, daily totals,
+top items and payment mix all skip it. It stays on record, tagged "Cancelled" with the
+office's reason. The till refuses a payment or a credit note against it.
+
+## When the office merges two customers
+
+Two tills can each save their own record of one person under the same mobile. When the
+other till's record arrives here, the natural key (the mobile) connects the two: this node
+keeps its own row and records the far end's uid as an alias of it (`uid_aliases`,
+migration 016), so documents naming either uid land on the same customer.
+
+The back office still holds two records, and nothing merges them on its own. The owner
+merges them on the web (Customers → Possible duplicates): one is kept, the other's
+documents move to it, and the other is deleted there. Here that arrives as a deletion
+of one uid and an update of the other. A till whose bills point at the deleted record
+keeps it (a deletion never orphans a bill), and the kept record, under the same mobile,
+is recorded as its alias — so the till ends up with one customer, by either name.
+
 ## Still to do
 
 - **Ten thousand invoices in one year from one tagged node** would produce a

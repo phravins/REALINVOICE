@@ -98,6 +98,7 @@ pub fn run() {
             commands::sync_now,
             commands::set_sync_endpoint,
             commands::set_sync_token,
+            commands::set_sync_signing_secret,
             commands::set_sync_auto,
             commands::set_node_id,
             commands::series_tag,

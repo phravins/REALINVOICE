@@ -527,6 +527,13 @@ pub struct Invoice {
     /// The signed-in user who billed it. `None` for invoices raised before sign-in
     /// existed.
     pub created_by_user_id: Option<i64>,
+    /// When the back office cancelled this bill, if it did (pulled as an
+    /// `invoice_cancellations` row). A cancelled bill stays on record but counts towards
+    /// no figure — not sales, not GST, not what the customer owes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancelled_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_reason: Option<String>,
 }
 
 /// An invoice as the history list shows it: the invoice plus who it was billed to.

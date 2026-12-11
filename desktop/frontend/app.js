@@ -641,6 +641,16 @@
   }
 
   function paymentStatusBadge(invoice) {
+    // Cancelled in the back office: on record, owed by nobody, counted nowhere.
+    if (invoice.cancelled_at) {
+      return (
+        '<span class="ml-1 whitespace-nowrap rounded-field bg-error/15 px-1.5 py-0.5 ' +
+        'text-2xs font-medium uppercase tracking-wider text-error" title="' +
+        escapeHtml("Cancelled in the back office" +
+          (invoice.cancel_reason ? ": " + invoice.cancel_reason : "")) +
+        '">Cancelled</span>'
+      );
+    }
     if (invoice.payment_status === "paid") return "";
     var tone =
       invoice.payment_status === "unpaid"
@@ -2337,10 +2347,13 @@
           meta("Payment", invoice.payment_type) +
           meta(
             "Status",
-            invoice.amount_due > 0
-              ? statusWords(invoice.payment_status) + " · " + rupees(invoice.amount_due) +
-                " due"
-              : statusWords(invoice.payment_status)
+            invoice.cancelled_at
+              ? "Cancelled in the back office" +
+                (invoice.cancel_reason ? " — " + invoice.cancel_reason : "")
+              : invoice.amount_due > 0
+                ? statusWords(invoice.payment_status) + " · " + rupees(invoice.amount_due) +
+                  " due"
+                : statusWords(invoice.payment_status)
           ) +
           meta("Sync", invoice.sync_status);
 
@@ -2355,7 +2368,8 @@
         // Owner-only. The command refuses anyone else too — hiding the button is the
         // courtesy, not the control.
         $("credit-form").hidden = true;
-        $("d-credit").hidden = !canIssueCredits();
+        // Nothing to credit on a bill the back office has cancelled.
+        $("d-credit").hidden = !canIssueCredits() || !!invoice.cancelled_at;
         loadCreditHistory(invoice.id);
 
         $("history-list-card").hidden = true;
@@ -5819,8 +5833,23 @@
           : "None entered yet",
     ]);
 
+    rows.push([
+      "Signing",
+      view.signing_set ? "On — every request is signed" : "Off — requests are not signed",
+    ]);
+
     if (view.last_batch > 0 && view.last_success) {
       rows.push(["Last batch", view.last_batch + " record(s)"]);
+    }
+    if (view.last_pulled > 0) {
+      rows.push(["Last received", view.last_pulled + " record(s) from the back office"]);
+    }
+    if (view.pull_deferred > 0) {
+      rows.push(["Waiting", view.pull_deferred +
+        " record(s) waiting for a customer or item still on its way"]);
+    }
+    if (view.pull_refused > 0) {
+      rows.push(["Not applied", view.pull_refused + " record(s) this till cannot take"]);
     }
     if (view.last_error) {
       rows.push(["Last problem", view.last_error]);
@@ -6083,7 +6112,37 @@
       });
   }
 
+  function saveSigningSecret(event) {
+    if (event) event.preventDefault();
+    if (!invoke) return bridgeMissing("set_sync_signing_secret");
+
+    var box = $("sync-signing-secret");
+    var button = $("signing-save");
+    button.disabled = true;
+    setMsg("signing-msg", "Saving…", false);
+
+    invoke("set_sync_signing_secret", { secret: box.value })
+      .then(function (view) {
+        button.disabled = false;
+        // Cleared straight away, like the token: a secret left in a text box is a secret
+        // anyone at the counter can read.
+        box.value = "";
+        setMsg("signing-msg", view.signing_set ? "Saved." : "Cleared.", false);
+        status(view.signing_set ? "Signing secret saved for this till."
+                                       : "Signing secret cleared.");
+        syncState = view;
+        paintBadge(view);
+        renderSyncPage(view);
+        setTimeout(refreshSync, 1500);
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("signing-msg", errText(err), true);
+      });
+  }
+
   $("token-form").addEventListener("submit", saveToken);
+  $("signing-form").addEventListener("submit", saveSigningSecret);
   $("sync-now").addEventListener("click", syncNow);
   $("endpoint-form").addEventListener("submit", saveEndpoint);
   $("series-form").addEventListener("submit", saveSeries);

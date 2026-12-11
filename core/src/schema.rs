@@ -33,6 +33,7 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "017_shipped_rows_share_one_uid",
         include_str!("../migrations/017_shipped_rows_share_one_uid.sql"),
     ),
+    ("018_remote_cancellations", include_str!("../migrations/018_remote_cancellations.sql")),
 ];
 
 /// Applies every migration that hasn't run yet against `conn`.
