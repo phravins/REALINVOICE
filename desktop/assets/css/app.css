@@ -41,23 +41,6 @@
 @import "./web/app-rules.css";
 @import "./web/invoice.css";
 
-/* --------------------------------------------------- old names, until they are gone
-
-   Layout constants the earlier design-system/ defined and the console's markup still
-   reads. The values are the web's RENDERED ones (a table cell is 36px tall there, its
-   header 34px, a small button 28px), so nothing moves. Each goes as the screens that
-   use it are rebuilt on the web's markup — this block should shrink to nothing. */
-:root {
-  --ri-radius-sm: var(--ta-radius-sm);
-  --ri-radius-md: var(--ta-radius-md);
-  --ri-ring: var(--ta-ring);
-  --topbar-h: 52px;
-  --control-h: 32px;
-  --control-h-sm: 28px;
-  --row-h: 36px;
-  --row-head-h: 34px;
-}
-
 /* Heroicons v2 as `hero-*` mask classes — a CSS class, not an inline SVG and not a JS
    import. The vendored set is curated; see the plugin's own note to add one. */
 @plugin "../vendor/heroicons.js";
@@ -172,9 +155,9 @@
   --color-warning-content: oklch(21% 0.006 285.885);
   --color-error: var(--color-neg);
   --color-error-content: oklch(21% 0.006 285.885);
-  --radius-selector: var(--ri-radius-sm);
-  --radius-field: var(--ri-radius-sm);
-  --radius-box: var(--ri-radius-md);
+  --radius-selector: var(--ta-radius-sm);
+  --radius-field: var(--ta-radius-sm);
+  --radius-box: var(--ta-radius-md);
   --size-selector: 0.21875rem;
   --size-field: 0.21875rem;
   --dz-border: 1px; /* daisyUI's width; see tools/patch-daisyui.sh */
@@ -209,9 +192,9 @@
   --color-warning-content: oklch(98% 0.022 95.277);
   --color-error: var(--color-neg);
   --color-error-content: oklch(98% 0.015 12.422);
-  --radius-selector: var(--ri-radius-sm);
-  --radius-field: var(--ri-radius-sm);
-  --radius-box: var(--ri-radius-md);
+  --radius-selector: var(--ta-radius-sm);
+  --radius-field: var(--ta-radius-sm);
+  --radius-box: var(--ta-radius-md);
   --size-selector: 0.21875rem;
   --size-field: 0.21875rem;
   --dz-border: 1px; /* daisyUI's width; see tools/patch-daisyui.sh */

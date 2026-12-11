@@ -2508,43 +2508,27 @@
         var invoice = detail.invoice;
         var buyer = detail.customer;
 
-        $("d-inv-no").textContent = invoice.invoice_no;
-        $("d-customer").innerHTML =
-          '<span class="font-medium text-ink">' + escapeHtml(buyer.name) + "</span>" +
-          ' <span class="text-ink-2">— GSTIN: ' +
-          escapeHtml(buyer.gstin || "unregistered") + "</span>" +
-          ' <span class="text-ink-3">· ' + escapeHtml(buyer.mobile) +
-          " · place of supply " + escapeHtml(buyer.place_of_supply) + "</span>";
-
-        function meta(label, value) {
-          return (
-            "<span>" + label + ' <strong class="font-medium text-ink">' +
-            escapeHtml(value) + "</strong></span>"
-          );
-        }
-
-        $("d-meta").innerHTML =
-          meta("Raised", stamp(invoice)) +
-          meta("Payment", invoice.payment_type) +
-          meta(
-            "Status",
-            invoice.cancelled_at
-              ? "Cancelled in the back office" +
-                (invoice.cancel_reason ? " — " + invoice.cancel_reason : "")
-              : invoice.amount_due > 0
-                ? statusWords(invoice.payment_status) + " · " + rupees(invoice.amount_due) +
-                  " due"
-                : statusWords(invoice.payment_status)
-          ) +
-          meta("Sync", invoice.sync_status);
-
-        // Same row renderer as the billing table, without the editable controls.
-        $("d-lines").innerHTML = lineRowsHtml(detailLines(detail), false);
-        renderTotals($("detail-totals"), totalsOf(invoice));
-
-        $("d-gst-mode").textContent =
-          (invoice.igst > 0 ? "Inter-state" : "Intra-state") +
-          " · place of supply " + buyer.place_of_supply;
+        // The record titles the page, as on the web's invoice page.
+        setView("invoice", {
+          title: invoice.invoice_no,
+          subtitle: shortDate(invoice.date) + " · " + buyer.name + " · " + titleCase(invoice.sync_status),
+          icon: "hero-document-text",
+        });
+        $("invoice-document").innerHTML = invoiceDocumentHtml(detail);
+        $("invoice-document").setAttribute("aria-label", "Tax invoice " + invoice.invoice_no);
+        $("d-caption").innerHTML =
+          "Invoice document · " + invoiceStatusTag(invoice) +
+          (invoice.amount_due > 0 && !invoice.cancelled_at
+            ? ' <span class="text-ink-3">' + rupees(invoice.amount_due) + " due</span>"
+            : "") +
+          (detail.created_by
+            ? ' <span class="text-ink-3">· billed by ' + escapeHtml(detail.created_by.display_name) + "</span>"
+            : "");
+        $("d-cancelled").hidden = !invoice.cancelled_at;
+        $("d-cancelled-text").textContent = invoice.cancelled_at
+          ? "Cancelled in the back office" + (invoice.cancel_reason ? ": " + invoice.cancel_reason : "") +
+            ". It stays on record and counts nowhere."
+          : "";
 
         // Owner-only. The command refuses anyone else too — hiding the button is the
         // courtesy, not the control.
@@ -2555,6 +2539,7 @@
 
         $("history-list-card").hidden = true;
         $("history-detail").hidden = false;
+        $("history-detail").scrollTop = 0;
         $("d-back").focus();
         status("Viewing " + invoice.invoice_no + " (read-only).");
         if (then) then(detail);
@@ -2592,6 +2577,7 @@
     $("credit-history").hidden = true;
     $("history-detail").hidden = true;
     $("history-list-card").hidden = false;
+    if (currentPane === "history" && currentView === "invoice") setView(null);
     status("Invoice history.");
   }
 
@@ -2631,74 +2617,226 @@
    * come through here, so a reprint is the same layout and the same numbers — nothing is
    * re-entered or recomputed to produce it.
    */
-  function renderPrintable(detail, label) {
+  /* ---------------------------------------------------------- the invoice document
+
+     The web's invoice document (InvoiceDocument in REALINVOICE-WEB), drawn from the same
+     classes in invoice.css, so a bill printed at the till and the same bill opened in
+     the back office are one document. Used on screen and for printing alike. */
+
+  var GST_STATES = {
+    JK: ["Jammu and Kashmir", "01"], HP: ["Himachal Pradesh", "02"], PB: ["Punjab", "03"],
+    CH: ["Chandigarh", "04"], UK: ["Uttarakhand", "05"], HR: ["Haryana", "06"],
+    DL: ["Delhi", "07"], RJ: ["Rajasthan", "08"], UP: ["Uttar Pradesh", "09"],
+    BR: ["Bihar", "10"], SK: ["Sikkim", "11"], AR: ["Arunachal Pradesh", "12"],
+    NL: ["Nagaland", "13"], MN: ["Manipur", "14"], MZ: ["Mizoram", "15"],
+    TR: ["Tripura", "16"], ML: ["Meghalaya", "17"], AS: ["Assam", "18"],
+    WB: ["West Bengal", "19"], JH: ["Jharkhand", "20"], OD: ["Odisha", "21"],
+    CG: ["Chhattisgarh", "22"], MP: ["Madhya Pradesh", "23"], GJ: ["Gujarat", "24"],
+    DN: ["Dadra and Nagar Haveli and Daman and Diu", "26"], MH: ["Maharashtra", "27"],
+    KA: ["Karnataka", "29"], GA: ["Goa", "30"], LD: ["Lakshadweep", "31"],
+    KL: ["Kerala", "32"], TN: ["Tamil Nadu", "33"], PY: ["Puducherry", "34"],
+    AN: ["Andaman and Nicobar Islands", "35"], TS: ["Telangana", "36"],
+    AP: ["Andhra Pradesh", "37"], LA: ["Ladakh", "38"],
+  };
+
+  /** "TN" -> "Tamil Nadu (33)", as the web prints a place of supply. */
+  function stateName(code) {
+    var known = GST_STATES[String(code || "").toUpperCase()];
+    return known ? known[0] + " (" + known[1] + ")" : code || "—";
+  }
+
+  /** 1180.5 -> "Rupees One Thousand One Hundred Eighty and Paise Fifty Only". */
+  function amountInWords(amount) {
+    var ones = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine",
+      "Ten", "Eleven", "Twelve", "Thirteen", "Fourteen", "Fifteen", "Sixteen", "Seventeen",
+      "Eighteen", "Nineteen"];
+    var tens = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+    function two(n) {
+      return n < 20 ? ones[n] : tens[Math.floor(n / 10)] + (n % 10 ? " " + ones[n % 10] : "");
+    }
+    function three(n) {
+      var h = Math.floor(n / 100), r = n % 100;
+      return (h ? ones[h] + " Hundred" + (r ? " " : "") : "") + (r ? two(r) : "");
+    }
+    // The Indian grouping: crore, lakh, thousand, then hundreds.
+    function words(n) {
+      if (n === 0) return "Zero";
+      var out = [];
+      var crore = Math.floor(n / 1e7); n %= 1e7;
+      var lakh = Math.floor(n / 1e5); n %= 1e5;
+      var thousand = Math.floor(n / 1e3); n %= 1e3;
+      if (crore) out.push(words(crore) + " Crore");
+      if (lakh) out.push(two(lakh) + " Lakh");
+      if (thousand) out.push(two(thousand) + " Thousand");
+      if (n) out.push(three(n));
+      return out.join(" ");
+    }
+    var paise = Math.round(Number(amount) * 100);
+    var rupeesPart = Math.floor(paise / 100);
+    var p = paise % 100;
+    return "Rupees " + words(rupeesPart) + (p ? " and Paise " + two(p) : "") + " Only";
+  }
+
+  /** This till's node id, for the document's desk label; set from app_info. */
+  var tillNode = "";
+
+  /**
+   * The tax summary: taxable value and tax by GST rate. The till keeps no HSN code, so the
+   * rows are by rate, under "—" as the web prints a missing code. Each row's tax is worked
+   * from its taxable value; the last row takes up any paisa of rounding so the table adds
+   * up to the invoice's own CGST, SGST and IGST exactly.
+   */
+  function taxSummary(invoice, lines) {
+    var byRate = {};
+    var order = [];
+    lines.forEach(function (line) {
+      var key = String(Number(line.tax_rate));
+      if (!(key in byRate)) { byRate[key] = 0; order.push(key); }
+      byRate[key] += line.total;
+    });
+    // Spread a bill-level discount across the rates in proportion, so the taxable column
+    // sums to the invoice's taxable value.
+    var linesTaxable = order.reduce(function (sum, k) { return sum + byRate[k]; }, 0);
+    var scale = linesTaxable > 0 ? invoice.subtotal / linesTaxable : 1;
+    var intra = !(invoice.igst > 0);
+    var rows = order.map(function (k) {
+      var taxable = gstRound(byRate[k] * scale);
+      var tax = gstRound((taxable * Number(k)) / 100);
+      return { rate: Number(k), taxable: taxable, half: gstRound(tax / 2), tax: tax };
+    });
+    if (rows.length) {
+      var last = rows[rows.length - 1];
+      var otherTaxable = rows.slice(0, -1).reduce(function (a, r) { return a + r.taxable; }, 0);
+      last.taxable = gstRound(invoice.subtotal - otherTaxable);
+      if (intra) {
+        var otherHalf = rows.slice(0, -1).reduce(function (a, r) { return a + r.half; }, 0);
+        last.half = gstRound(invoice.cgst - otherHalf);
+        last.tax = gstRound(last.half * 2);
+      } else {
+        var otherTax = rows.slice(0, -1).reduce(function (a, r) { return a + r.tax; }, 0);
+        last.tax = gstRound(invoice.igst - otherTax);
+      }
+    }
+    var head = intra
+      ? '<th class="invoice-number">CGST rate</th><th class="invoice-number">CGST</th>' +
+        '<th class="invoice-number">SGST/UTGST rate</th><th class="invoice-number">SGST/UTGST</th>'
+      : '<th class="invoice-number">IGST rate</th><th class="invoice-number">IGST</th>';
+    return (
+      '<section class="invoice-lines-section"><h3 class="invoice-section-label">HSN/SAC-wise tax summary</h3>' +
+      '<div class="invoice-table-scroll"><table class="invoice-lines"><thead><tr>' +
+      '<th class="text-left">HSN/SAC</th><th class="invoice-number">Taxable value</th>' + head +
+      '<th class="invoice-number">Total tax</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        var cells = intra
+          ? '<td class="invoice-number">' + (r.rate / 2) + '%</td><td class="invoice-number">' + rupees(r.half) +
+            '</td><td class="invoice-number">' + (r.rate / 2) + '%</td><td class="invoice-number">' + rupees(r.half) + "</td>"
+          : '<td class="invoice-number">' + r.rate + '%</td><td class="invoice-number">' + rupees(r.tax) + "</td>";
+        return "<tr><td>—</td><td class=\"invoice-number\">" + rupees(r.taxable) + "</td>" + cells +
+          '<td class="invoice-number">' + rupees(intra ? r.half * 2 : r.tax) + "</td></tr>";
+      }).join("") +
+      "</tbody></table></div></section>"
+    );
+  }
+
+  /** The web's invoice document, as an HTML string, for a saved invoice. */
+  function invoiceDocumentHtml(detail) {
     var invoice = detail.invoice;
     var buyer = detail.customer;
     var lines = detailLines(detail);
+    var node = tillNode || "this till";
+    var discounted = invoice.discount_amount > 0;
 
-    var taxRows = invoice.igst > 0
-      ? "<tr><th>IGST</th><td>" + rupees(invoice.igst) + "</td></tr>"
-      : "<tr><th>CGST</th><td>" + rupees(invoice.cgst) + "</td></tr>" +
-        "<tr><th>SGST</th><td>" + rupees(invoice.sgst) + "</td></tr>";
+    var lineRows = lines.map(function (line, index) {
+      return (
+        "<tr>" +
+        '<td class="invoice-row-number">' + (index + 1) + "</td>" +
+        '<td class="invoice-item"><span class="invoice-item-name">' + escapeHtml(line.description) + "</span>" +
+        '<span class="invoice-item-code">' + (line.custom ? "One-off" : escapeHtml(line.item_code)) +
+        (line.uom ? " · " + escapeHtml(line.uom) : "") + "</span></td>" +
+        '<td class="invoice-nowrap">—</td>' +
+        '<td class="invoice-number">' + escapeHtml(String(line.qty)) +
+        (line.uom ? '<span class="invoice-unit"> ' + escapeHtml(line.uom) + "</span>" : "") + "</td>" +
+        '<td class="invoice-number">' + rupees(line.rate) +
+        (line.discount_amount > 0
+          ? '<span class="invoice-item-code">less ' + rupees(line.discount_amount) + "</span>"
+          : "") + "</td>" +
+        '<td class="invoice-number">' + escapeHtml(String(Number(line.tax_rate))) + "%</td>" +
+        '<td class="invoice-number invoice-line-total">' + rupees(line.total) + "</td>" +
+        "</tr>"
+      );
+    }).join("");
 
-    // A Discount column only when there is one, so an ordinary bill keeps its layout.
-    var anyDiscount = invoice.discount_amount > 0;
-    var discountHead = anyDiscount ? '<th class="num">Discount</th>' : "";
-    var discountRows = anyDiscount
-      ? "<tr><th>Subtotal</th><td>" + rupees(invoice.pre_discount_subtotal) + "</td></tr>" +
-        "<tr><th>Discount</th><td>−" + rupees(invoice.discount_amount) + "</td></tr>" +
-        "<tr><th>Taxable Value</th><td>" + rupees(invoice.subtotal) + "</td></tr>"
-      : "<tr><th>Subtotal</th><td>" + rupees(invoice.subtotal) + "</td></tr>";
+    function total(label, value, cls) {
+      return "<div" + (cls ? ' class="' + cls + '"' : "") + "><dt>" + label + "</dt><dd>" + value + "</dd></div>";
+    }
+    var totals =
+      (discounted
+        ? total("Before discount", rupees(invoice.pre_discount_subtotal)) +
+          total("Discount", "−" + rupees(invoice.discount_amount))
+        : "") +
+      total("Taxable value", rupees(invoice.subtotal)) +
+      (invoice.igst > 0
+        ? total("IGST", rupees(invoice.igst))
+        : total("CGST", rupees(invoice.cgst)) + total("SGST", rupees(invoice.sgst))) +
+      total("Amount payable", rupees(invoice.grand_total), "invoice-final-total") +
+      (invoice.amount_due > 0 && invoice.amount_due < invoice.grand_total
+        ? total("Received", rupees(invoice.amount_paid)) + total("Balance due", rupees(invoice.amount_due))
+        : "") +
+      total("Currency", "INR · Indian rupees", "invoice-currency");
 
+    return (
+      '<p class="invoice-copy-label">Original for recipient</p>' +
+      '<header class="invoice-document-header">' +
+      '<div class="invoice-brand"><div class="invoice-brand-mark" aria-hidden="true">' +
+      '<span class="hero-receipt-percent"></span></div><div>' +
+      '<p class="invoice-brand-name">RealInvoice</p>' +
+      '<p class="invoice-brand-caption">TAX INVOICE</p></div></div>' +
+      '<div class="invoice-heading"><h2>' + escapeHtml(invoice.invoice_no) + "</h2>" +
+      "<p>Issued " + escapeHtml(shortDate(invoice.date)) + "</p>" +
+      '<span class="invoice-desk">' + escapeHtml(node) + "</span></div></header>" +
+      '<div class="invoice-parties">' +
+      "<section><h3>Supplier</h3>" +
+      '<p class="invoice-party-name">RealInvoice</p>' +
+      "<p>State: " + escapeHtml(stateName("TN")) + "</p>" +
+      "<p>Billing desk · " + escapeHtml(node) + "</p></section>" +
+      "<section><h3>Bill to</h3>" +
+      '<p class="invoice-party-name">' + escapeHtml(buyer.name) + "</p>" +
+      "<p>" + (buyer.gstin ? "GSTIN " + escapeHtml(buyer.gstin) : "Unregistered") + "</p>" +
+      "<p>" + escapeHtml(buyer.mobile) + "</p></section></div>" +
+      '<dl class="invoice-metadata">' +
+      "<div><dt>Invoice date</dt><dd>" + escapeHtml(shortDate(invoice.date)) + "</dd></div>" +
+      "<div><dt>Place of supply</dt><dd>" + escapeHtml(stateName(buyer.place_of_supply)) + "</dd></div>" +
+      "<div><dt>Reverse charge</dt><dd>No</dd></div>" +
+      "<div><dt>Payment type</dt><dd>" + escapeHtml(titleCase(invoice.payment_type)) + "</dd></div>" +
+      "</dl>" +
+      '<section class="invoice-lines-section"><h3 class="invoice-section-label">Line items</h3>' +
+      '<div class="invoice-table-scroll"><table class="invoice-lines"><thead><tr>' +
+      '<th class="invoice-row-number text-left">#</th><th class="text-left">Item &amp; description</th><th class="text-left">HSN/SAC</th>' +
+      '<th class="invoice-number">Qty</th><th class="invoice-number">Rate</th>' +
+      '<th class="invoice-number">GST</th><th class="invoice-number">Taxable value</th>' +
+      "</tr></thead><tbody>" + lineRows + "</tbody></table></div></section>" +
+      taxSummary(invoice, lines) +
+      '<div class="invoice-bottom"><section class="invoice-notes"><h3>Notes</h3>' +
+      "<p>Thank you for your business.</p>" +
+      '<p class="invoice-amount-caption">Amount in words</p>' +
+      '<p class="invoice-amount-words">' + escapeHtml(amountInWords(invoice.grand_total)) + "</p></section>" +
+      '<dl class="invoice-totals" aria-label="Invoice totals">' + totals + "</dl></div>" +
+      '<div class="invoice-sign-off"><p class="invoice-declaration">Declaration: we declare that ' +
+      "this invoice shows the actual price of the goods or services described and that all " +
+      "particulars are true and correct.</p>" +
+      '<div class="invoice-signatory"><p>For RealInvoice</p><div class="invoice-signature-space"></div>' +
+      "<p>Authorised signatory</p></div></div>" +
+      '<footer class="invoice-document-footer"><span>Generated with RealInvoice · subject to the ' +
+      "jurisdiction of the supplier's state</span><span>" + escapeHtml(node) + " · " +
+      escapeHtml(invoice.invoice_no) + "</span></footer>"
+    );
+  }
+
+  function renderPrintable(detail, label) {
+    // The same document as on screen, as the web prints the same document it shows.
     $("print-sheet").innerHTML =
-      '<div class="sheet-head">' +
-        "<div><h1>TAX INVOICE</h1>" +
-        '<p class="sheet-seller">RealInvoice Demo Traders · Tamil Nadu · Node POS-01</p></div>' +
-        '<div class="sheet-no"><strong>' + escapeHtml(invoice.invoice_no) + "</strong>" +
-        "<span>" + escapeHtml(stamp(invoice)) + "</span></div>" +
-      "</div>" +
-      '<div class="sheet-buyer"><strong>Billed to</strong>' +
-        "<div>" + escapeHtml(buyer.name) + "</div>" +
-        "<div>GSTIN: " + escapeHtml(buyer.gstin || "unregistered") + "</div>" +
-        "<div>" + escapeHtml(buyer.mobile) + " · Place of supply " +
-        escapeHtml(buyer.place_of_supply) + "</div></div>" +
-      '<table class="sheet-lines"><thead><tr>' +
-        "<th>#</th><th>Item</th><th>Description</th><th>UOM</th>" +
-        '<th class="num">Qty</th><th class="num">Rate</th>' + discountHead +
-        '<th class="num">Tax %</th><th class="num">Amount</th>' +
-      "</tr></thead><tbody>" +
-      lines
-        .map(function (line, index) {
-          return (
-            "<tr><td>" + (index + 1) + "</td>" +
-            // A one-off's code is a generated key. The description is what the line is;
-            // printing a UUID beside it would only make the sheet look broken.
-            "<td>" + (line.custom ? "—" : escapeHtml(line.item_code)) + "</td>" +
-            "<td>" + escapeHtml(line.description) + "</td>" +
-            "<td>" + escapeHtml(line.uom) + "</td>" +
-            '<td class="num">' + line.qty + "</td>" +
-            '<td class="num">' + money(line.rate) + "</td>" +
-            (anyDiscount
-              ? '<td class="num">' +
-                (line.discount_amount > 0 ? "−" + money(line.discount_amount) : "—") +
-                "</td>"
-              : "") +
-            '<td class="num">' + money(line.tax_rate) + "</td>" +
-            // The line after its own discount. The invoice-level share is in the totals
-            // block rather than here, so no rupee is shown coming off twice.
-            '<td class="num">' + money(line.total) + "</td></tr>"
-          );
-        })
-        .join("") +
-      "</tbody></table>" +
-      '<table class="sheet-totals">' +
-        discountRows +
-        taxRows +
-        '<tr class="grand"><th>Grand Total</th><td>' + rupees(invoice.grand_total) +
-        "</td></tr>" +
-      "</table>" +
-      '<p class="sheet-foot">Payment: ' + escapeHtml(invoice.payment_type) +
-        " · This is a computer-generated invoice.</p>";
+      '<article class="invoice-document" aria-label="Tax invoice ' +
+      escapeHtml(detail.invoice.invoice_no) + '">' + invoiceDocumentHtml(detail) + "</article>";
 
     $("print-label").textContent = label;
     $("print-overlay").hidden = false;
@@ -3830,6 +3968,7 @@
         // the shell ever stops carrying that element.
         var sideApp = $("side-app");
         if (sideApp) sideApp.textContent = info.name + " " + info.version;
+        tillNode = info.node;
         sectionSummary("settings-about", info.name + " " + info.version);
 
         rowList($("about-rows"), [
@@ -5808,142 +5947,172 @@
 
   /* ------------------------------------------------------------------ analytics */
 
-  /** Turns the Analytics range control into the bounds core filters on. */
+  /** The Dashboard's period, as the web's range tabs name them. */
+  var anRange = "30d";
+
+  /** The period's bounds, both inclusive. Null `from` is "since the first invoice". */
   function analyticsRange() {
-    var choice = $("an-range").value;
     var now = new Date();
-
-    if (choice === "all") return { from: null, to: null };
-
-    if (choice === "week") {
-      var monday = new Date(now);
-      monday.setDate(now.getDate() - ((now.getDay() + 6) % 7));
-      return { from: iso(monday), to: iso(now) };
+    function back(days) {
+      var d = new Date(now);
+      d.setDate(now.getDate() - days);
+      return iso(d);
     }
-
-    if (choice === "month") {
-      return { from: iso(new Date(now.getFullYear(), now.getMonth(), 1)), to: iso(now) };
+    switch (anRange) {
+      case "today": return { from: iso(now), to: iso(now) };
+      case "7d": return { from: back(6), to: iso(now) };
+      case "90d": return { from: back(89), to: iso(now) };
+      case "all": return { from: null, to: null };
+      case "fy": {
+        // The Indian financial year, April to March: the span the invoice series uses.
+        var startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+        return { from: iso(new Date(startYear, 3, 1)), to: iso(now) };
+      }
+      default: return { from: back(29), to: iso(now) };
     }
-
-    // The Indian financial year: April to March. The same rule the invoice numbers use,
-    // so "this financial year" here means the same span as the RI-YYYY- prefix.
-    var startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
-    return { from: iso(new Date(startYear, 3, 1)), to: iso(now) };
   }
 
-  /** `2026-04-01` -> `01 Apr`, for the chart's axis. */
+  /** "11 Dec 2026 – 11 Jan 2027 · FY 2026-27", the web's dashboard subtitle. */
+  function rangeCaption(range, days) {
+    var from = range.from || (days.length ? days[0].date : null);
+    var to = range.to || iso(new Date());
+    var fyStart = Number(to.slice(0, 4)) - (Number(to.slice(5, 7)) < 4 ? 1 : 0);
+    return (from ? shortDate(from) + " – " : "") + shortDate(to) +
+      " · FY " + fyStart + "-" + String(fyStart + 1).slice(2);
+  }
+
+  /** Every day in the range, with the days nothing was billed filled in as zero. */
+  function everyDay(range, daily) {
+    var byDate = {};
+    daily.forEach(function (d) { byDate[d.date] = d; });
+    var start = range.from || (daily.length ? daily[0].date : iso(new Date()));
+    var end = range.to || iso(new Date());
+    var out = [];
+    var d = new Date(start + "T00:00:00");
+    var stop = new Date(end + "T00:00:00");
+    // A whole financial year is 366 bars at most; "all time" is held to the last year so
+    // the bars stay wide enough to point at.
+    if (!range.from && (stop - d) / 864e5 > 365) d = new Date(stop.getTime() - 365 * 864e5);
+    for (; d <= stop; d.setDate(d.getDate() + 1)) {
+      var key = iso(d);
+      out.push(byDate[key] || { date: key, net_total: 0, grand_total: 0, credited_total: 0,
+                                 invoice_count: 0, cgst_sgst: 0, igst: 0 });
+    }
+    return out;
+  }
+
+  /** `2026-04-01` -> `1 Apr`, for the chart's axis. */
   function dayLabel(date) {
-    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-    var parts = String(date || "").split("-");
-    if (parts.length !== 3) return date || "";
-    return parts[2] + " " + (months[Number(parts[1]) - 1] || parts[1]);
-  }
-
-  /** A round number at or above `value`, so the chart's gridlines read sensibly. */
-  function niceCeiling(value) {
-    if (!(value > 0)) return 100;
-    var magnitude = Math.pow(10, Math.floor(Math.log10(value)));
-    return Math.ceil(value / magnitude) * magnitude;
+    var full = shortDate(date);
+    return full.slice(0, full.lastIndexOf(" "));
   }
 
   function loadAnalytics() {
     if (!invoke || !user) return;
+    var range = analyticsRange();
 
-    invoke("analytics", { range: analyticsRange() })
+    // Today at the counter, whatever the period: the web's owner summary, from the
+    // figures a till actually has.
+    invoke("glance_today")
+      .then(function (g) {
+        $("an-glance").innerHTML =
+          UI.statCard("hero-document-text", "Billed today", rupees(g.net_sales),
+                      plural(g.invoice_count, "invoice") + ", net of credit notes") +
+          UI.statCard("hero-arrow-down-left", "Received today", rupees(g.collected),
+                      "cash, UPI and card, with payments taken") +
+          UI.statCard("hero-clock", "Put on account today", rupees(g.outstanding_created),
+                      "credit sales still owed") +
+          UI.statCard("hero-exclamation-triangle", "Low on stock", String(g.low_stock_count),
+                      g.low_stock_count ? "items at or below their alert level" : "nothing to reorder");
+      })
+      .catch(function (err) {
+        status("glance_today failed: " + errText(err));
+      });
+
+    invoke("analytics", { range: range })
       .then(function (report) {
         var s = report.summary;
+        var days = everyDay(range, report.daily);
         var empty = s.invoice_count === 0;
 
+        $("page-subtitle").textContent = rangeCaption(range, report.daily);
+        $("an-updated").textContent = "This till · updated " +
+          new Date().toTimeString().slice(0, 5);
         $("an-empty").hidden = !empty;
-        ["an-stats", "an-chart", "an-payments", "an-top"].forEach(function (id) {
-          var host = $(id).closest(".rounded-box") || $(id);
-          host.hidden = empty;
+        ["an-stats", "an-chart", "an-cards"].forEach(function (id) {
+          $(id).hidden = empty;
         });
         if (empty) {
-          status("Nothing billed in this range.");
+          status("Nothing billed in this period.");
           return;
         }
 
-        // Net leads, because that is what was earned and what a return is filed on.
-        // Billed stays beside it: both are true, and a pane that showed only one would be
-        // answering a different question from the one asked.
+        var nets = days.map(function (d) { return d.net_total; });
+        var counts = days.map(function (d) { return d.invoice_count; });
+        var inter = s.igst > 0;
+        var intra = s.cgst > 0 || s.sgst > 0;
+
         $("an-stats").innerHTML =
-          UI.statCard("hero-document-text", "Invoices", String(s.invoice_count),
-                      s.credit_note_count > 0
-                        ? s.credit_note_count + " credit note(s)"
-                        : null) +
-          UI.statCard("hero-banknotes", "Net earned", rupees(s.net_total),
-                      s.credited_total > 0
-                        ? rupees(s.grand_total) + " billed less " +
-                          rupees(s.credited_total) + " credited"
-                        : "including tax") +
-          UI.statCard("hero-credit-card", "Taxable value", rupees(s.net_subtotal)) +
-          UI.statCard("hero-check-circle", "Tax collected", rupees(s.net_tax),
-                      "CGST + SGST + IGST, net of credits");
+          UI.statCard(null, "Net revenue", rupees(s.net_total),
+                      "across " + plural(s.invoice_count, "invoice"), UI.sparkline(nets)) +
+          UI.statCard(null, "Invoices", String(s.invoice_count),
+                      "avg ticket " + rupees(s.invoice_count ? s.grand_total / s.invoice_count : 0),
+                      UI.sparkline(counts)) +
+          UI.statCard(null, "GST collected (net)", rupees(s.net_tax),
+                      inter && intra ? "CGST + SGST and IGST"
+                        : inter ? "all inter-state (IGST)" : "all intra-state (CGST + SGST)") +
+          UI.statCard(null, "Credits issued", rupees(s.credited_total),
+                      plural(s.credit_note_count, "credit note") + " · " +
+                      (s.grand_total > 0 ? ((s.credited_total / s.grand_total) * 100).toFixed(1) : "0.0") +
+                      "% of billing");
 
-        // Last 14 billed days: beyond that the bars are too narrow to read, and a till
-        // looking at a year wants the table below, not 300 slivers.
-        var days = report.daily.slice(-14);
-        var peak = days.reduce(function (acc, d) {
-          return Math.max(acc, d.cgst_sgst, d.igst);
-        }, 0);
-
-        $("an-chart").innerHTML = UI.barChart(
-          days.map(function (d) {
-            return { label: dayLabel(d.date), a: d.cgst_sgst, b: d.igst };
-          }),
-          niceCeiling(peak),
-          function (tick) {
-            return "₹" + Math.round(tick).toLocaleString("en-IN");
-          }
+        $("an-chart").innerHTML = UI.card(
+          "Daily net revenue",
+          rangeCaption(range, report.daily) + " · hover a day for its figures",
+          UI.barChart(days.map(function (d) {
+            return {
+              label: dayLabel(d.date),
+              date: shortDate(d.date),
+              value: d.net_total,
+              display: rupees(d.net_total),
+              sub: plural(d.invoice_count, "invoice"),
+            };
+          }))
         );
 
-        // Slices are already net of credits. A payment type that has been fully refunded
-        // contributes nothing, and a donut cannot draw a negative slice, so anything at or
-        // below zero is left out rather than drawn wrong.
-        $("an-payments").innerHTML = UI.donutChart(
-          report.payments
-            .filter(function (p) {
-              return p.grand_total > 0;
-            })
-            .map(function (p) {
-              return {
-                label: p.payment_type.toUpperCase(),
-                value: p.grand_total,
-                display: rupees(p.grand_total),
-              };
-            }),
-          String(s.invoice_count),
-          s.invoice_count === 1 ? "invoice" : "invoices"
-        );
-
-        $("an-top").innerHTML = report.top_items
-          .map(function (row) {
-            return (
-              '<tr class="border-b border-line text-sm last:border-0 hover:bg-base-200/60">' +
-              '<td class="py-2 font-mono">' + escapeHtml(row.item_code) + "</td>" +
-              '<td class="py-2">' + escapeHtml(row.description) + "</td>" +
-              '<td class="py-2 text-right font-mono tabular-nums">' + money(row.qty) +
-              (row.credited_qty > 0
-                ? '<span class="ml-1 text-2xs text-ink-3">(−' +
-                  money(row.credited_qty) + ")</span>"
-                : "") +
-              "</td>" +
-              '<td class="py-2 text-right font-mono tabular-nums">' + money(row.revenue) +
-              "</td>" +
-              "</tr>"
-            );
-          })
-          .join("");
+        // Slices are net of credits; a mode fully refunded has nothing to draw.
+        var modes = report.payments
+          .filter(function (p) { return p.grand_total > 0; })
+          .map(function (p) {
+            return { label: titleCase(p.payment_type), value: p.grand_total, display: rupees(p.grand_total) };
+          });
+        var cards =
+          UI.card("Payment modes", "How the period's invoices were settled.",
+                  UI.donutChart(modes, UI.compact(s.net_total), "net")) +
+          UI.card("Output GST", "Tax charged on invoices, less tax reversed by credit notes.",
+                  UI.stackBar([
+                    { label: "CGST", value: s.cgst, display: rupees(s.cgst) },
+                    { label: "SGST / UTGST", value: s.sgst, display: rupees(s.sgst) },
+                    { label: "IGST", value: s.igst, display: rupees(s.igst) },
+                  ])) +
+          UI.card("Top items", "By revenue in this period, net of credits.",
+                  report.top_items.length
+                    ? UI.barList(report.top_items.map(function (row) {
+                        return {
+                          label: row.description,
+                          sub: countOf(row.qty - (row.credited_qty || 0)) + " sold",
+                          value: row.revenue - (row.credited_revenue || 0),
+                          display: rupees(row.revenue - (row.credited_revenue || 0)),
+                        };
+                      }))
+                    : '<p class="text-ink-3">Nothing sold in this period.</p>');
+        $("an-cards").innerHTML = cards;
 
         status(
-          s.invoice_count + " invoice(s) · " + rupees(s.grand_total) + " billed" +
+          plural(s.invoice_count, "invoice") + " · " + rupees(s.grand_total) + " billed" +
             (s.credited_total > 0
-              ? " · " + rupees(s.credited_total) + " credited · " +
-                rupees(s.net_total) + " net"
-              : "") +
-            "."
+              ? " · " + rupees(s.credited_total) + " credited · " + rupees(s.net_total) + " net"
+              : "") + "."
         );
       })
       .catch(function (err) {
@@ -5951,8 +6120,18 @@
       });
   }
 
-  $("an-range").addEventListener("change", loadAnalytics);
-
+  $("an-range").addEventListener("click", function (event) {
+    var tab = event.target.closest("[data-range]");
+    if (!tab) return;
+    anRange = tab.dataset.range;
+    Array.prototype.forEach.call($("an-range").querySelectorAll("[data-range]"), function (el) {
+      var on = el === tab;
+      el.classList.toggle("is-on", on);
+      if (on) el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    });
+    loadAnalytics();
+  });
 
   /* ----------------------------------------------------------------------- sync */
 
@@ -6467,40 +6646,30 @@
               .map(function (line) {
                 var source = lineLabel(line.item_id);
                 return (
-                  '<tr class="border-b border-base-200 text-sm last:border-0">' +
-                  '<td class="py-2 font-mono">' + escapeHtml(source.code) + "</td>" +
-                  '<td class="py-2">' + escapeHtml(source.description) + "</td>" +
-                  '<td class="py-2 text-right font-mono tabular-nums">' + money(line.qty) +
-                  "</td>" +
-                  '<td class="py-2 text-right font-mono tabular-nums">' + money(line.rate) +
-                  "</td>" +
-                  '<td class="py-2 text-right font-mono tabular-nums">' +
-                  money(line.line_total) + "</td>" +
+                  "<tr>" +
+                  '<td class="sno-cell cell-id"></td>' +
+                  "<td>" + escapeHtml(source.description) +
+                  '<span class="block text-xs text-ink-3">' + escapeHtml(source.code) + "</span></td>" +
+                  '<td class="num">' + countOf(line.qty) + "</td>" +
+                  '<td class="num">' + rupees(line.rate) + "</td>" +
+                  '<td class="num font-medium">' + rupees(line.line_total) + "</td>" +
                   "</tr>"
                 );
               })
               .join("");
-
-            // No panel: each note is set off by a rule and its own number, the way a
-            // second page of a ledger is, so several of them still read apart.
             return (
-              '<div class="mb-5 border-t border-base-content/15 pt-3 last:mb-0">' +
-              '<div class="flex flex-wrap items-baseline justify-between gap-3">' +
-              '<span class="font-mono text-sm font-medium">' +
-              escapeHtml(note.credit_note_no) + "</span>" +
-              '<span class="font-mono text-sm tabular-nums">−' + rupees(note.grand_total) +
-              "</span>" +
-              "</div>" +
-              '<p class="mt-1 text-sm text-ink-2">' + escapeHtml(note.reason) +
-              "</p>" +
-              '<p class="mt-1 font-mono text-xs text-ink-3">' +
-              escapeHtml(dateOnly(note.date)) +
-              (entry.created_by
-                ? " · issued by " + escapeHtml(entry.created_by.display_name)
-                : "") +
-              "</p>" +
-              '<table class="dt mt-3 w-full text-left"><tbody>' + lines + "</tbody></table>" +
-              "</div>"
+              '<div class="card">' +
+              '<div class="card-head"><span>' + escapeHtml(note.credit_note_no) +
+              ' <span class="font-normal text-ink-3">· ' + escapeHtml(shortDate(dateOnly(note.date))) +
+              (entry.created_by ? " · " + escapeHtml(entry.created_by.display_name) : "") +
+              '</span></span><span class="neg tnum">−' + rupees(note.grand_total) + "</span></div>" +
+              '<p class="px-3 pt-2 text-ink-2">' + escapeHtml(note.reason) + "</p>" +
+              '<div class="dt-wrap p-1"><table class="dt"><thead><tr>' +
+              '<th class="sno-col cell-id"><span class="th">S.No</span></th>' +
+              '<th><span class="th">Item</span></th><th class="num"><span class="th">Qty</span></th>' +
+              '<th class="num"><span class="th">Rate</span></th>' +
+              '<th class="num"><span class="th">Credited</span></th></tr></thead>' +
+              "<tbody>" + lines + "</tbody></table></div></div>"
             );
           })
           .join("");
@@ -6528,36 +6697,19 @@
    * way rather than each growing its own.
    */
   function renderSummary(el, label, headline, rows) {
-    var open = !!openTotals[el.id];
-
-    var detail = rows
-      .map(function (entry) {
-        var negative = entry[2];
-        return (
-          '<div class="flex items-baseline justify-between gap-4 py-1">' +
-          '<dt class="text-sm ' +
-          (negative ? "text-error" : "text-ink-2") + '">' +
-          escapeHtml(entry[0]) +
-          '</dt><dd class="font-mono text-sm tabular-nums' +
-          (negative ? ' text-error">' : '">') +
-          escapeHtml(entry[1]) +
-          "</dd></div>"
-        );
-      })
-      .join("");
-
+    // The web's summary list, as on the bill: each figure, then the headline last.
     el.innerHTML =
-      '<button type="button" data-totals-toggle class="flex w-full items-baseline ' +
-      'justify-between gap-4 border-t-2 border-base-content/15 py-2 text-left ' +
-      'transition-colors hover:bg-base-200/60" aria-expanded="' + open + '">' +
-      '<span class="flex items-baseline gap-2 text-base font-semibold">' +
-      escapeHtml(label) +
-      '<span class="hero-chevron-down size-4 shrink-0 self-center text-ink-3 ' +
-      'transition-transform' + (open ? " rotate-180" : "") + '" aria-hidden="true"></span>' +
-      "</span>" +
-      '<span class="font-mono text-2xl font-semibold tabular-nums">' +
-      rupees(headline) + "</span></button>" +
-      '<dl class="pb-1"' + (open ? "" : " hidden") + ">" + detail + "</dl>";
+      '<dl class="divide-y divide-line border-y border-line tnum">' +
+      rows
+        .map(function (entry) {
+          return '<div class="flex items-baseline justify-between gap-6 py-3"><dt class="text-ink-2">' +
+            escapeHtml(entry[0]) + "</dt><dd" + (entry[2] ? ' class="neg"' : "") + ">" +
+            escapeHtml(entry[1]) + "</dd></div>";
+        })
+        .join("") +
+      '<div class="flex items-baseline justify-between gap-6 py-3"><dt class="font-medium">' +
+      escapeHtml(label) + '</dt><dd class="text-base font-semibold">' + rupees(headline) +
+      "</dd></div></dl>";
   }
 
   /** Item code and description for a credited line, from the invoice on screen. */
@@ -6591,22 +6743,16 @@
           .map(function (line, index) {
             var spent = line.creditable_qty <= 0;
             return (
-              '<tr class="border-b border-line text-sm last:border-0">' +
-              '<td class="py-2 font-mono">' + escapeHtml(line.item_code) + "</td>" +
-              '<td class="py-2">' + escapeHtml(line.description) + "</td>" +
-              '<td class="py-2 text-right font-mono tabular-nums">' + money(line.billed_qty) +
-              "</td>" +
-              '<td class="py-2 pr-4 text-right font-mono tabular-nums ' +
-              'text-ink-2">' + money(line.credited_qty) + "</td>" +
-              '<td class="py-2 text-right">' +
+              "<tr>" +
+              '<td class="whitespace-nowrap font-medium">' + escapeHtml(line.item_code) + "</td>" +
+              "<td>" + escapeHtml(line.description) + "</td>" +
+              '<td class="num">' + countOf(line.billed_qty) + "</td>" +
+              '<td class="num text-ink-2">' + countOf(line.credited_qty) + "</td>" +
+              "<td>" +
               '<input type="number" min="0" step="any" value="0" data-credit="' + index +
               '" max="' + line.creditable_qty + '"' + (spent ? " disabled" : "") +
               ' aria-label="Quantity to credit for ' + escapeHtml(line.item_code) + '"' +
-              ' class="h-7 w-full max-w-24 rounded-field border border-line ' +
-              'bg-surface px-2 text-right font-mono text-sm tabular-nums ' +
-              'focus:border-base-content/30 focus:outline-none focus:ring-2 ' +
-              'focus:ring-base-content/10 disabled:bg-base-200 ' +
-              'disabled:text-ink-2" />' +
+              ' class="input input-sm w-full text-right tnum" />' +
               "</td></tr>"
             );
           })

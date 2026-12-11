@@ -5,16 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>REALINVOICE DESKTOP</title>
     <!--
-      tailwind.css is compiled from ../assets/css/app.css by tools/build-css.sh and is the
-      whole of the app's own look: the type scale, both daisyUI themes and the icons.
-
-      theme.css and styles.css are now only the printed document. A bill on paper is not
-      themed — black ink on white, the same in either theme — so it keeps its own palette
-      and its own rules rather than inheriting the screen's. Nothing on screen should use
-      them.
+      tailwind.css is compiled from ../assets/css/app.css by tools/build-css.sh, and it is
+      RealInvoice Web's own CSS (copied into assets/css/web/ by tools/sync-web-css.sh) plus
+      the icons. styles.css only frames the printed document, which is the web's too.
     -->
     <link rel="stylesheet" href="tailwind.css" />
-    <link rel="stylesheet" href="theme.css" />
     <link rel="stylesheet" href="styles.css" />
   </head>
   <body>
@@ -259,6 +254,10 @@
           <button class="btn btn-primary btn-sm" id="quote-new" type="button"
                   data-page="quotations" hidden>
             <span class="hero-plus size-4" aria-hidden="true"></span> New quotation
+          </button>
+          <button class="btn btn-ghost btn-sm" id="d-back" type="button"
+                  data-page="history" data-view="invoice" hidden>
+            <span class="hero-arrow-left size-4" aria-hidden="true"></span> All invoices
           </button>
           <button class="btn btn-sm" id="purchase-toggle" type="button"
                   data-page="inventory" data-owner hidden>
@@ -667,64 +666,40 @@
           </div>
         </div>
 
-        <!-- Read-only. Invoices are append-only once saved: no edit, delete or reopen. -->
-        <div class="panel-body flex flex-1 flex-col gap-4" id="history-detail" hidden>
-          <header class="flex flex-wrap items-center gap-3">
-            <h1 class="text-xl font-semibold tracking-tight">Invoice</h1>
-            <span class="rounded-field bg-base-300 px-2 py-0.5 font-mono text-xs text-ink"
-                  id="d-inv-no"></span>
-            <span class="inline-flex items-center gap-1 rounded-field bg-base-200 px-2 py-0.5 text-2xs font-medium text-ink-2">Read-only</span>
-            <div class="ml-auto flex flex-wrap items-center gap-2">
-              <button id="d-credit" type="button" hidden class="btn">
-                <span class="hero-arrow-left-on-rectangle size-4" aria-hidden="true"></span>
-                Issue Credit Note
-              </button>
-              <button id="d-reprint" type="button" class="btn btn-primary">
-                <span class="hero-printer size-4" aria-hidden="true"></span> Reprint
-              </button>
-              <button id="d-back" type="button" class="btn">Back to list</button>
-            </div>
-          </header>
-
-          <div class="text-sm text-ink-2" id="d-customer"></div>
-          <div class="flex flex-wrap gap-x-6 gap-y-1 font-mono text-xs text-ink-3"
-               id="d-meta"></div>
-
-          <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="dt">
-              <thead>
-                <tr>
-                  <th class="w-32"><span class="th"><span class="hero-cube" aria-hidden="true"></span>Item Code</span></th>
-                  <th><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Description</span></th>
-                  <th class="w-20 num"><span class="th"><span class="hero-bars-3" aria-hidden="true"></span>Qty</span></th>
-                  <th class="w-28 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Rate</span></th>
-                  <th class="w-20 num"><span class="th"><span class="hero-receipt-percent" aria-hidden="true"></span>Tax %</span></th>
-                  <th class="w-32 num"><span class="th"><span class="hero-banknotes" aria-hidden="true"></span>Total</span></th>
-                </tr>
-              </thead>
-              <tbody id="d-lines"></tbody>
-            </table>
-          </div>
-
-          <div class="flex flex-wrap items-start gap-4">
-            <span class="flex-1 font-mono text-xs text-ink-3" id="d-gst-mode"></span>
-            <!-- Same renderTotals() as the billing card, fed saved data. -->
-            <div class="w-full max-w-sm" id="detail-totals"></div>
-          </div>
-
-          <!-- Issuing a credit note. Owner-only, and the invoice above is never touched:
-               this writes a separate linked document that nets against it. -->
-          <form class="flex flex-col gap-4 rounded-field border border-line bg-base-200/60 p-4"
-                id="credit-form" autocomplete="off" hidden>
-            <div>
-              <h2 class="section-title mb-0">Issue a credit note</h2>
-              <p class="mt-0.5 max-w-prose text-ink-2">The invoice above is
-                not changed — it stays exactly as it was billed. This records what is being
-                credited back against it. To cancel the whole invoice, credit every line in
-                full.</p>
+        <!-- One invoice, as the web's invoice page: the record in the topbar, then the
+             document itself — the same one that prints. Read-only: an invoice is never
+             edited once saved; it is corrected by a credit note. -->
+        <div class="panel-body" id="history-detail" hidden>
+          <div class="max-w-4xl space-y-8">
+            <div class="callout callout-error" id="d-cancelled" hidden>
+              <span class="hero-no-symbol" aria-hidden="true"></span>
+              <p id="d-cancelled-text"></p>
             </div>
 
-            <div class="overflow-x-auto">
+            <div class="flex flex-wrap items-center justify-between gap-3">
+              <p class="text-ink-2" id="d-caption">Invoice document</p>
+              <div class="flex flex-wrap items-center gap-2">
+                <button id="d-credit" type="button" class="btn btn-sm" hidden>
+                  <span class="hero-receipt-refund size-4" aria-hidden="true"></span> Issue credit note
+                </button>
+                <button id="d-reprint" type="button" class="btn btn-primary btn-sm">
+                  <span class="hero-printer size-4" aria-hidden="true"></span> Print / preview
+                </button>
+              </div>
+            </div>
+
+            <article id="invoice-document" class="invoice-document" aria-label="Tax invoice"></article>
+
+            <!-- Issuing a credit note. Owner-only; the invoice above is never touched:
+                 this writes a separate document that nets against it. -->
+            <form class="card p-4" id="credit-form" autocomplete="off" hidden>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Issue a credit note</h2>
+                <p class="mt-0.5 text-ink-2">The invoice is not changed; it stays exactly as it was billed.
+                  This records what is being credited back against it. To cancel the whole invoice,
+                  credit every line in full.</p>
+              </div>
+            <div class="dt-wrap rounded-[var(--ta-radius-md)] border border-line">
               <table class="dt">
                 <thead>
                   <tr>
@@ -739,26 +714,28 @@
               </table>
             </div>
 
-            <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Reason
-              <span class="text-ink-3">Required — this is the record of why the
-                invoice was corrected.</span>
-              <input id="credit-reason" type="text" required maxlength="200"
-                     placeholder="e.g. One rack returned, damaged in transit"
-                     class="input w-full" />
-            </label>
+              <div class="field mt-4">
+                <label for="credit-reason" class="field-label">Reason</label>
+                <input id="credit-reason" type="text" required maxlength="200"
+                       placeholder="One rack returned, damaged in transit" class="input w-full" />
+                <p class="field-hint">Required: the record of why the invoice was corrected.</p>
+              </div>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="submit" id="credit-save" class="btn btn-primary">Issue credit note</button>
+                <button type="button" id="credit-cancel" class="btn btn-ghost">Cancel</button>
+                <span class="text-xs text-ink-2" id="credit-msg" aria-live="polite"></span>
+              </div>
+            </form>
 
-            <div class="flex flex-wrap items-center gap-3">
-              <button type="submit" id="credit-save" class="btn btn-primary">Issue credit note</button>
-              <button type="button" id="credit-cancel" class="btn">Cancel</button>
-              <span class="text-xs text-ink-2" id="credit-msg" aria-live="polite"></span>
-            </div>
-          </form>
-
-          <!-- What has already been credited against this invoice. -->
-          <div class="flex flex-col gap-3" id="credit-history" hidden>
-            <h2 class="section-title mb-0">Credit notes against this invoice</h2>
-            <div id="credit-list"></div>
-            <div class="w-full max-w-sm self-end" id="credit-net"></div>
+            <!-- What has already been credited against this invoice. -->
+            <section id="credit-history" hidden>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Credit notes</h2>
+                <p class="mt-0.5 text-ink-2">Corrections issued against this invoice, newest last.</p>
+              </div>
+              <div class="space-y-4" id="credit-list"></div>
+              <div class="ml-auto mt-4 w-full max-w-sm" id="credit-net"></div>
+            </section>
           </div>
         </div>
       </section>
@@ -1104,67 +1081,43 @@
         </div>
       </section>
 
+      <!-- The Dashboard, as the web's: a period switcher, today at a glance, the period's
+           figures with their trend, the daily chart, then how it broke down. Every figure
+           is added up by core — the same code that priced the invoices. -->
       <section class="pane" id="pane-analytics" role="tabpanel">
-        <header class="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <p class="mt-0.5 max-w-prose text-ink-2">What this till has
-              billed. Every figure is added up by the same code that priced the invoices,
-              not recomputed here.</p>
-          </div>
-          <label class="flex flex-col gap-1 text-xs font-medium text-ink-2 w-44">Range
-            <select id="an-range" class="select w-full">
-              <option value="week">This week</option>
-              <option value="month" selected>This month</option>
-              <option value="year">This financial year</option>
-              <option value="all">All time</option>
-            </select>
-          </label>
-        </header>
-
-        <div class="grid grid-cols-[repeat(auto-fit,minmax(180px,1fr))] gap-4" id="an-stats"></div>
-
-        <div class="flex flex-col gap-4">
-          <div class="flex flex-wrap items-baseline justify-between gap-3">
-            <h2 class="section-title mb-0">Tax collected by day</h2>
-            <p class="flex items-center gap-4 text-xs text-ink-2">
-              <span class="flex items-center gap-1.5">
-                <span class="size-2.5 rounded-sm bg-base-content"></span> CGST + SGST</span>
-              <span class="flex items-center gap-1.5">
-                <span class="size-2.5 rounded-sm bg-base-content/25"></span> IGST</span>
+        <div class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <nav class="seg max-w-full overflow-x-auto" id="an-range" aria-label="Period">
+              <button type="button" class="seg-item whitespace-nowrap" data-range="today">Today</button>
+              <button type="button" class="seg-item whitespace-nowrap" data-range="7d">7 days</button>
+              <button type="button" class="seg-item whitespace-nowrap is-on" data-range="30d" aria-current="page">30 days</button>
+              <button type="button" class="seg-item whitespace-nowrap" data-range="90d">90 days</button>
+              <button type="button" class="seg-item whitespace-nowrap" data-range="fy">This FY</button>
+              <button type="button" class="seg-item whitespace-nowrap" data-range="all">All time</button>
+            </nav>
+            <p class="flex items-center gap-2 text-xs text-ink-3" id="an-live">
+              <span class="live-dot size-2 rounded-full bg-chart-3" aria-hidden="true"></span>
+              <span id="an-updated">This till</span>
             </p>
           </div>
+
+          <!-- Today, whatever the period: what the counter took and what it is owed. -->
+          <section aria-label="Today at this till">
+            <div class="stats grid-cols-2 xl:grid-cols-4" id="an-glance"></div>
+          </section>
+
+          <div class="stats sm:grid-cols-2 xl:grid-cols-4" id="an-stats"></div>
+
           <div id="an-chart"></div>
-        </div>
 
-        <div class="grid gap-4 lg:grid-cols-2">
-          <div class="flex flex-col gap-4">
-            <h2 class="section-title mb-0">How customers paid</h2>
-            <div id="an-payments"></div>
-          </div>
+          <div class="grid gap-6 lg:grid-cols-2" id="an-cards"></div>
 
-          <div class="flex flex-col gap-4">
-            <h2 class="section-title mb-0">What sold</h2>
-            <div class="overflow-x-auto">
-              <table class="dt">
-                <thead>
-                  <tr>
-                    <th class="w-36"><span class="th"><span class="hero-cube" aria-hidden="true"></span>Item Code</span></th>
-                    <th><span class="th"><span class="hero-document-text" aria-hidden="true"></span>Description</span></th>
-                    <th class="w-20 num"><span class="th"><span class="hero-bars-3" aria-hidden="true"></span>Qty</span></th>
-                    <th class="w-32 num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Revenue</span></th>
-                  </tr>
-                </thead>
-                <tbody id="an-top"></tbody>
-              </table>
-            </div>
+          <div class="empty" id="an-empty" hidden>
+            <span class="empty-icon"><span class="hero-chart-bar" aria-hidden="true"></span></span>
+            <p class="empty-title">Nothing billed in this period</p>
+            <p class="text-ink-2">Pick a longer period, or raise an invoice.</p>
           </div>
         </div>
-
-        <div class="empty" id="an-empty" hidden>
-              <span class="empty-icon"><span class="hero-chart-bar" aria-hidden="true"></span></span>
-              <p class="empty-title">Nothing billed in this range</p>
-              <p class="text-ink-2">Widen the range, or raise an invoice on Billing</p>
-            </div>
       </section>
 
       <section class="pane" id="pane-sync" role="tabpanel">
@@ -1807,11 +1760,12 @@
          whether that comes from Print & Lock or from Reprint. -->
     <div class="print-overlay" id="print-overlay" hidden>
       <div class="print-bar">
-        <span class="font-mono text-sm" id="print-label"></span>
-        <button id="print-now" type="button"
-                class="btn btn-primary">Print</button>
-        <button id="print-close" type="button"
-                class="btn">Close</button>
+        <span class="hero-printer size-4 text-ink-3" aria-hidden="true"></span>
+        <span class="font-medium text-ink" id="print-label"></span>
+        <button id="print-now" type="button" class="btn btn-primary btn-sm">
+          <span class="hero-printer size-4" aria-hidden="true"></span> Print
+        </button>
+        <button id="print-close" type="button" class="btn btn-ghost btn-sm">Close</button>
       </div>
       <div class="sheet" id="print-sheet"></div>
     </div>
