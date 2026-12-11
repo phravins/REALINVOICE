@@ -139,6 +139,14 @@ pub struct SyncStatus {
     /// settle for them. Counted in `pull_refused` as well, so the badge still shows that
     /// something did not land.
     pub last_collision: Option<String>,
+    /// The last row the back office sent that this till could not store, in the words
+    /// the Sync screen should show.
+    ///
+    /// `pull_refused` counts these; this says which one and why. A count tells somebody
+    /// that a record went missing and gives them no way to find out which, so there is
+    /// nothing they can do about it — and the thing that goes wrong here is usually one
+    /// field on one record, which is a five-second fix once you know.
+    pub last_apply_error: Option<String>,
     pub endpoint: String,
     pub node_id: String,
     /// Rows still waiting, as of the last poll.
@@ -183,6 +191,7 @@ impl SyncStatus {
             paused_by_office: false,
             auto: true,
             last_collision: None,
+            last_apply_error: None,
             endpoint: config.endpoint.clone(),
             node_id: config.node_id.clone(),
             pending: 0,
@@ -1103,22 +1112,39 @@ mod worker {
                 Outcome::Sent
             }
             Ok(response) if response.status() == reqwest::StatusCode::UNAUTHORIZED => {
+                let code = response
+                    .json::<serde_json::Value>()
+                    .await
+                    .ok()
+                    .and_then(|r| r.get("error").and_then(|e| e.as_str()).map(str::to_string))
+                    .unwrap_or_default();
                 // The credential was refused: revoked, or never valid. Nothing is marked,
                 // so the queue is intact and will go as soon as a working token is
                 // entered. What must not happen is retrying this every ten seconds
                 // forever, so the worker disables itself and says why.
                 set(handle, |s| {
                     s.token_rejected = true;
-                    // With a signing secret stored, a wrong secret is refused exactly
-                    // like a wrong token, so the message names both.
-                    s.last_error = Some(if secret.trim().is_empty() {
-                        "the back office rejected this till's token — enter the one issued \
-                         for this node"
-                            .to_string()
-                    } else {
-                        "the back office rejected this till's token or signing secret — \
-                         enter the pair issued for this node"
-                            .to_string()
+                    // The office says WHICH credential it would not take, so the
+                    // message says so too. Naming both is a guess, and one of the
+                    // answers it cannot reach by guessing is the useful one: a signature
+                    // refused for a stale timestamp is this computer's clock, not its
+                    // credentials, and nobody finds that by re-pasting a token.
+                    s.last_error = Some(match code.as_str() {
+                        "signature_required" => "the back office expects this till to sign \
+                             every request — enter the signing secret it issued alongside \
+                             the token"
+                            .to_string(),
+                        "bad_signature" | "stale_timestamp" | "replayed_nonce" => format!(
+                            "the back office would not accept this till's signature \
+                             ({code}) — check the signing secret, and that this \
+                             computer's clock is right"
+                        ),
+                        _ if secret.trim().is_empty() => "the back office rejected this \
+                             till's token — enter the one issued for this node"
+                            .to_string(),
+                        _ => "the back office rejected this till's token or signing \
+                             secret — enter the pair issued for this node"
+                            .to_string(),
                     });
                     s.consecutive_failures = s.consecutive_failures.saturating_add(1);
                 });
@@ -1236,7 +1262,7 @@ mod worker {
                 }
             };
 
-            let (applied, deferred, refused, clash) = {
+            let (applied, deferred, refused, clash, failed) = {
                 let mut db = db.lock().unwrap_or_else(|p| p.into_inner());
 
                 // Parents before children. The server is asked to order a page this way
@@ -1249,6 +1275,7 @@ mod worker {
                 let mut deferred = 0u32;
                 let mut refused = 0u32;
                 let mut clash: Option<String> = None;
+                let mut failed: Option<String> = None;
                 for row in &rows {
                     match db.apply_remote(row) {
                         Ok(a) => match a.decision {
@@ -1261,7 +1288,19 @@ mod worker {
                             }
                             Decision::Keep | Decision::AlreadyHave => {}
                         },
-                        Err(_) => refused += 1,
+                        Err(err) => {
+                            // Named, not just counted. The cursor still moves — one row
+                            // the office cannot phrase in terms this till accepts must
+                            // not stop a shop receiving everything behind it — but a
+                            // record that did not arrive has to be something a person
+                            // can see and act on, which a number is not.
+                            refused += 1;
+                            failed = Some(format!(
+                                "a {} record from the back office could not be stored \
+                                 ({}): {err}",
+                                row.table_name, row.uid
+                            ));
+                        }
                     }
                 }
 
@@ -1271,7 +1310,7 @@ mod worker {
                 if deferred == 0 {
                     let _ = db.set_sync_cursor(response.cursor);
                 }
-                (applied, deferred, refused, clash)
+                (applied, deferred, refused, clash, failed)
             };
 
             set(handle, |s| {
@@ -1281,6 +1320,11 @@ mod worker {
                 // Left standing when a pull brings none: a clash does not resolve itself
                 // by the next poll going quietly, and clearing it would hide the one
                 // thing on this screen that needs a person.
+                // Left standing when a later pull goes quietly: a record that never
+                // arrived does not un-fail by itself.
+                if failed.is_some() {
+                    s.last_apply_error = failed;
+                }
                 if clash.is_some() {
                     s.last_collision = clash;
                 }

@@ -193,6 +193,21 @@ The subtlety is **why** the worker woke. A timer already running when somebody s
 to manual must not fire one last sync; a person pressing the button always gets one. The
 two reasons are kept apart rather than collapsed into "something happened".
 
+## A row this till cannot store
+
+An apply that fails is **named**, not just counted. `pull_refused` says how many records
+did not land; this says which one and why.
+
+A count alone leaves somebody knowing a record went missing with no way to find out
+which, so there is nothing they can do about it — and what goes wrong here is usually a
+single field on a single row, which is a five-second fix once you know. It was found
+exactly that way: a customer arrived from the office with a null place of supply, the
+till's `NOT NULL` refused it, and the row was counted and forgotten.
+
+The cursor still moves. One row the office cannot phrase in terms a till accepts must
+not stop that shop receiving everything behind it. Catalogue rows re-sync on their next
+change, so this is visible rather than final.
+
 ## Paused by the back office
 
 The office can stop a desk syncing **without touching its credentials**. That is a

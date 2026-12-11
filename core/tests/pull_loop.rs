@@ -582,3 +582,42 @@ async fn a_paused_till_keeps_its_queue_and_sends_it_when_the_pause_lifts() {
     assert!(cleared, "the queue should go the moment the pause lifts");
     assert!(!handle.status().paused_by_office, "and the screen should stop saying paused");
 }
+
+#[tokio::test]
+async fn a_record_the_till_cannot_store_is_named_rather_than_only_counted() {
+    // Found by pointing a real till at a real back office: the office sent a customer
+    // with no place of supply, the till's NOT NULL constraint refused it, and the row
+    // was counted and forgotten. `pull_refused` said one record had not been taken and
+    // gave nobody any way to find out which — so there was nothing to be done about it,
+    // and the thing that was wrong was a single field on a single row.
+    //
+    // The cursor still moves, deliberately: one row the office cannot phrase in terms
+    // this till accepts must not stop a shop receiving everything behind it.
+    let unstorable = r#"{"rows":[{"server_seq":4,"table_name":"customers",
+        "uid":"e66df193-353f-40a2-93d8-27dfa8450f3c","op":"update",
+        "updated_at_ms":1796966561096,"origin_node":"CLOUD",
+        "payload":{"name":"Office Side Traders","mobile":"9840034343",
+                   "place_of_supply":null}}],
+        "cursor":4,"more":false}"#;
+    let script: Shared = Arc::new(Mutex::new(Script {
+        pull_replies: vec![(200, unstorable.to_string())],
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, handle) = till(&url);
+
+    let reported = until(|| handle.status().last_apply_error.is_some()).await;
+    assert!(reported, "the till must say which record it could not store");
+
+    let said = handle.status().last_apply_error.unwrap();
+    assert!(said.contains("customers"), "it should name the table: {said}");
+    assert!(said.contains("e66df193"), "and the record: {said}");
+    assert!(
+        said.to_lowercase().contains("place_of_supply"),
+        "and why, so it can be put right: {said}"
+    );
+
+    // A report of a real loss, not a warning about something that worked anyway.
+    assert!(db.lock().unwrap().search_customer("9840034343").unwrap().is_none());
+    assert!(handle.status().pull_refused > 0, "still counted as well as named");
+}
