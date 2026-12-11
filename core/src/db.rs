@@ -4524,25 +4524,18 @@ impl Db {
         self.set_setting(Self::SYNC_CURSOR_KEY, &cursor.to_string())
     }
 
-    /// What this node holds for a uid: its stamp, or the tombstone's if it was deleted.
+    /// What this node holds for a uid: the latest stamp it knows for it, a tombstone's
+    /// included.
     ///
-    /// Returning the tombstone's stamp in place of the row's is what stops a deleted
-    /// customer coming back. A till that was offline during the deletion still holds the
-    /// old row and will push it; that push is older than the tombstone, so [`merge`]
-    /// refuses it. Without this the customer would reappear and nobody would know why.
+    /// Counting the tombstone is what stops a deleted customer coming back. A till that
+    /// was offline during the deletion still holds the old row and will push it; that
+    /// push is older than the tombstone, so [`merge`] refuses it. Without this the
+    /// customer would reappear and nobody would know why.
+    ///
+    /// It is one stamp among the others rather than the answer, because a tombstone can
+    /// be outlived: a customer with bills keeps its row when the far end deletes it, and
+    /// an edit made here afterwards is later than the deletion and has to count as such.
     fn held_stamp(&self, table: &str, uid: &str) -> Result<Option<Stamp>> {
-        let tomb: Option<(i64, String)> = self
-            .conn
-            .query_row(
-                "SELECT deleted_at_ms, origin_node FROM deletes WHERE table_name = ?1 AND uid = ?2",
-                params![table, uid],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()?;
-        if let Some((ms, node)) = tomb {
-            return Ok(Some(Stamp::new(ms, node)));
-        }
-
         // A live row's stamp can come from either of two places, and the newer one is the
         // one that counts:
         //
@@ -4553,7 +4546,7 @@ impl Db {
         // A row that was pulled and then edited here has both, and the local edit is the
         // later of the two. Taking the max is what makes a replayed page a no-op while
         // still letting a local edit win against the copy it came from.
-        let mut best: Option<Stamp> = None;
+        let mut best: Option<Stamp> = self.tombstone_stamp(table, uid)?;
         let mut consider = |ms: i64, node: String| {
             let s = Stamp::new(ms, node);
             if best.as_ref().map_or(true, |b| s > *b) {
@@ -4589,6 +4582,18 @@ impl Db {
         }
 
         Ok(best)
+    }
+
+    /// The stamp of the tombstone this node holds for a uid, if it holds one.
+    fn tombstone_stamp(&self, table: &str, uid: &str) -> Result<Option<Stamp>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT deleted_at_ms, origin_node FROM deletes WHERE table_name = ?1 AND uid = ?2",
+                params![table, uid],
+                |r| Ok(Stamp::new(r.get(0)?, r.get::<_, String>(1)?)),
+            )
+            .optional()?)
     }
 
     /// Applies one row from the far end.
@@ -4650,7 +4655,17 @@ impl Db {
             }
         };
 
-        let held = self.held_stamp(&row.table_name, &target)?;
+        // Arriving under an alias, the row is also measured against that uid's own
+        // tombstone: a stale copy of an identity the far end deleted must not come back
+        // through the record it was joined to here.
+        let mut held = self.held_stamp(&row.table_name, &target)?;
+        if row.uid != target {
+            if let Some(tomb) = self.tombstone_stamp(&row.table_name, &row.uid)? {
+                if held.as_ref().map_or(true, |h| tomb > *h) {
+                    held = Some(tomb);
+                }
+            }
+        }
         let decision = merge(&row.table_name, held.as_ref(), &row.stamp(), op);
 
         if decision == Decision::Accept {
@@ -4666,6 +4681,14 @@ impl Db {
                     table_name: row.table_name.clone(),
                     decision: Decision::Deferred(missing),
                 });
+            } else {
+                // A later edit undoes a deletion, so its tombstone is cleared rather than
+                // left beside a live row: the tombstone of the uid the edit came under,
+                // and the record's own.
+                self.conn.execute(
+                    "DELETE FROM deletes WHERE table_name = ?1 AND uid IN (?2, ?3)",
+                    params![row.table_name, row.uid, target],
+                )?;
             }
             // Remembered so a replayed page is cheap, and so the cursor can move.
             self.conn.execute(
@@ -5191,7 +5214,22 @@ impl Db {
     ///
     /// The tombstone is written whether or not the row is here: a node that never had it
     /// still has to remember that it is gone, or a later stale copy would bring it back.
+    ///
+    /// A record here can have more than one uid (one customer saved at two tills under
+    /// one mobile is one row, the other till's uid an alias), and a deletion of any of
+    /// them deletes the record: two nodes' copies of the same sample are one record, and
+    /// clearing it on one node has to clear it on the other.
+    ///
+    /// The exception is a merge. The back office merges two records of one customer by
+    /// deleting one uid and keeping the other, and says so (`merged_into`). When the
+    /// kept uid is this same record here, the record lives on under it: only the
+    /// merged-away uid is retired, and the row is neither deleted nor re-made.
     fn apply_delete(&mut self, table: &str, target: &str, row: &RemoteRow) -> Result<()> {
+        let lives_on = match row.payload.get("merged_into").and_then(|v| v.as_str()) {
+            Some(kept) if kept != row.uid => self.canonical_uid(table, kept)? == target,
+            _ => false,
+        };
+
         self.conn.execute(
             "INSERT INTO deletes (table_name, uid, deleted_at_ms, origin_node, reason)
              VALUES (?1, ?2, ?3, ?4, ?5)
@@ -5200,12 +5238,15 @@ impl Db {
                    origin_node = excluded.origin_node",
             params![
                 table,
-                target,
+                if lives_on { row.uid.as_str() } else { target },
                 row.updated_at_ms,
                 row.origin_node,
                 row.payload.get("reason").and_then(|v| v.as_str())
             ],
         )?;
+        if lives_on {
+            return Ok(());
+        }
 
         // A customer with bills, or an item that has been sold, is referenced by the
         // ledger. Removing it would orphan a record of something that happened, so the

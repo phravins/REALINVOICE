@@ -1915,3 +1915,202 @@ fn a_cancelled_bill_takes_no_payment_and_no_credit_note() {
     });
     assert!(format!("{:?}", credited.unwrap_err()).contains("cancelled"));
 }
+
+/* ======================================= the office merges what a till holds as one
+ *
+ * One customer saved at two tills under one mobile is one record here with two uids:
+ * ours, and the other till's as an alias. The back office keeps them apart until the
+ * owner merges them, and a merge deletes one uid and keeps the other, naming it
+ * (`merged_into`). Both arrive here as changes to the same row. An ordinary deletion of
+ * either uid deletes the record; a merge into the same record only retires a uid.
+ */
+
+const MOBILE: &str = "9840055555";
+
+/// The uid a node files its customer under for `mobile`.
+fn customer_uid(node: &Node, mobile: &str) -> String {
+    rusqlite::Connection::open(&node.path)
+        .unwrap()
+        .query_row("SELECT uid FROM customers WHERE mobile = ?1", [mobile], |r| r.get(0))
+        .unwrap()
+}
+
+fn customer_row_id(node: &Node, mobile: &str) -> Option<i64> {
+    node.customer_named(mobile).map(|c| c.id)
+}
+
+fn tombstones(node: &Node) -> Vec<String> {
+    let conn = rusqlite::Connection::open(&node.path).unwrap();
+    let mut stmt = conn
+        .prepare("SELECT uid FROM deletes WHERE table_name = 'customers' ORDER BY uid")
+        .unwrap();
+    let uids = stmt.query_map([], |r| r.get(0)).unwrap().map(|r| r.unwrap()).collect();
+    uids
+}
+
+/// A till that holds its own customer and has received another till's under the same
+/// mobile, so the other's uid is an alias of its own. Returns (till, ours, theirs).
+fn one_customer_two_uids() -> (Node, String, String) {
+    let till = Node::new(TILL);
+    let other = Node::new("POS-02");
+    till.db().create_customer(&new_customer("Ravi Stores", MOBILE)).unwrap();
+    other.db().create_customer(&new_customer("Ravi Stores (POS-02)", MOBILE)).unwrap();
+    till.apply_all(&page(&other));
+
+    let (ours, theirs) = (customer_uid(&till, MOBILE), customer_uid(&other, MOBILE));
+    assert_ne!(ours, theirs);
+    let rows: i64 = rusqlite::Connection::open(&till.path)
+        .unwrap()
+        .query_row("SELECT count(*) FROM customers WHERE mobile = ?1", [MOBILE], |r| r.get(0))
+        .unwrap();
+    assert_eq!(rows, 1, "the till holds the two as one record");
+    (till, ours, theirs)
+}
+
+fn office_delete(uid: &str, at: i64) -> RemoteRow {
+    RemoteRow {
+        server_seq: 500,
+        table_name: "customers".into(),
+        uid: uid.into(),
+        op: "delete".into(),
+        updated_at_ms: at,
+        origin_node: WEB.into(),
+        payload: serde_json::json!({ "uid": uid }),
+    }
+}
+
+/// The tombstone the office sends for the record a merge took away.
+fn office_merge(uid: &str, kept: &str, at: i64) -> RemoteRow {
+    let mut row = office_delete(uid, at);
+    row.payload = serde_json::json!({ "uid": uid, "merged_into": kept });
+    row
+}
+
+fn office_upsert(uid: &str, at: i64, name: &str) -> RemoteRow {
+    RemoteRow {
+        server_seq: 501,
+        table_name: "customers".into(),
+        uid: uid.into(),
+        op: "update".into(),
+        updated_at_ms: at,
+        origin_node: WEB.into(),
+        payload: serde_json::json!({
+            "name": name, "mobile": MOBILE, "place_of_supply": "TN"
+        }),
+    }
+}
+
+/// Later than anything the two tills stamped while setting up.
+fn office_now() -> i64 {
+    chrono::Utc::now().timestamp_millis() + 60_000
+}
+
+#[test]
+fn the_office_keeps_our_uid_and_deletes_the_alias_and_the_customer_stays() {
+    let (till, ours, theirs) = one_customer_two_uids();
+    let id = customer_row_id(&till, MOBILE).unwrap();
+    let t = office_now();
+
+    let out = till.apply_all(&[
+        office_merge(&theirs, &ours, t),
+        office_upsert(&ours, t + 1, "Ravi Stores LLP"),
+    ]);
+    assert!(out.iter().all(|a| a.decision == Decision::Accept), "{out:?}");
+
+    let kept = till.customer_named(MOBILE).expect("the customer the office kept is still here");
+    assert_eq!(kept.id, id, "the same row, never deleted and re-made");
+    assert_eq!(kept.name, "Ravi Stores LLP", "with the office's details");
+    assert_eq!(tombstones(&till), vec![theirs], "only the merged-away uid is deleted");
+}
+
+#[test]
+fn the_office_keeps_the_alias_and_deletes_our_uid_and_the_customer_stays() {
+    let (till, ours, theirs) = one_customer_two_uids();
+    let id = customer_row_id(&till, MOBILE).unwrap();
+    let t = office_now();
+
+    let out = till.apply_all(&[
+        office_merge(&ours, &theirs, t),
+        office_upsert(&theirs, t + 1, "Ravi Stores LLP"),
+    ]);
+    assert!(out.iter().all(|a| a.decision == Decision::Accept), "{out:?}");
+
+    let kept = till.customer_named(MOBILE).expect("still here: the far end kept its other uid");
+    assert_eq!(kept.id, id, "the same row, never deleted and re-made");
+    assert_eq!(kept.name, "Ravi Stores LLP");
+    assert!(tombstones(&till).is_empty(), "no tombstone left beside the live row");
+
+    // When the office later deletes the customer for good, the last uid goes and so
+    // does the row.
+    till.apply_all(&[office_delete(&theirs, t + 10)]);
+    assert!(till.customer_named(MOBILE).is_none(), "every uid deleted, so the record is gone");
+}
+
+#[test]
+fn a_stale_copy_of_a_deleted_alias_does_not_come_back_through_the_record() {
+    let (till, ours, theirs) = one_customer_two_uids();
+    let t = office_now();
+    till.apply_all(&[
+        office_merge(&theirs, &ours, t),
+        office_upsert(&ours, t + 1, "Ravi Stores LLP"),
+    ]);
+
+    // A node that missed the merge pushes its old copy under the merged-away uid.
+    let out = till.apply_all(&[office_upsert(&theirs, t - 5, "Ravi Stores (stale)")]);
+    assert_eq!(out[0].decision, Decision::Keep, "older than that uid's tombstone");
+    assert_eq!(till.customer_named(MOBILE).unwrap().name, "Ravi Stores LLP");
+}
+
+#[test]
+fn an_edit_made_here_after_a_far_end_deletion_outranks_an_older_edit() {
+    // A billed customer keeps its row when the far end deletes it. An edit made here
+    // afterwards is the latest thing known about it, and the tombstone must not hide it.
+    let till = Node::new(TILL);
+    let (_invoice, _uid, customer_id) = credit_bill(&till, MOBILE);
+    let uid = customer_uid(&till, MOBILE);
+
+    // Deleted just after the bill was made, so the deletion is the later of the two and
+    // is taken; then the clock is let past it, so the edit below is later still.
+    let billed_at: i64 = rusqlite::Connection::open(&till.path)
+        .unwrap()
+        .query_row(
+            "SELECT max(updated_at_ms) FROM sync_queue WHERE table_name = 'customers' AND uid = ?1",
+            [&uid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    let deleted_at = billed_at + 1;
+    while chrono::Utc::now().timestamp_millis() <= deleted_at + 1 {
+        std::thread::yield_now();
+    }
+    let out = till.apply_all(&[office_delete(&uid, deleted_at)]);
+    assert_eq!(out[0].decision, Decision::Accept, "{out:?}");
+    assert!(till.customer_named(MOBILE).is_some(), "billed, so the row stays");
+
+    let mut edit = new_customer("Kaveri Infotech (edited here)", MOBILE);
+    edit.place_of_supply = "KA".into();
+    till.db().upsert_customer(&edit).unwrap();
+
+    let out = till.apply_all(&[office_upsert(&uid, deleted_at + 1, "Kaveri (older)")]);
+    assert_eq!(out[0].decision, Decision::Keep, "{out:?}");
+    let held = till.db().get_customer(customer_id).unwrap().unwrap();
+    assert_eq!(held.name, "Kaveri Infotech (edited here)");
+}
+
+#[test]
+fn a_merge_into_a_record_held_separately_here_is_an_ordinary_deletion() {
+    // This till never joined the two (the kept one is not here, or is a different row),
+    // so the merged-away record is simply gone, as any deleted customer would be.
+    let till = Node::new(TILL);
+    till.db().create_customer(&new_customer("Ravi Stores", MOBILE)).unwrap();
+    let ours = customer_uid(&till, MOBILE);
+
+    let out = till.apply_all(&[office_merge(
+        &ours,
+        "0b7c6a10-0000-4000-8000-000000000001",
+        office_now(),
+    )]);
+    assert_eq!(out[0].decision, Decision::Accept, "{out:?}");
+    assert!(till.customer_named(MOBILE).is_none(), "no bills, so the row goes");
+    assert_eq!(tombstones(&till), vec![ours]);
+}
