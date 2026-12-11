@@ -587,3 +587,131 @@ async fn a_paused_till_keeps_its_queue_and_sends_it_when_the_pause_lifts() {
     assert!(cleared, "the queue should go the moment the pause lifts");
     assert!(!handle.status().paused_by_office, "and the screen should stop saying paused");
 }
+
+#[tokio::test]
+async fn a_record_the_till_cannot_store_is_named_rather_than_silently_dropped() {
+    // Found by pointing a real till at a real back office: the office sent a customer
+    // with no place of supply, the till's NOT NULL constraint refused it, and the row
+    // was counted and forgotten — the cursor moved on and nothing anywhere said a
+    // record had gone missing.
+    //
+    // The cursor still moves, deliberately: one row the office cannot phrase in terms
+    // this till accepts must not stop a shop receiving everything behind it. What
+    // changed is that it is now something a person can see.
+    let unstorable = r#"{"rows":[{"server_seq":4,"table_name":"customers",
+        "uid":"e66df193-353f-40a2-93d8-27dfa8450f3c","op":"update",
+        "updated_at_ms":1796966561096,"origin_node":"CLOUD",
+        "payload":{"name":"Office Side Traders","mobile":"9840034343",
+                   "place_of_supply":null}}],
+        "cursor":4,"more":false}"#;
+    let script: Shared = Arc::new(Mutex::new(Script {
+        pull_replies: vec![(200, unstorable.to_string())],
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, handle) = till(&url);
+
+    let reported = until(|| handle.status().last_apply_error.is_some()).await;
+    assert!(reported, "the till must say which record it could not store");
+
+    let said = handle.status().last_apply_error.unwrap();
+    assert!(said.contains("customers"), "it should name the table: {said}");
+    assert!(said.contains("e66df193"), "and the record: {said}");
+
+    // The row genuinely did not land — this is a report of a real loss, not a warning
+    // about something that worked anyway.
+    assert!(db.lock().unwrap().search_customer("9840034343").unwrap().is_none());
+}
+
+/* ================================================= signing, against the real thing
+ *
+ * The vectors below were produced by the back office's OWN `Connectivity.Signature`
+ * module, not by this one. That is the point: a canonical string this file agrees with
+ * itself about proves nothing, because the only question that matters is whether the
+ * two implementations agree — and they are in different languages, written months apart,
+ * from a prose description.
+ */
+
+#[test]
+fn the_canonical_string_is_byte_for_byte_what_the_back_office_builds() {
+    let canonical = sync::canonical_request(
+        "POST",
+        "/api/sync/v2",
+        "",
+        1_796_966_561,
+        "abcdefghijklmnop0123456789ABCDEF",
+        b"{\"hello\":\"world\"}",
+    );
+    assert_eq!(
+        canonical,
+        "POST\n/api/sync/v2\n\n1796966561\nabcdefghijklmnop0123456789ABCDEF\n\
+         93a23971a914e5eacbf0a8d25154cda309c3c1c72fbb9914d47c60f3cb681588"
+    );
+}
+
+#[test]
+fn the_signature_matches_the_back_offices_own() {
+    let canonical = sync::canonical_request(
+        "POST",
+        "/api/sync/v2",
+        "",
+        1_796_966_561,
+        "abcdefghijklmnop0123456789ABCDEF",
+        b"{\"hello\":\"world\"}",
+    );
+    assert_eq!(
+        sync::sign_canonical("ris_testsecret", &canonical),
+        "250b5dc09f50418f40e4ca98a4d124687bf4bb8b463f61134da0be2c4d94a929"
+    );
+}
+
+#[test]
+fn the_path_is_taken_from_the_url_without_the_host() {
+    // Signed over what the far end's router sees, which has no scheme or host in it.
+    assert_eq!(
+        sync::path_and_query("https://office.example.com/api/sync/v2"),
+        ("/api/sync/v2".to_string(), String::new())
+    );
+    assert_eq!(
+        sync::path_and_query("http://localhost:4000/api/sync/v2/pull"),
+        ("/api/sync/v2/pull".to_string(), String::new())
+    );
+    assert_eq!(
+        sync::path_and_query("https://office.example.com/api/sync/v2?limit=50"),
+        ("/api/sync/v2".to_string(), "limit=50".to_string())
+    );
+    // A bare host has a path of "/", not an empty string: the server's router says "/".
+    assert_eq!(
+        sync::path_and_query("https://office.example.com"),
+        ("/".to_string(), String::new())
+    );
+}
+
+#[test]
+fn a_nonce_is_in_the_shape_the_far_end_will_accept() {
+    // 16 to 64 of [A-Za-z0-9_-], per the server's regex. A nonce outside that is
+    // refused before the signature is even checked.
+    let a = sync::new_nonce();
+    let b = sync::new_nonce();
+    assert_ne!(a, b, "a reused nonce is a refused request");
+    assert!((16..=64).contains(&a.len()), "length {}", a.len());
+    assert!(
+        a.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+        "bad characters in {a}"
+    );
+}
+
+#[test]
+fn a_till_with_no_secret_sends_no_signature_headers() {
+    // A desk the office registered as `legacy` has no secret and signs nothing, which
+    // that end still accepts. Sending empty headers instead would turn a desk that works
+    // into one refused for a bad signature.
+    assert!(sync::signature_headers("", "POST", "https://x.example.com/api/sync/v2", b"{}").is_none());
+    assert!(sync::signature_headers("   ", "POST", "https://x.example.com/api/sync/v2", b"{}").is_none());
+
+    let headers = sync::signature_headers("ris_s", "POST", "https://x.example.com/api/sync/v2", b"{}")
+        .expect("a desk with a secret signs");
+    let names: Vec<&str> = headers.iter().map(|(n, _)| *n).collect();
+    assert_eq!(names, vec!["x-ri-timestamp", "x-ri-nonce", "x-ri-signature"]);
+    assert_eq!(headers[2].1.len(), 64, "lowercase hex SHA-256");
+}

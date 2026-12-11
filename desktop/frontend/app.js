@@ -5843,6 +5843,12 @@
           "and everything waiting goes when it is turned back on there.",
       ]);
     }
+    if (view.last_apply_error) {
+      // Its own row, not folded into "Last problem": a record that did not arrive is a
+      // different kind of trouble from a connection that failed, and needs somebody to
+      // go and look at the record rather than at the network.
+      rows.push(["Record not stored", view.last_apply_error]);
+    }
     if (view.last_collision) {
       // The one sync outcome a person has to settle themselves, so it gets its own row
       // and the full message rather than a count.
@@ -6059,16 +6065,19 @@
     if (!invoke) return bridgeMissing("set_sync_token");
 
     var box = $("sync-token");
+    var secretBox = $("sync-secret");
     var button = $("token-save");
     button.disabled = true;
     setMsg("token-msg", "Saving…", false);
 
-    invoke("set_sync_token", { token: box.value })
+    invoke("set_sync_token", { token: box.value, secret: secretBox.value })
       .then(function (view) {
         button.disabled = false;
-        // Cleared straight away. The value is stored; leaving it on screen only leaves a
-        // credential sitting in a text box for whoever walks past the counter next.
+        // Cleared straight away. The values are stored; leaving them on screen only
+        // leaves credentials sitting in text boxes for whoever walks past the counter
+        // next.
         box.value = "";
+        secretBox.value = "";
         setMsg("token-msg", view.token_set ? "Saved." : "Cleared.", false);
         status(view.token_set ? "Token saved for this till." : "Token cleared.");
         syncState = view;

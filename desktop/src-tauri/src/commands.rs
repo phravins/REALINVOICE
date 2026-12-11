@@ -591,11 +591,28 @@ pub fn sync_now(state: State<'_, AppState>) -> Result<(), String> {
 /// a worker that stayed disabled until the app restarted would be the wrong answer to
 /// exactly the situation this command exists to fix.
 #[tauri::command]
-pub fn set_sync_token(token: String, state: State<'_, AppState>) -> Result<SyncView, String> {
+pub fn set_sync_token(
+    token: String,
+    secret: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<SyncView, String> {
     require_owner(&state)?;
     let token = token.trim().to_string();
 
     state.db().set_setting(sync::TOKEN_KEY, &token).map_err(|e| e.to_string())?;
+
+    // Saved together because they are issued together and rotated together. Left alone
+    // when the box is empty rather than cleared: somebody re-pasting a token should not
+    // silently lose the secret beside it and get a 401 they cannot explain.
+    if let Some(secret) = secret {
+        let secret = secret.trim().to_string();
+        if !secret.is_empty() {
+            state
+                .db()
+                .set_setting(sync::SIGNING_SECRET_KEY, &secret)
+                .map_err(|e| e.to_string())?;
+        }
+    }
 
     if let Some(handle) = state.sync() {
         handle.token_changed(&token);
