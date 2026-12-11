@@ -16,96 +16,84 @@
     <!-- Sets data-theme before first paint; see boot.js. -->
     <script src="boot.js"></script>
 
-    <!--
-      The wordmark, defined once and referenced by <use> wherever it appears, so the title
-      bar and the login screen can never drift apart. Swapping in a real logo means
-      replacing the contents of this one symbol; no layout code needs to change.
-      The mark takes the accent token, the wordmark takes currentColor.
-    -->
-    <svg width="0" height="0" aria-hidden="true" focusable="false" class="svg-defs">
-      <symbol id="ri-logo" viewBox="0 0 168 32">
-        <!--
-          Styled with inline `style` attributes rather than classes: a <use> renders into
-          a shadow tree that outside selectors cannot reach, but custom properties and
-          currentColor inherit into it, so the logo still themes itself.
-        -->
-        <rect x="1.25" y="1.25" width="29.5" height="29.5" rx="8.5"
-              style="fill: color-mix(in oklch, currentColor 12%, transparent);
-                     stroke: currentColor; stroke-width: 1.5; opacity: 0.9" />
-        <path d="M11.4 23.2V8.8h6.9a4.3 4.3 0 0 1 1.2 8.43l3.1 5.97h-3.3l-2.85-5.6H14.3v5.6zm2.9-8.1h3.9a1.75 1.75 0 0 0 0-3.5h-3.9z"
-              style="fill: currentColor" />
-        <text x="42" y="22"
-              style="fill: currentColor; font-family: inherit; font-size: 19px; font-weight: 650; letter-spacing: -0.015em">RealInvoice</text>
-      </symbol>
-    </svg>
-    <!-- The gate. Nothing behind it is rendered, and every command behind it refuses
-         to answer without a session, so hiding the shell is not the only protection. -->
-    <!-- The gate. Nothing behind it is rendered, and every command behind it refuses
-         to answer without a session, so hiding the shell is not the only protection.
-
-         Deliberately unboxed: no panel, no border, no shadow. Just the wordmark, two
-         fields and a button, centred with room to breathe. -->
-    <div class="flex min-h-screen items-center justify-center overflow-y-auto bg-base-200 px-5 py-12"
-         id="login-screen">
-      <form class="flex w-full max-w-80 flex-col gap-4" id="login-form" autocomplete="off">
-        <svg class="mx-auto h-8 w-[168px] text-ink" role="img"
-             aria-label="RealInvoice"><use href="#ri-logo" /></svg>
-        <p class="mb-1 text-center text-xs text-ink-3" id="login-node">Office Console</p>
-
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Username
-          <input id="login-user" type="text" autocomplete="username" autocapitalize="off"
-                 spellcheck="false" required
-                 class="input w-full" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Password
-          <input id="login-pass" type="password" autocomplete="current-password" required
-                 class="input w-full" />
-        </label>
-
-        <button type="submit" id="login-submit"
-                class="btn btn-primary mt-2 btn-block">Sign In</button>
-        <p class="min-h-[18px] text-center text-xs text-ink-2" id="login-msg"
-           aria-live="polite"></p>
-      </form>
+    <!-- The gate, as the web's sign-in page: the brand on the canvas, then one card.
+         Nothing behind it is rendered, and every command refuses to answer without a
+         session, so hiding the shell is not the only protection. -->
+    <div class="flex min-h-svh flex-col bg-canvas" id="login-screen">
+      <header class="flex items-center justify-between gap-4 px-5 py-4 sm:px-8">
+        <span class="flex items-center gap-2">
+          <img src="realinvoice-mark.svg" alt="" class="size-7 shrink-0" />
+          <span class="text-base font-semibold tracking-tight text-ink">RealInvoice</span>
+        </span>
+        <p class="hidden text-xs text-ink-3 sm:block" id="login-node">Office Console</p>
+      </header>
+      <main class="flex flex-1 items-center justify-center px-4 py-10">
+        <div class="card w-full max-w-[24rem] p-6 sm:p-8">
+          <h1 class="text-xl font-semibold leading-snug tracking-tight">
+            Your billing counter.
+            <span class="block text-ink-2">Sign in to RealInvoice.</span>
+          </h1>
+          <form class="mt-7 space-y-4" id="login-form" autocomplete="off">
+            <div class="space-y-1.5">
+              <label class="field-label text-xs font-medium" for="login-user">Username</label>
+              <input id="login-user" type="text" autocomplete="username" autocapitalize="off"
+                     spellcheck="false" required placeholder="Your username" class="input w-full" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="field-label text-xs font-medium" for="login-pass">Password</label>
+              <input id="login-pass" type="password" autocomplete="current-password" required
+                     placeholder="Enter password" class="input w-full" />
+            </div>
+            <button type="submit" id="login-submit"
+                    class="flex h-10 w-full items-center justify-center rounded-[var(--ta-radius-md)] bg-ink text-sm font-medium text-surface transition-colors hover:bg-ink/90 disabled:opacity-60">Continue</button>
+            <p class="min-h-[18px] text-center text-xs text-ink-2" id="login-msg" aria-live="polite"></p>
+          </form>
+          <p class="mt-2 text-center text-[11px] leading-5 text-ink-3">Accounts are made by the owner, under Settings › Users &amp; roles.</p>
+        </div>
+      </main>
     </div>
 
-    <!-- Shown instead of the gate when this installation has no accounts at all. Same
-         unboxed treatment: whoever sees this screen is setting the shop up, and it should
-         feel like the same product, not a technical detour. -->
-    <div class="flex min-h-screen items-center justify-center overflow-y-auto bg-base-200 px-5 py-12"
-         id="setup-screen" hidden>
-      <form class="flex w-full max-w-80 flex-col gap-4" id="setup-form" autocomplete="off">
-        <svg class="mx-auto h-8 w-[168px] text-ink" role="img"
-             aria-label="RealInvoice"><use href="#ri-logo" /></svg>
-        <p class="text-center text-xs text-ink-3">Create your account</p>
-        <p class="mb-1 text-center text-xs leading-normal text-ink-2">This is the
-          first time RealInvoice has run on this computer. The account you create now is
-          the owner — it can bill, and it can add logins for your staff later.</p>
-
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Display Name
-          <input id="setup-name" type="text" autocomplete="name" required
-                 placeholder="e.g. Priya Raman"
-                 class="input w-full" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Username
-          <input id="setup-user" type="text" autocomplete="off" autocapitalize="off"
-                 spellcheck="false" required placeholder="what you will type to sign in"
-                 class="input w-full" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Password
-          <input id="setup-pass" type="password" autocomplete="new-password" required
-                 class="input w-full" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Confirm Password
-          <input id="setup-pass2" type="password" autocomplete="new-password" required
-                 class="input w-full" />
-        </label>
-
-        <button type="submit" id="setup-submit"
-                class="btn btn-primary mt-2 btn-block">Create Account</button>
-        <p class="min-h-[18px] text-center text-xs text-ink-2" id="setup-msg"
-           aria-live="polite"></p>
-      </form>
+    <!-- Shown instead of the gate when this installation has no accounts at all: the
+         same page, asking for the owner's account. -->
+    <div class="flex min-h-svh flex-col bg-canvas" id="setup-screen" hidden>
+      <header class="flex items-center justify-between gap-4 px-5 py-4 sm:px-8">
+        <span class="flex items-center gap-2">
+          <img src="realinvoice-mark.svg" alt="" class="size-7 shrink-0" />
+          <span class="text-base font-semibold tracking-tight text-ink">RealInvoice</span>
+        </span>
+      </header>
+      <main class="flex flex-1 items-center justify-center px-4 py-10">
+        <div class="card w-full max-w-[26rem] p-6 sm:p-8">
+          <h1 class="text-xl font-semibold leading-snug tracking-tight">
+            Set up this till.
+            <span class="block text-ink-2">Create the owner's account.</span>
+          </h1>
+          <p class="mt-3 text-ink-2">This is the first time RealInvoice has run on this computer. The
+            account you create now is the owner: it can bill, and it can add logins for your staff later.</p>
+          <form class="mt-6 space-y-4" id="setup-form" autocomplete="off">
+            <div class="space-y-1.5">
+              <label class="field-label text-xs font-medium" for="setup-name">Name</label>
+              <input id="setup-name" type="text" autocomplete="name" required placeholder="Priya Raman" class="input w-full" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="field-label text-xs font-medium" for="setup-user">Username</label>
+              <input id="setup-user" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+                     required placeholder="What you will type to sign in" class="input w-full" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="field-label text-xs font-medium" for="setup-pass">Password</label>
+              <input id="setup-pass" type="password" autocomplete="new-password" required class="input w-full" />
+            </div>
+            <div class="space-y-1.5">
+              <label class="field-label text-xs font-medium" for="setup-pass2">Confirm password</label>
+              <input id="setup-pass2" type="password" autocomplete="new-password" required class="input w-full" />
+            </div>
+            <button type="submit" id="setup-submit"
+                    class="flex h-10 w-full items-center justify-center rounded-[var(--ta-radius-md)] bg-ink text-sm font-medium text-surface transition-colors hover:bg-ink/90 disabled:opacity-60">Create account</button>
+            <p class="min-h-[18px] text-center text-xs text-ink-2" id="setup-msg" aria-live="polite"></p>
+          </form>
+        </div>
+      </main>
     </div>
 
     <!-- The shared shell: a sidebar on the canvas, a slim topbar carrying the page
@@ -131,6 +119,54 @@
       <!-- Version and sync state. Filled by refreshAbout() from the running build; read
            on the About screen, not shown in the sidebar, where the web has nothing. -->
       <span id="side-app" hidden>RealInvoice</span>
+
+      <!-- In Settings the sidebar becomes the settings menu, as the web's does: a way
+           back, then the sections under the web's three headings. -->
+      <button type="button" class="nav-item mt-2" id="settings-back" title="Back to app" hidden>
+        <span class="nav-icon hero-arrow-left" aria-hidden="true"></span>
+        <span class="truncate">Back to app</span>
+      </button>
+      <nav class="min-h-0 flex-1 overflow-y-auto" id="settings-tabs" aria-label="Settings sections" hidden>
+        <div>
+          <div class="nav-section">Account</div>
+          <button type="button" class="nav-item" data-settings="profile" title="Profile">
+            <span class="nav-icon hero-user-circle" aria-hidden="true"></span><span class="truncate">Profile</span>
+          </button>
+          <button type="button" class="nav-item" data-settings="appearance" title="Appearance">
+            <span class="nav-icon hero-swatch" aria-hidden="true"></span><span class="truncate">Appearance</span>
+          </button>
+        </div>
+        <div>
+          <div class="nav-section">Business</div>
+          <button type="button" class="nav-item" data-settings="numbering" title="Numbering">
+            <span class="nav-icon hero-hashtag" aria-hidden="true"></span><span class="truncate">Numbering</span>
+          </button>
+          <button type="button" class="nav-item" data-settings="pricelists" data-owner-only title="Price lists" hidden>
+            <span class="nav-icon hero-scale" aria-hidden="true"></span><span class="truncate">Price lists</span>
+          </button>
+          <button type="button" class="nav-item" data-settings="discount" data-owner-only title="Discount limit" hidden>
+            <span class="nav-icon hero-receipt-percent" aria-hidden="true"></span><span class="truncate">Discount limit</span>
+          </button>
+          <button type="button" class="nav-item" data-settings="scanner" data-owner-only title="Barcode scanner" hidden>
+            <span class="nav-icon hero-qr-code" aria-hidden="true"></span><span class="truncate">Barcode scanner</span>
+          </button>
+          <button type="button" class="nav-item" data-pane="users" id="nav-users" title="Users &amp; roles" hidden>
+            <span class="nav-icon hero-user-group" aria-hidden="true"></span><span class="truncate">Users &amp; roles</span>
+          </button>
+          <button type="button" class="nav-item" data-settings="demo" data-owner-only title="Demo data" hidden>
+            <span class="nav-icon hero-beaker" aria-hidden="true"></span><span class="truncate">Demo data</span>
+          </button>
+        </div>
+        <div>
+          <div class="nav-section">Sync &amp; help</div>
+          <button type="button" class="nav-item" data-pane="sync" title="Sync">
+            <span class="nav-icon hero-arrow-path" aria-hidden="true"></span><span class="truncate">Sync</span>
+          </button>
+          <button type="button" class="nav-item" data-settings="about" title="About">
+            <span class="nav-icon hero-information-circle" aria-hidden="true"></span><span class="truncate">About</span>
+          </button>
+        </div>
+      </nav>
 
       <nav class="min-h-0 flex-1 overflow-y-auto" id="tabs" role="tablist"
            aria-label="Main navigation">
@@ -185,16 +221,6 @@
 
         <div>
           <div class="nav-section">Admin</div>
-          <button class="nav-item" role="tab" data-pane="sync" aria-selected="false"
-                  title="Sync">
-            <span class="nav-icon hero-arrow-path" aria-hidden="true"></span>
-            <span class="truncate">Sync</span>
-          </button>
-          <button class="nav-item" role="tab" data-pane="users" aria-selected="false"
-                  id="nav-users" title="Users" hidden>
-            <span class="nav-icon hero-user-group" aria-hidden="true"></span>
-            <span class="truncate">Users</span>
-          </button>
           <button class="nav-item" role="tab" data-pane="settings" aria-selected="false"
                   title="Settings">
             <span class="nav-icon hero-cog-6-tooth" aria-hidden="true"></span>
@@ -254,6 +280,12 @@
           <button class="btn btn-primary btn-sm" id="quote-new" type="button"
                   data-page="quotations" hidden>
             <span class="hero-plus size-4" aria-hidden="true"></span> New quotation
+          </button>
+          <label class="check-label mr-2" id="auto-sync-label" data-page="sync" hidden>
+            <input id="auto-sync" type="checkbox" class="checkbox" checked /> Sync automatically
+          </label>
+          <button class="btn btn-primary btn-sm" id="sync-now" type="button" data-page="sync" hidden>
+            <span class="hero-arrow-path size-4" aria-hidden="true"></span> Sync now
           </button>
           <button class="btn btn-ghost btn-sm" id="d-back" type="button"
                   data-page="history" data-view="invoice" hidden>
@@ -1098,40 +1130,23 @@
         </div>
       </section>
 
+      <!-- Sync, a settings section as the web's Billing desks is: this till's state, then
+           the four things that settle how it reaches the back office. "Sync now" and the
+           automatic switch are the page's actions, in the topbar. -->
       <section class="pane" id="pane-sync" role="tabpanel">
-        <div class="flex flex-col gap-6">
-          <header class="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p class="mt-0.5 max-w-prose text-ink-2">This till bills on
-                its own and sends copies to the back office in the background. Billing
-                never waits for it, so nothing here can stop you raising an invoice.</p>
+        <div class="max-w-4xl min-w-0 space-y-10">
+          <section>
+            <div class="mb-3">
+              <h2 class="section-title mb-0">Status</h2>
+              <p class="mt-0.5 text-ink-2">This till bills on its own and sends copies to the back office in the background. Billing never waits for it, so nothing here can stop you raising an invoice.</p>
             </div>
-            <div class="flex shrink-0 items-center gap-3">
-              <!-- Beside the manual button, because the two are one decision: either the
-                   till keeps itself up to date, or somebody does it by hand. -->
-              <label class="flex h-9 cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 text-sm text-ink-2"
-                     id="auto-sync-label">
-                <input id="auto-sync" type="checkbox" class="accent-brand" checked />
-                Sync automatically
-              </label>
-              <button id="sync-now" type="button" class="btn btn-primary">
-                <span class="hero-arrow-path size-4" aria-hidden="true"></span> Sync Now
-              </button>
+            <dl class="fields tnum sm:grid-cols-[12rem_minmax(0,1fr)]" id="sync-rows"></dl>
+          </section>
+          <section>
+            <div class="mb-3">
+              <h2 class="section-title mb-0">This till's name</h2>
+              <p class="mt-0.5 text-ink-2">Every record this till writes is stamped with this name, and it is how the back office tells one till from another. Rename it to something the shop recognises if you like, but no two tills may share a name: when two of them edit the same customer at once, the name decides whose edit wins.</p>
             </div>
-          </header>
-
-          <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="sync-rows"></dl>
-
-          <!-- Both of these settle WHICH TILL THIS IS, and both have to be right before
-               a second till starts billing — not after. -->
-          <div class="flex flex-col gap-2">
-            <h2 class="section-title mb-0">This till's name</h2>
-            <p class="max-w-prose text-ink-2">Every record this till writes
-              is stamped with this name, and it is how the back office tells one till from
-              another. It is generated when the app first runs; rename it to something
-              the shop recognises if you like, but no two tills may share a name — when
-              two of them edit the same customer at the same moment, the name is what
-              decides whose edit wins.</p>
             <form class="flex flex-wrap items-end gap-3" id="node-form" autocomplete="off">
               <label class="flex w-56 flex-col gap-1 text-xs text-ink-2">Name
                 <input id="node-id" type="text" spellcheck="false" autocapitalize="characters"
@@ -1141,37 +1156,12 @@
               <button type="submit" id="node-save" class="btn">Save name</button>
               <span class="text-xs text-ink-2" id="node-msg" aria-live="polite"></span>
             </form>
-          </div>
-
-          <div class="flex flex-col gap-2">
-            <h2 class="section-title mb-0">This till's invoice series</h2>
-            <p class="max-w-prose text-ink-2">Every till counts its own
-              invoices, so two tills billing without their own series would both reach
-              <span class="font-mono" id="series-clash-example">RI-2026-0001</span> and
-              their bills would clash. Give each one a short tag — <span
-              class="font-mono">A</span>, <span class="font-mono">B</span>, or the shop's
-              initials — and leave the first till blank to keep the numbers it already
-              has. GST allows a separate series per till.</p>
-            <form class="flex flex-wrap items-end gap-3" id="series-form" autocomplete="off">
-              <label class="flex w-40 flex-col gap-1 text-xs text-ink-2">Series tag
-                <input id="series-tag" type="text" spellcheck="false" autocapitalize="characters"
-                       maxlength="3" placeholder="none"
-                       class="input w-full uppercase" />
-              </label>
-              <div class="flex flex-col gap-1 text-xs font-medium text-ink-2">Next invoice
-                <span class="flex h-9 items-center font-mono text-sm text-ink"
-                      id="series-sample">—</span>
-              </div>
-              <button type="submit" id="series-save" class="btn">Save series</button>
-              <span class="text-xs text-ink-2" id="series-msg" aria-live="polite"></span>
-            </form>
-          </div>
-
-          <div class="flex flex-col gap-2">
-            <h2 class="section-title mb-0">Back office address</h2>
-            <p class="max-w-prose text-ink-2">Where copies are sent.
-              Leave it empty until you have one — the till keeps every invoice safely
-              queued either way, and sends the backlog once an address is set.</p>
+          </section>
+          <section>
+            <div class="mb-3">
+              <h2 class="section-title mb-0">Back office address</h2>
+              <p class="mt-0.5 text-ink-2">Where copies are sent. Leave it empty until you have one: the till keeps every invoice queued either way, and sends the backlog once an address is set.</p>
+            </div>
             <form class="flex flex-wrap items-end gap-3" id="endpoint-form" autocomplete="off">
               <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-ink-2">Address
                 <input id="sync-endpoint" type="url" spellcheck="false"
@@ -1181,19 +1171,14 @@
               <button type="submit" id="endpoint-save" class="btn">Save address</button>
               <span class="text-xs text-ink-2" id="endpoint-msg" aria-live="polite"></span>
             </form>
-          </div>
-
-          <div class="flex flex-col gap-2">
-            <h2 class="section-title mb-0">This till's token</h2>
-            <p class="max-w-prose text-ink-2">Register this till in the
-              back office and paste the token it gives you. It is stored on this computer
-              only, and is never shown again once saved — if you lose it, issue a new one.</p>
-
-            <!-- Raised to the top of the section when the back office refuses the token,
-                 because that is the one case where somebody has to act. -->
-            <p class="hidden max-w-prose rounded-field border border-error/30 bg-error/10 px-3 py-2 text-sm text-error"
-               id="token-alert"></p>
-
+          </section>
+          <section>
+            <div class="mb-3">
+              <h2 class="section-title mb-0">This till's token</h2>
+              <p class="mt-0.5 text-ink-2">Register this till in the back office and paste the token it gives you. It is stored on this computer only and never shown again once saved; if you lose it, issue a new one.</p>
+            </div>
+            <!-- Raised when the back office refuses the token: the one case where somebody has to act. -->
+            <p class="callout callout-error mb-4 hidden" id="token-alert"></p>
             <form class="flex flex-wrap items-end gap-3" id="token-form" autocomplete="off">
               <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-ink-2">Token
                 <input id="sync-token" type="password" spellcheck="false"
@@ -1203,15 +1188,12 @@
               <button type="submit" id="token-save" class="btn">Save token</button>
               <span class="text-xs text-ink-2" id="token-msg" aria-live="polite"></span>
             </form>
-          </div>
-
-          <div class="flex flex-col gap-2">
-            <h2 class="section-title mb-0">Signing secret</h2>
-            <p class="max-w-prose text-ink-2">The back office issues a
-              signing secret with the token. Saved here, it signs everything this till
-              sends, so the token alone is not enough to send in this till's name. Like the
-              token, it stays on this computer and is never shown again.</p>
-
+          </section>
+          <section>
+            <div class="mb-3">
+              <h2 class="section-title mb-0">Signing secret</h2>
+              <p class="mt-0.5 text-ink-2">The back office issues a signing secret with the token. Saved here, it signs everything this till sends, so the token alone is not enough to send in this till's name. Like the token, it stays on this computer and is never shown again.</p>
+            </div>
             <form class="flex flex-wrap items-end gap-3" id="signing-form" autocomplete="off">
               <label class="flex min-w-64 flex-1 flex-col gap-1 text-xs text-ink-2">Signing secret
                 <input id="sync-signing-secret" type="password" spellcheck="false"
@@ -1221,88 +1203,84 @@
               <button type="submit" id="signing-save" class="btn">Save secret</button>
               <span class="text-xs text-ink-2" id="signing-msg" aria-live="polite"></span>
             </form>
-          </div>
+          </section>
         </div>
       </section>
 
+      <!-- Settings, as the web's: one section at a time, chosen from the settings menu
+           the sidebar turns into. Sync and Users & roles are panes of their own, opened
+           from the same menu. -->
       <section class="pane" id="pane-settings" role="tabpanel">
-        <div class="flex flex-col">
-          <header class="pb-2">
-          </header>
+        <div class="max-w-4xl min-w-0">
+          <div data-settings-page="profile" hidden>
+            <section>
+              <div class="card overflow-hidden">
+                <div class="h-24 bg-brand-soft" aria-hidden="true"></div>
+                <div class="flex flex-col gap-4 px-5 pb-5 sm:flex-row sm:items-end">
+                  <span class="-mt-8 inline-flex size-16 shrink-0 items-center justify-center rounded-full text-base font-semibold tracking-wide text-white ring-4 ring-surface"
+                        id="profile-avatar">?</span>
+                  <div class="min-w-0 flex-1">
+                    <p class="truncate text-base font-semibold" id="profile-name"></p>
+                    <p class="truncate text-ink-2" id="profile-sub"></p>
+                  </div>
+                </div>
+              </div>
+              <dl class="fields mt-8 tnum sm:grid-cols-[12rem_minmax(0,1fr)]" id="about-rows"></dl>
+              <p class="mt-6 text-xs text-ink-3" id="profile-note">Accounts are added and managed under Users &amp; roles.</p>
+              <p class="hidden" data-section-summary="settings-account"></p>
+            </section>
+          </div>
 
-          <!-- Six blocks, each folded away until it is wanted. This page was three screens
-               of scrolling to reach the last of them; it is now six lines and a chevron,
-               and each head says enough that opening one is a decision rather than a
-               search. -->
-          <section class="section section-first">
-            <button type="button" class="section-head" data-section-toggle="settings-account"
-                    aria-expanded="true">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
-              <span class="section-title">Account Information</span>
-              <span class="section-summary" data-section-summary="settings-account"></span>
-            </button>
-            <div class="section-body">
-              <!-- No Edit action here: nothing on this page is editable yet, and a button
-                   that does nothing is worse than no button. Accounts are managed under
-                   Users. -->
-              <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="about-rows"></dl>
-            </div>
-          </section>
+          <div data-settings-page="appearance" hidden>
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Theme</h2>
+                <p class="mt-0.5 text-ink-2">Saved on this till, for everyone who signs in on it.</p>
+              </div>
+              <div class="seg" id="theme-choice" role="radiogroup" aria-label="Theme">
+                <button type="button" class="seg-item" data-theme-choice="light">
+                  <span class="hero-sun size-4" aria-hidden="true"></span> Light</button>
+                <button type="button" class="seg-item" data-theme-choice="dark">
+                  <span class="hero-moon size-4" aria-hidden="true"></span> Dark</button>
+              </div>
+            </section>
+          </div>
 
-          <section class="section">
-            <button type="button" class="section-head" data-section-toggle="settings-about"
-                    aria-expanded="false">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
-              <span class="section-title">About</span>
-              <span class="section-summary" data-section-summary="settings-about"></span>
-            </button>
-            <div class="section-body is-shut" inert aria-hidden="true">
-              <dl class="grid grid-cols-[minmax(140px,220px)_1fr]" id="about-app-rows"></dl>
-            </div>
-          </section>
+          <div data-settings-page="numbering" hidden>
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">This till's invoice series</h2>
+                <p class="mt-0.5 text-ink-2">Every till counts its own invoices, so two tills billing
+                  without their own series would both reach
+                  <span class="font-medium" id="series-clash-example">RI-2026-0001</span> and their bills
+                  would clash. Give each one a short tag — <span class="font-medium">A</span>,
+                  <span class="font-medium">B</span>, or the shop's initials — and leave the first till
+                  blank to keep the numbers it already has. GST allows a separate series per till.</p>
+              </div>
+              <form class="flex flex-wrap items-end gap-4" id="series-form" autocomplete="off">
+                <div class="field mb-0 w-40">
+                  <label for="series-tag" class="field-label">Series tag</label>
+                  <input id="series-tag" type="text" spellcheck="false" autocapitalize="characters"
+                         maxlength="3" placeholder="None" class="input w-full uppercase" />
+                </div>
+                <div class="field mb-0">
+                  <span class="field-label">Next invoice</span>
+                  <span class="flex h-8 items-center font-medium text-ink" id="series-sample">—</span>
+                </div>
+                <button type="submit" id="series-save" class="btn">Save series</button>
+                <span class="text-xs text-ink-2" id="series-msg" aria-live="polite"></span>
+              </form>
+            </section>
+          </div>
 
-          <!-- Owner-only. Different shops draw this line in different places, so it is a
-               setting rather than a number in the source. -->
-          <section class="section" id="discount-limit-section" hidden>
-            <button type="button" class="section-head" data-section-toggle="settings-discount"
-                    aria-expanded="false">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
-              <span class="section-title">Discount Limit</span>
-              <span class="section-summary" data-section-summary="settings-discount"></span>
-            </button>
-            <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="mt-0.5 max-w-prose text-ink-2">How much of a bill a
-                cashier may discount on their own, counting line and invoice discounts
-                together. Anything above this needs an owner's username and password
-                before the invoice will save. Owners are never asked.</p>
-            <div class="flex flex-wrap items-end gap-2">
-              <label class="flex w-40 flex-col gap-1 text-xs text-ink-2">
-                Threshold (%)
-                <input id="dl-value" type="number" min="0" max="100" step="0.5"
-                       class="input w-full text-right tnum" />
-              </label>
-              <button id="dl-save" type="button" class="btn btn-primary">Save limit</button>
-              <span class="text-xs text-ink-2" id="dl-msg" aria-live="polite"></span>
-            </div>
-            </div>
-          </section>
-
-          <!-- Owner-only. What a customer pays is a commercial decision, so the lists
-               themselves are managed here rather than at the counter. -->
-          <section class="section" id="price-lists-section" hidden>
-            <button type="button" class="section-head" data-section-toggle="settings-pricelists"
-                    aria-expanded="false">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
-              <span class="section-title">Price Lists</span>
-              <span class="section-summary" data-section-summary="settings-pricelists"></span>
-            </button>
-            <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="mt-0.5 max-w-prose text-ink-2">A customer is billed
-                from the list they are assigned to, or from the default if they have none.
-                An item with no rate on a list is billed at its base rate, so a list only
-                has to price what it actually changes.</p>
-
-            <div class="overflow-x-auto">
+          <div data-settings-page="pricelists" id="price-lists-section" hidden>
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Price lists</h2>
+                <p class="mt-0.5 text-ink-2">A customer is billed from the list they are assigned to, or from the default if they have none. An item with no rate on a list is billed at its base rate, so a list only has to price what it actually changes.</p>
+                <p class="mt-1 text-xs text-ink-3" data-section-summary="settings-pricelists"></p>
+              </div>
+            <div class="card overflow-hidden"><div class="dt-wrap">
               <table class="dt">
                 <thead>
                   <tr>
@@ -1313,51 +1291,62 @@
                 </thead>
                 <tbody id="pl-rows"></tbody>
               </table>
-            </div>
+            </div></div>
 
+            <div class="mt-4">
             <div class="flex flex-wrap items-end gap-2">
               <label class="flex min-w-56 flex-1 flex-col gap-1 text-xs font-medium text-ink-2">
                 New price list
                 <input id="pl-name" type="text" autocomplete="off" placeholder="e.g. Wholesale"
                        class="input w-full" />
               </label>
-              <button id="pl-add" type="button" class="btn btn-primary">
+              <button id="pl-add" type="button" class="btn">
                 <span class="hero-plus size-4" aria-hidden="true"></span> Add list
               </button>
               <span class="text-xs text-ink-2" id="pl-msg" aria-live="polite"></span>
             </div>
             </div>
-          </section>
+            </section>
+          </div>
+          <div data-settings-page="discount" id="discount-limit-section" hidden>
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Discount limit</h2>
+                <p class="mt-0.5 text-ink-2">How much of a bill a cashier may discount on their own, counting line and invoice discounts together. Anything above this needs an owner's username and password before the invoice will save. Owners are never asked.</p>
+                <p class="mt-1 text-xs text-ink-3" data-section-summary="settings-discount"></p>
+              </div>
+            <div class="flex flex-wrap items-end gap-2">
+              <label class="flex w-40 flex-col gap-1 text-xs text-ink-2">
+                Threshold (%)
+                <input id="dl-value" type="number" min="0" max="100" step="0.5"
+                       class="input w-full text-right tnum" />
+              </label>
+              <button id="dl-save" type="button" class="btn">Save limit</button>
+              <span class="text-xs text-ink-2" id="dl-msg" aria-live="polite"></span>
+            </div>
 
-          <!-- Owner-only. Scanner models type at different speeds, so where the line
-               between "scanned" and "typed" falls is a setting rather than a constant. -->
-          <section class="section" id="scanner-section" hidden>
-            <button type="button" class="section-head" data-section-toggle="settings-scanner"
-                    aria-expanded="false">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
-              <span class="section-title">Barcode Scanner</span>
-              <span class="section-summary" data-section-summary="settings-scanner"></span>
-            </button>
-            <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="mt-0.5 max-w-prose text-ink-2">A barcode scanner
-                types like a keyboard, only far faster. The console calls a burst of
-                keystrokes a scan when they arrive closer together than this, on average,
-                and end with Enter. Lower it if ordinary typing is being mistaken for a
-                scan; raise it if a slow scanner is not being recognised.</p>
+            </section>
+          </div>
+          <div data-settings-page="scanner" id="scanner-section" hidden>
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Barcode scanner</h2>
+                <p class="mt-0.5 text-ink-2">A barcode scanner types like a keyboard, only far faster. The till calls a burst of keystrokes a scan when they arrive closer together than this, on average, and end with Enter. Lower it if ordinary typing is mistaken for a scan; raise it if a slow scanner is not recognised.</p>
+                <p class="mt-1 text-xs text-ink-3" data-section-summary="settings-scanner"></p>
+              </div>
             <div class="flex flex-wrap items-end gap-2">
               <label class="flex w-48 flex-col gap-1 text-xs font-medium text-ink-2">
                 Keystroke gap (ms)
                 <input id="sc-value" type="number" min="5" max="500" step="5"
                        class="input w-full text-right tnum" />
               </label>
-              <button id="sc-save" type="button" class="btn btn-primary">Save threshold</button>
+              <button id="sc-save" type="button" class="btn">Save threshold</button>
               <span class="text-xs text-ink-2" id="sc-msg" aria-live="polite"></span>
             </div>
 
-            <!-- Nothing here touches the catalogue or a bill. It reports what the
-                 detector made of the keystrokes, so a shop can check its own scanner
-                 before trusting it at the counter. -->
-            <div class="flex flex-col gap-2 rounded-field border border-line bg-base-200/60 p-3">
+            <!-- Nothing here touches the catalogue or a bill: it reports what the
+                 detector made of the keystrokes, so a shop can check its scanner. -->
+            <div class="card mt-6 flex flex-col gap-2 p-4">
               <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">
                 Scan a barcode here to test detection
                 <input id="sc-test" type="text" autocomplete="off" spellcheck="false"
@@ -1367,32 +1356,34 @@
               <p class="text-sm text-ink-2" id="sc-test-result" aria-live="polite">
                 Nothing scanned yet.</p>
             </div>
-            </div>
-          </section>
 
-          <!-- Owner-only, and hidden outright for a cashier. The command behind it
-               refuses anyone else regardless. -->
-          <section class="section" id="demo-data" hidden>
-            <button type="button" class="section-head" data-section-toggle="settings-demo"
-                    aria-expanded="false">
-              <span class="hero-chevron-down section-chevron size-4" aria-hidden="true"></span>
-              <span class="section-title">Demo Data</span>
-              <span class="section-summary" data-section-summary="settings-demo">Sample customers and stock</span>
-            </button>
-            <div class="section-body is-shut" inert aria-hidden="true">
-              <p class="mt-0.5 max-w-prose text-ink-2">This console shipped
-                with sample customers and stock so it could be tried out before real
-                billing began. Clearing them removes only the seeded rows nothing has been
-                billed against — invoices, credit notes, and anything they reference stay
-                exactly as they are.</p>
+            </section>
+          </div>
+          <div data-settings-page="demo" id="demo-data" hidden>
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Demo data</h2>
+                <p class="mt-0.5 text-ink-2">This till shipped with sample customers and stock so it could be tried out before real billing began. Clearing them removes only the seeded rows nothing has been billed against — invoices, credit notes and anything they reference stay exactly as they are.</p>
+              </div>
             <div class="flex flex-wrap items-center gap-3">
               <button id="demo-clear" type="button" class="btn btn-danger">
                 <span class="hero-trash size-4" aria-hidden="true"></span> Clear Demo Data
               </button>
               <span class="text-xs text-ink-2" id="demo-msg" aria-live="polite"></span>
             </div>
-            </div>
-          </section>
+
+            </section>
+          </div>
+          <div data-settings-page="about" hidden>
+            <section>
+              <div class="mb-3">
+                <h2 class="section-title mb-0">About this till</h2>
+                <p class="mt-0.5 text-ink-2">Read from the running build.</p>
+                <p class="hidden" data-section-summary="settings-about"></p>
+              </div>
+              <dl class="fields tnum sm:grid-cols-[12rem_minmax(0,1fr)]" id="about-app-rows"></dl>
+            </section>
+          </div>
         </div>
       </section>
 
@@ -1557,23 +1548,44 @@
       <!-- Owner-only. Lists who can sign in on this machine and adds more. There is no
            edit or delete: changing somebody's password or removing their access is a
            thing to get right, not to bolt on. -->
+      <!-- Users & roles, as the web's: the people, then the way to add one. -->
       <section class="pane" id="pane-users" role="tabpanel">
-        <div class="flex flex-col gap-4">
-          <header class="flex flex-wrap items-start justify-between gap-4">
-            <div>
-              <p class="mt-0.5 max-w-prose text-ink-2">Everyone who can
-                sign in on this computer. Owners can bill and manage these accounts;
-                cashiers can only bill.</p>
+        <div class="max-w-4xl min-w-0 space-y-10">
+          <section>
+            <div class="mb-3 flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 class="section-title mb-0">People</h2>
+                <p class="mt-0.5 text-ink-2">Who can sign in on this till. Owners can bill and manage these accounts; cashiers can only bill.</p>
+              </div>
+              <button id="user-add-toggle" type="button" class="btn btn-sm">
+                <span class="hero-plus size-4" aria-hidden="true"></span> Add person
+              </button>
             </div>
-            <button id="user-add-toggle" type="button" class="btn btn-primary">
-              <span class="hero-plus size-4" aria-hidden="true"></span> Add User
-            </button>
-          </header>
+            <div class="card overflow-hidden">
+              <div class="dt-wrap">
+                <table class="dt">
+                  <thead>
+                    <tr>
+                      <th class="sno-col cell-id"><span class="th">S.No</span></th>
+                      <th><span class="th">Person</span></th>
+                      <th><span class="th">Username</span></th>
+                      <th><span class="th">Role</span></th>
+                      <th><span class="th">Added</span></th>
+                    </tr>
+                  </thead>
+                  <tbody id="user-list"></tbody>
+                </table>
+              </div>
+            </div>
+          </section>
 
-          <form class="flex flex-col gap-4 border-b border-line pb-6" id="user-form"
-                autocomplete="off" hidden>
-            <div class="grid grid-cols-[repeat(auto-fit,minmax(200px,1fr))] gap-4">
-              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Display Name
+          <form id="user-form" autocomplete="off" hidden>
+            <div class="mb-3">
+              <h2 class="section-title mb-0">Add a person</h2>
+              <p class="mt-0.5 text-ink-2">They sign in on this till with this username and password.</p>
+            </div>
+            <div class="grid gap-4 sm:grid-cols-2">
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Name
                 <input id="user-name" type="text" required placeholder="e.g. Anand Kumar"
                        class="input w-full mt-auto" />
               </label>
@@ -1592,31 +1604,21 @@
                 <input id="user-pass" type="password" autocomplete="new-password" required
                        class="input w-full mt-auto" />
               </label>
-              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Confirm Password
+              <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Confirm password
                 <input id="user-pass2" type="password" autocomplete="new-password" required
                        class="input w-full mt-auto" />
               </label>
             </div>
-            <div class="flex flex-wrap items-center gap-3">
-              <button type="submit" id="user-save" class="btn btn-primary">Create User</button>
-              <button type="button" id="user-cancel" class="btn">Cancel</button>
+            <ul class="mb-4 mt-4 space-y-1 text-xs text-ink-2">
+              <li><span class="font-medium text-ink">Owner</span> — Everything, including settings, users, price lists and stock corrections.</li>
+              <li><span class="font-medium text-ink">Cashier</span> — Bills, quotations, customers and payments.</li>
+            </ul>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="submit" id="user-save" class="btn btn-primary">Add person</button>
+              <button type="button" id="user-cancel" class="btn btn-ghost">Cancel</button>
               <span class="text-xs text-ink-2" id="user-msg" aria-live="polite"></span>
             </div>
           </form>
-
-          <div class="flex flex-1 flex-col overflow-x-auto">
-            <table class="dt">
-              <thead>
-                <tr>
-                  <th><span class="th"><span class="hero-identification" aria-hidden="true"></span>Display Name</span></th>
-                  <th class="w-48"><span class="th"><span class="hero-user-circle" aria-hidden="true"></span>Username</span></th>
-                  <th class="w-32"><span class="th"><span class="hero-user-group" aria-hidden="true"></span>Role</span></th>
-                  <th class="w-36"><span class="th"><span class="hero-calendar-days" aria-hidden="true"></span>Created</span></th>
-                </tr>
-              </thead>
-              <tbody id="user-list"></tbody>
-            </table>
-          </div>
         </div>
       </section>
     </main>
@@ -1624,28 +1626,30 @@
     <!-- Asked for when a cashier discounts past the shop's limit. Credentials rather
          than a flag: the check that matters runs in Rust on the way to the save, and this
          is only how the password gets there. -->
-    <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-300/70 p-4"
-         id="approval-overlay" hidden role="dialog" aria-modal="true"
+    <div class="modal is-dialog" id="approval-overlay" hidden role="dialog" aria-modal="true"
          aria-labelledby="approval-title">
-      <form class="flex w-full max-w-sm flex-col gap-4 rounded-box border border-line bg-surface p-5 shadow-sm"
-            id="approval-form" autocomplete="off">
-        <div>
-          <h2 class="section-title mb-0" id="approval-title">Owner approval</h2>
-          <p class="mt-1 text-sm text-ink-2" id="approval-why"></p>
+      <div class="modal-backdrop"></div>
+      <form class="modal-panel" id="approval-form" autocomplete="off">
+        <div class="modal-head">
+          <span class="hero-shield-check size-4 text-ink-3" aria-hidden="true"></span>
+          <h3 id="approval-title">Owner approval</h3>
         </div>
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Owner username
-          <input id="ap-user" type="text" autocapitalize="off" spellcheck="false" required
-                 class="input w-full mt-auto" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Owner password
-          <input id="ap-pass" type="password" autocomplete="off" required
-                 class="input w-full mt-auto" />
-        </label>
-        <div class="flex flex-wrap items-center gap-3">
-          <button type="submit" id="ap-ok" class="btn btn-primary">Approve &amp; save</button>
-          <button type="button" id="ap-cancel" class="btn">Cancel</button>
+        <div class="modal-body">
+          <p class="text-ink-2" id="approval-why"></p>
+          <div class="field mt-4">
+            <label for="ap-user" class="field-label">Owner username</label>
+            <input id="ap-user" type="text" autocapitalize="off" spellcheck="false" required class="input w-full" />
+          </div>
+          <div class="field">
+            <label for="ap-pass" class="field-label">Owner password</label>
+            <input id="ap-pass" type="password" autocomplete="off" required class="input w-full" />
+          </div>
+          <p class="min-h-[18px] text-xs text-ink-2" id="ap-msg" aria-live="polite"></p>
+          <div class="form-actions">
+            <button type="button" id="ap-cancel" class="btn btn-ghost btn-sm">Cancel</button>
+            <button type="submit" id="ap-ok" class="btn btn-primary btn-sm">Approve &amp; save</button>
+          </div>
         </div>
-        <p class="min-h-[18px] text-xs text-ink-2" id="ap-msg" aria-live="polite"></p>
       </form>
     </div>
 
@@ -1654,30 +1658,31 @@
          arithmetic that has no reason to be right. The reason is required here and again
          in Rust, because this is the only path in the product that sets a stock figure by
          hand and an unexplained correction is indistinguishable from a mistake. -->
-    <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-300/70 p-4"
-         id="adjust-overlay" hidden role="dialog" aria-modal="true"
+    <div class="modal is-dialog" id="adjust-overlay" hidden role="dialog" aria-modal="true"
          aria-labelledby="adjust-title">
-      <form class="flex w-full max-w-sm flex-col gap-4 rounded-box border border-line bg-surface p-5 shadow-sm"
-            id="adjust-form" autocomplete="off">
-        <div>
-          <h2 class="section-title mb-0" id="adjust-title">Stock adjustment</h2>
-          <p class="mt-1 text-sm text-ink-2" id="adjust-what"></p>
+      <div class="modal-backdrop"></div>
+      <form class="modal-panel" id="adjust-form" autocomplete="off">
+        <div class="modal-head">
+          <span class="hero-adjustments-horizontal size-4 text-ink-3" aria-hidden="true"></span>
+          <h3 id="adjust-title">Stock adjustment</h3>
         </div>
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Counted quantity
-          <input id="adj-qty" type="number" step="0.001" min="0" required
-                 class="input w-full mt-auto text-right tnum" />
-        </label>
-        <label class="flex flex-col gap-1 text-xs font-medium text-ink-2">Reason
-          <input id="adj-reason" type="text" required
-                 placeholder="e.g. Three bags split in the rain"
-                 class="input w-full mt-auto" />
-        </label>
-        <p class="text-xs text-ink-3" id="adj-delta" aria-live="polite"></p>
-        <div class="flex flex-wrap items-center gap-3">
-          <button type="submit" id="adj-ok" class="btn btn-primary">Save correction</button>
-          <button type="button" id="adj-cancel" class="btn">Cancel</button>
+        <div class="modal-body">
+          <p class="text-ink-2" id="adjust-what"></p>
+          <div class="field mt-4">
+            <label for="adj-qty" class="field-label">Counted quantity</label>
+            <input id="adj-qty" type="number" step="0.001" min="0" required class="input w-full text-right tnum" />
+          </div>
+          <div class="field">
+            <label for="adj-reason" class="field-label">Reason</label>
+            <input id="adj-reason" type="text" required placeholder="Three bags split in the rain" class="input w-full" />
+          </div>
+          <p class="text-xs text-ink-3" id="adj-delta" aria-live="polite"></p>
+          <p class="min-h-[18px] text-xs text-ink-2" id="adj-msg" aria-live="polite"></p>
+          <div class="form-actions">
+            <button type="button" id="adj-cancel" class="btn btn-ghost btn-sm">Cancel</button>
+            <button type="submit" id="adj-ok" class="btn btn-primary btn-sm">Save correction</button>
+          </div>
         </div>
-        <p class="min-h-[18px] text-xs text-ink-2" id="adj-msg" aria-live="polite"></p>
       </form>
     </div>
 
@@ -1685,30 +1690,27 @@
          one — honouring a stale figure and charging today's are both defensible, and both
          are the shop's call — so nothing is preselected and nothing is defaulted. Core
          refuses a conversion that leaves any of these unanswered. -->
-    <div class="fixed inset-0 z-50 flex items-center justify-center bg-base-300/70 p-4"
-         id="drift-overlay" hidden role="dialog" aria-modal="true" aria-labelledby="drift-title">
-      <div class="flex w-full max-w-2xl flex-col gap-4 rounded-box border border-line bg-surface p-5 shadow-sm">
-        <div>
-          <h2 class="section-title mb-0" id="drift-title">Convert to invoice</h2>
-          <p class="mt-1 text-sm text-ink-2" id="drift-what"></p>
+    <div class="modal is-dialog is-wide" id="drift-overlay" hidden role="dialog" aria-modal="true"
+         aria-labelledby="drift-title">
+      <div class="modal-backdrop"></div>
+      <div class="modal-panel">
+        <div class="modal-head">
+          <span class="hero-document-duplicate size-4 text-ink-3" aria-hidden="true"></span>
+          <h3 id="drift-title">Convert to invoice</h3>
         </div>
-
-        <!-- Asked here rather than on the quotation screen, because this is the moment a
-             payment decision exists: a quote is not paid by anything. -->
-        <div class="flex flex-wrap items-center gap-2" id="conv-pay" role="radiogroup"
-             aria-label="Payment type">
-          <span class="mr-1 text-sm text-ink-2">Payment</span>
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-            <input type="radio" name="conv-payment" value="upi" class="accent-brand" /><span>UPI</span></label>
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-            <input type="radio" name="conv-payment" value="cash" checked class="accent-brand" /><span>Cash</span></label>
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-            <input type="radio" name="conv-payment" value="card" class="accent-brand" /><span>Card</span></label>
-          <label class="inline-flex cursor-pointer items-center gap-2 rounded-field border border-line bg-surface px-3 py-1.5 text-sm has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">
-            <input type="radio" name="conv-payment" value="credit" class="accent-brand" /><span>Credit / On Account</span></label>
-        </div>
-
-        <div class="max-h-80 overflow-y-auto" id="drift-table" hidden>
+        <div class="modal-body space-y-4">
+          <p class="text-ink-2" id="drift-what"></p>
+          <!-- Asked here, because this is the moment a payment decision exists. -->
+          <div class="space-y-1.5">
+            <span class="field-label" id="conv-pay-label">Payment type</span>
+            <div class="seg" id="conv-pay" role="radiogroup" aria-labelledby="conv-pay-label">
+              <label class="seg-item"><input type="radio" name="conv-payment" value="cash" checked class="sr-only" />Cash</label>
+              <label class="seg-item"><input type="radio" name="conv-payment" value="upi" class="sr-only" />UPI</label>
+              <label class="seg-item"><input type="radio" name="conv-payment" value="card" class="sr-only" />Card</label>
+              <label class="seg-item"><input type="radio" name="conv-payment" value="credit" class="sr-only" />Credit</label>
+            </div>
+          </div>
+        <div class="dt-wrap max-h-80 overflow-y-auto rounded-[var(--ta-radius-md)] border border-line" id="drift-table" hidden>
           <table class="dt">
             <thead>
               <tr>
@@ -1721,18 +1723,18 @@
             <tbody id="drift-body"></tbody>
           </table>
         </div>
-        <div class="flex flex-wrap items-center gap-3">
-          <button type="button" id="drift-ok" class="btn btn-primary">Convert</button>
-          <button type="button" id="drift-cancel" class="btn">Cancel</button>
-          <span class="text-xs text-ink-2" id="drift-msg" aria-live="polite"></span>
+          <p class="text-xs text-ink-2" id="drift-msg" aria-live="polite"></p>
+          <div class="form-actions">
+            <button type="button" id="drift-cancel" class="btn btn-ghost btn-sm">Cancel</button>
+            <button type="button" id="drift-ok" class="btn btn-primary btn-sm">Convert</button>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- Where UI.toast() puts its notes. Fixed, so it is not in any pane's scroll, and
          pointer-events-none so it never swallows a click meant for the bill underneath. -->
-    <div class="pointer-events-none fixed right-4 z-50 flex flex-col gap-2"
-         style="bottom: calc(1rem + env(safe-area-inset-bottom, 0px))" id="toast-host"></div>
+    <div class="toasts" id="toast-host"></div>
 
     <!-- The printable document. Rendered from a saved invoice by renderPrintable(),
          whether that comes from Print & Lock or from Reprint. -->
@@ -1753,10 +1755,10 @@
            where none of the keys does anything. The web has no equivalent: it has no till. -->
       <footer class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 px-1 pt-2 text-2xs text-ink-3"
               id="shortcuts">
-        <span class="inline-flex items-center gap-1.5"><kbd class="kbd">F2</kbd> Search Item</span>
-        <span class="inline-flex items-center gap-1.5"><kbd class="kbd">F5</kbd> Save &amp; Print</span>
-        <span class="inline-flex items-center gap-1.5" id="sc-f9"><kbd class="kbd">F9</kbd> Replicator Settings</span>
-        <span class="inline-flex items-center gap-1.5"><kbd class="kbd">Esc</kbd> Clear Transaction</span>
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd">F2</kbd> Find item</span>
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd">F5</kbd> Save &amp; print</span>
+        <span class="inline-flex items-center gap-1.5" id="sc-f9"><kbd class="kbd">F9</kbd> Sync</span>
+        <span class="inline-flex items-center gap-1.5"><kbd class="kbd">Esc</kbd> Clear the bill</span>
       </footer>
       <footer class="shrink-0 truncate px-1 pt-1 text-2xs text-ink-4" aria-live="polite">
         <span id="status-line">Ready.</span>

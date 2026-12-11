@@ -693,30 +693,6 @@
     return n + " " + (n === 1 ? one : many || one + "s");
   }
 
-  function paymentStatusBadge(invoice) {
-    // Cancelled in the back office: on record, owed by nobody, counted nowhere.
-    if (invoice.cancelled_at) {
-      return (
-        '<span class="ml-1 whitespace-nowrap rounded-field bg-error/15 px-1.5 py-0.5 ' +
-        'text-2xs font-medium uppercase tracking-wider text-error" title="' +
-        escapeHtml("Cancelled in the back office" +
-          (invoice.cancel_reason ? ": " + invoice.cancel_reason : "")) +
-        '">Cancelled</span>'
-      );
-    }
-    if (invoice.payment_status === "paid") return "";
-    var tone =
-      invoice.payment_status === "unpaid"
-        ? "bg-warning/15 text-warning"
-        : "bg-info/15 text-info";
-    // whitespace-nowrap so "Partially paid" breaks onto its own line rather than
-    // splitting in half inside the pill.
-    return (
-      '<span class="ml-1 whitespace-nowrap rounded-field px-1.5 py-0.5 text-2xs ' +
-      'font-medium uppercase tracking-wider ' + tone + '">' +
-      escapeHtml(statusWords(invoice.payment_status)) + "</span>"
-    );
-  }
 
   /** "10%" or "₹500" — how a line's discount was expressed, not what it came to. */
   function discountLabel(line) {
@@ -733,7 +709,31 @@
 
   /* ----------------------------------------------------------------------- tabs */
 
-  var navItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item"));
+  // Every sidebar item that opens a pane, in the main menu and the settings menu alike.
+  var navItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item[data-pane]"));
+
+  /** The settings sections that are not panes of their own, as the web lists them. */
+  var settingsItems = Array.prototype.slice.call(document.querySelectorAll(".nav-item[data-settings]"));
+
+  /** The panes that live in Settings: the sidebar shows the settings menu for these. */
+  var SETTINGS_PANES = { settings: true, sync: true, users: true };
+
+  /** The section open in the Settings pane. */
+  var settingsPage = "profile";
+
+  /** The pane "Back to app" returns to: wherever the user was before Settings. */
+  var appPane = "billing";
+
+  var SETTINGS_PAGES = {
+    profile: { icon: "hero-user-circle", subtitle: "Your account on this till" },
+    appearance: { icon: "hero-swatch", subtitle: "How this till looks" },
+    numbering: { icon: "hero-hashtag", subtitle: "This till's invoice series" },
+    pricelists: { icon: "hero-scale", subtitle: "What each kind of customer pays" },
+    discount: { icon: "hero-receipt-percent", subtitle: "How far a cashier may discount" },
+    scanner: { icon: "hero-qr-code", subtitle: "Telling a scan from typing" },
+    demo: { icon: "hero-beaker", subtitle: "The sample data this till shipped with" },
+    about: { icon: "hero-information-circle", subtitle: "This build of RealInvoice" },
+  };
 
   /**
    * What each screen is called, the icon beside its name, and the one line under it —
@@ -758,12 +758,12 @@
                   subtitle: "How this till is doing" },
     reports:    { title: "Reports & exports", icon: "hero-chart-bar",
                   subtitle: "Registers and summaries for your accountant" },
-    sync:       { title: "Sync", icon: "hero-arrow-path",
-                  subtitle: "This till's connection to the back office" },
+    sync:       { title: "Settings", icon: "hero-arrow-path",
+                  subtitle: "Sync: this till's connection to the back office" },
     settings:   { title: "Settings", icon: "hero-cog-6-tooth",
-                  subtitle: "This till and the business" },
-    users:      { title: "Users", icon: "hero-user-group",
-                  subtitle: "Who can sign in on this till" }
+                  subtitle: "Your account, the business, and who can do what" },
+    users:      { title: "Settings", icon: "hero-user-group",
+                  subtitle: "Users & roles: who can sign in on this till" }
   };
 
   /** The pane on screen, so a count that arrives late is only shown where it belongs. */
@@ -796,7 +796,8 @@
     // shows those instead: two brand buttons side by side leave nobody sure which one the
     // page is for.
     var add = $("page-new-invoice");
-    if (add) add.hidden = currentPane === "billing" || own;
+    // Settings is a place of its own on the web, with no "New invoice" in its topbar.
+    if (add) add.hidden = currentPane === "billing" || own || !!SETTINGS_PANES[currentPane];
   }
 
   /**
@@ -819,6 +820,10 @@
     var el = $("page-title");
     if (!el) return;
     var page = PAGES[name] || { title: name, icon: "", subtitle: "" };
+    if (name === "settings" && SETTINGS_PAGES[settingsPage]) {
+      var section = SETTINGS_PAGES[settingsPage];
+      page = { title: "Settings", icon: section.icon, subtitle: section.subtitle };
+    }
     var icon = $("page-icon");
     if (icon) icon.className = "size-4 shrink-0 text-ink-3 " + page.icon;
     var sub = $("page-subtitle");
@@ -840,6 +845,16 @@
    * Quotations while a quotation is on it, since that is where the user came from.
    */
   function lightNav(name) {
+    var inSettings = !!SETTINGS_PANES[name];
+    $("tabs").hidden = inSettings;
+    $("settings-tabs").hidden = !inSettings;
+    $("settings-back").hidden = !inSettings;
+    settingsItems.forEach(function (item) {
+      var on = name === "settings" && item.dataset.settings === settingsPage;
+      item.classList.toggle("is-active", on);
+      if (on) item.setAttribute("aria-current", "page");
+      else item.removeAttribute("aria-current");
+    });
     var lit = name === "billing" && docMode === "quotation" ? "quotations" : name;
     navItems.forEach(function (item) {
       // `data-also` lights an item for a screen that belongs to it without being listed:
@@ -868,6 +883,7 @@
   var lastTitle = null;
 
   function showPane(name) {
+    if (!SETTINGS_PANES[name]) appPane = name;
     currentPane = name;
     lightNav(name);
     Array.prototype.forEach.call(document.querySelectorAll(".pane"), function (pane) {
@@ -888,8 +904,9 @@
       // Reload on every visit so an invoice saved a moment ago is already listed.
       loadHistory();
     } else if (name === "settings") {
+      showSettingsPage(settingsPage);
       refreshAbout();
-      status("About RealInvoice.");
+      status("Settings.");
     } else if (name === "customers") {
       // Back to the list on every visit: a ledger left open from last time is somebody
       // else's account staring at whoever opens the tab next.
@@ -929,6 +946,32 @@
     item.addEventListener("click", function () {
       showPane(item.dataset.pane);
     });
+  });
+
+  /** Shows one section of the Settings pane, as the web's settings pages are one each. */
+  function showSettingsPage(key) {
+    if (!SETTINGS_PAGES[key]) key = "profile";
+    settingsPage = key;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-settings-page]"), function (pageEl) {
+      pageEl.hidden = pageEl.dataset.settingsPage !== key;
+    });
+    if (key === "numbering") refreshSeries();
+    if (currentPane === "settings") {
+      lightNav("settings");
+      setPageTitle("settings");
+    }
+  }
+
+  settingsItems.forEach(function (item) {
+    item.addEventListener("click", function () {
+      settingsPage = item.dataset.settings;
+      if (currentPane !== "settings") showPane("settings");
+      else showSettingsPage(settingsPage);
+    });
+  });
+
+  $("settings-back").addEventListener("click", function () {
+    showPane(SETTINGS_PANES[appPane] ? "billing" : appPane);
   });
 
   /**
@@ -1242,14 +1285,12 @@
 
         if (balance > 0) {
           badge.textContent = "Outstanding: " + rupees(balance);
-          badge.className =
-            "shrink-0 rounded-field bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning";
+          badge.className = "tag tag-orange";
           badge.hidden = false;
         } else if (balance < 0) {
           // The shop is holding their money. Worth saying, for the same reason a debt is.
           badge.textContent = "In credit: " + rupees(-balance);
-          badge.className =
-            "shrink-0 rounded-field bg-success/15 px-2 py-0.5 text-2xs font-medium text-success";
+          badge.className = "tag tag-green";
           badge.hidden = false;
         } else {
           badge.hidden = true;
@@ -1293,11 +1334,11 @@
 
     // A brief ring, because the section may well have been on screen the whole time and
     // a silent scroll of nought pixels would look like nothing happened.
-    section.classList.add("rounded-box", "ring-2", "ring-warning", "ring-offset-4",
-                          "ring-offset-base-100");
+    section.classList.add("rounded-[var(--ta-radius-md)]", "ring-2", "ring-warn", "ring-offset-4",
+                          "ring-offset-surface");
     window.setTimeout(function () {
-      section.classList.remove("rounded-box", "ring-2", "ring-warning", "ring-offset-4",
-                               "ring-offset-base-100");
+      section.classList.remove("rounded-[var(--ta-radius-md)]", "ring-2", "ring-warn", "ring-offset-4",
+                               "ring-offset-surface");
     }, 1200);
 
     if (!$("new-customer").hidden) $("nc-name").focus();
@@ -1440,7 +1481,7 @@
 
     var qty = parseFloat(input.value);
     var valid = isFinite(qty) && qty > 0;
-    input.classList.toggle("border-error", !valid && input.value !== "");
+    input.classList.toggle("is-invalid", !valid && input.value !== "");
     // A half-typed quantity prices as zero rather than throwing the totals away.
     rows[Number(input.dataset.index)].qty = valid ? qty : 0;
     requote();
@@ -1772,8 +1813,8 @@
         ? money(pct) + "% of the bill" + (needsApproval(pct) ? " · needs owner approval" : "")
         : "Cashiers may discount up to " + money(discountLimitPct) + "%";
     $("id-limit").className = needsApproval(pct)
-      ? "text-2xs text-error"
-      : "text-2xs text-ink-3";
+      ? "text-xs text-neg"
+      : "text-xs text-ink-3";
 
     renderTotals($("billing-totals"), quote);
 
@@ -1807,7 +1848,7 @@
    */
   function actionMsg(text, isError, fix) {
     var msg = $("action-msg");
-    msg.className = isError ? "text-sm text-error" : "text-sm text-ink-2";
+    msg.className = isError ? "text-xs text-neg" : "text-xs text-ink-3";
     msg.textContent = text || "";
 
     if (!text || !fix) return;
@@ -1816,8 +1857,7 @@
     button.type = "button";
     button.textContent = fix.label;
     button.className =
-      "ml-2 rounded-field border border-current px-2 py-0.5 text-xs font-medium " +
-      "underline-offset-2 hover:underline";
+      "btn btn-xs ml-2";
     button.addEventListener("click", fix.run);
     msg.appendChild(button);
   }
@@ -1918,9 +1958,8 @@
       if (!slot) return;
       var warning = byItem[row.item_id];
       slot.innerHTML = warning
-        ? '<span class="ml-2 whitespace-nowrap rounded-field bg-warning px-1.5 ' +
-          'py-0.5 align-middle text-2xs font-medium text-warning-content">Only ' +
-          warning.available + " in stock</span>"
+        ? '<span class="tag tag-orange mt-1">Only ' + escapeHtml(String(warning.available)) +
+          " in stock</span>"
         : "";
     });
   }
@@ -3203,27 +3242,26 @@
         // every account left nothing to say where one person ended and the next began.
         $("user-list").innerHTML = users
           .map(function (u) {
-            var you = u.id === user.id
-              ? ' <span class="ml-2 rounded-field border border-line px-2 py-0.5 ' +
-                'align-middle text-2xs font-normal text-ink-2">you</span>'
-              : "";
-
+            var avatar = document.createElement("span");
+            avatar.className = "inline-flex size-6 shrink-0 items-center justify-center rounded-full text-2xs font-semibold text-white";
+            paintAvatar(avatar, u);
             return (
-              '<tr class="border-b border-base-200 text-sm [&>td]:py-2.5">' +
-              "<td>" + '<span class="flex min-w-0 items-center gap-1.5">' + tile(u.display_name) +
-              '<span class="truncate">' + escapeHtml(u.display_name) + "</span>" + you +
+              "<tr>" +
+              '<td class="sno-cell cell-id"></td>' +
+              '<td><span class="flex min-w-0 items-center gap-2">' + avatar.outerHTML +
+              '<span class="truncate font-medium">' + escapeHtml(u.display_name) + "</span>" +
+              (u.id === user.id ? '<span class="text-xs text-ink-3">(you)</span>' : "") +
               "</span></td>" +
               '<td class="text-ink-2">' + escapeHtml(u.username) + "</td>" +
-              "<td>" + escapeHtml(u.role === "owner" ? "Owner" : "Cashier") + "</td>" +
-              '<td class="whitespace-nowrap text-ink-2">' +
-              escapeHtml(dateOnly(u.created_at)) + "</td></tr>"
+              "<td>" + escapeHtml(roleLabel(u.role)) + "</td>" +
+              '<td class="whitespace-nowrap tnum text-ink-2">' + escapeHtml(shortDate(u.created_at)) + "</td></tr>"
             );
           })
           .join("");
       })
       .catch(function (err) {
         $("user-list").innerHTML =
-          '<tr><td colspan="4" class="py-6 text-center text-sm text-error">' +
+          '<tr><td colspan="5" class="cell-empty text-neg">' +
           escapeHtml(errText(err)) + "</td></tr>";
       });
   }
@@ -3315,6 +3353,7 @@
 
   $("menu-about").addEventListener("click", function () {
     closeUserMenu();
+    settingsPage = "profile";
     showPane("settings");
   });
 
@@ -3726,27 +3765,20 @@
         // whether the shop honours its own quote.
         var choice = function (value, label) {
           return (
-            '<label class="inline-flex cursor-pointer items-center gap-1.5 rounded-field ' +
-            'border border-line bg-surface px-2 py-1 text-xs ' +
-            'has-[:checked]:border-base-content/30 has-[:checked]:bg-base-200">' +
+            '<label class="seg-item">' +
             '<input type="radio" name="drift-' + index + '" value="' + value +
-            '" class="accent-brand" /><span>' + label + "</span></label>"
+            '" class="sr-only" />' + label + "</label>"
           );
         };
 
         return (
           TR +
-          '<td class="py-2"><span class="font-mono">' + escapeHtml(change.item_code) +
-          '</span><span class="block text-xs text-ink-2">' +
-          escapeHtml(change.description) + "</span></td>" +
-          '<td class="py-2 pr-4 text-right font-mono tabular-nums">' +
-          money(change.quoted_rate) + "</td>" +
-          '<td class="py-2 pr-6 text-right font-mono tabular-nums' +
-          (change.current_rate > change.quoted_rate ? " text-error" : " text-success") +
-          '">' + money(change.current_rate) + "</td>" +
-          '<td class="py-2"><span class="flex flex-wrap gap-1.5">' +
-          choice("quoted", "Quoted") + choice("current", "New") +
-          "</span></td></tr>"
+          '<td>' + escapeHtml(change.description) +
+          '<span class="block text-xs text-ink-3">' + escapeHtml(change.item_code) + "</span></td>" +
+          '<td class="num">' + rupees(change.quoted_rate) + "</td>" +
+          '<td class="num' + (change.current_rate > change.quoted_rate ? " neg" : " pos") + '">' +
+          rupees(change.current_rate) + "</td>" +
+          '<td><span class="seg">' + choice("quoted", "Quoted") + choice("current", "New") + "</span></td></tr>"
         );
       })
       .join("");
@@ -3858,8 +3890,8 @@
 
     if (event.key === "F9") {
       event.preventDefault();
-      // Stub: the replicator is the sync worker, which does not exist yet.
-      status("F9 · Replicator Settings — coming with the sync stage.");
+      // The sync worker's page: Settings › Sync.
+      showPane("sync");
       return;
     }
 
@@ -3918,6 +3950,10 @@
   }
 
   $("theme-toggle").addEventListener("click", toggleTheme);
+  $("theme-choice").addEventListener("click", function (event) {
+    var choice = event.target.closest("[data-theme-choice]");
+    if (choice && choice.dataset.themeChoice !== currentTheme()) toggleTheme();
+  });
 
   /* ----------------------------------------------------------------------- about */
 
@@ -3944,17 +3980,26 @@
   function refreshAbout() {
     if (!invoke || !user) return;
 
-    // Cashiers do not see either of these; the commands refuse them anyway.
-    $("demo-data").hidden = user.role !== "owner";
-    $("price-lists-section").hidden = user.role !== "owner";
-    $("discount-limit-section").hidden = user.role !== "owner";
-    $("scanner-section").hidden = user.role !== "owner";
+    // Owner-only sections are not offered to a cashier; the commands refuse them anyway.
+    Array.prototype.forEach.call(document.querySelectorAll("[data-owner-only]"), function (el) {
+      el.hidden = user.role !== "owner";
+    });
+    if (user.role !== "owner" && $("nav-users").hidden === false) $("nav-users").hidden = true;
+    paintAvatar($("profile-avatar"), user);
+    $("profile-name").textContent = user.display_name || user.username;
+    $("profile-sub").textContent = "@" + user.username + " · " + roleLabel(user.role);
+    $("profile-note").hidden = user.role !== "owner";
+    Array.prototype.forEach.call(document.querySelectorAll("[data-theme-choice]"), function (b) {
+      var on = b.dataset.themeChoice === currentTheme();
+      b.classList.toggle("is-on", on);
+      b.setAttribute("aria-checked", on ? "true" : "false");
+    });
     setMsg("sc-msg", "", false);
     $("sc-value").value = scanGapMs;
     $("sc-test").value = "";
     refreshSettingsSummaries();
     $("sc-test-result").textContent = "Nothing scanned yet.";
-    $("sc-test-result").className = "text-sm text-ink-2";
+    $("sc-test-result").className = "text-ink-2";
     setMsg("demo-msg", "", false);
     setMsg("pl-msg", "", false);
     setMsg("dl-msg", "", false);
@@ -3971,10 +4016,10 @@
         sectionSummary("settings-about", info.name + " " + info.version);
 
         rowList($("about-rows"), [
-          ["Username", user.username],
           ["Display name", user.display_name],
-          ["Role", user.role],
-          ["Node", info.node],
+          ["Username", user.username],
+          ["Role", roleLabel(user.role)],
+          ["Till", info.node],
           ["Theme", currentTheme() === "dark" ? "Dark" : "Light"],
         ]);
 
@@ -4336,27 +4381,21 @@
     body.innerHTML = priceLists
       .map(function (list, index) {
         return (
-          '<tr class="border-b border-line text-sm last:border-0">' +
-          '<td class="py-2 font-medium">' + escapeHtml(list.name) + "</td>" +
-          '<td class="py-2">' +
+          "<tr>" +
+          '<td class="font-medium">' + escapeHtml(list.name) + "</td>" +
+          "<td>" +
           (list.is_default
-            ? '<span class="rounded-field bg-base-300 px-2 py-0.5 text-2xs font-medium ' +
-              'uppercase tracking-wider text-ink-2">default</span>'
-            : '<button type="button" data-default="' + index +
-              '" class="text-xs text-ink-2 underline-offset-2 hover:underline ' +
-              'hover:text-ink">Make default</button>') +
+            ? kitTag("green", "Default")
+            : '<button type="button" data-default="' + index + '" class="btn btn-ghost btn-xs">Make default</button>') +
           "</td>" +
-          '<td class="py-2 text-right"><button type="button" data-rename="' + index +
-          '" class="text-xs text-ink-2 underline-offset-2 hover:underline ' +
-          'hover:text-ink">Rename</button>' +
-          // The default is not offered: there is no way to clear the flag without naming
-          // a replacement, which is what keeps "exactly one default" from decaying into
-          // "none". Make another list the default first, then this one can go.
+          '<td class="cell-actions"><div class="row-actions">' +
+          '<button type="button" data-rename="' + index + '" class="btn btn-ghost btn-xs">Rename</button>' +
+          // The default is not offered: there is no way to clear the flag without naming a
+          // replacement, which keeps "exactly one default" from decaying into "none".
           (list.is_default || !isOwner()
             ? ""
-            : '<button type="button" data-delete="' + index +
-              '" class="ml-3 text-xs text-error underline-offset-2 hover:underline">Delete</button>') +
-          "</td>" +
+            : '<button type="button" data-delete="' + index + '" class="btn btn-ghost btn-xs text-neg">Delete</button>') +
+          "</div></td>" +
           "</tr>"
         );
       })
@@ -4583,7 +4622,7 @@
   watchForScans($("sc-test"), function (code) {
     $("sc-test-result").textContent =
       "Detected a scan: " + code + " (" + code.length + " characters).";
-    $("sc-test-result").className = "text-sm text-success";
+    $("sc-test-result").className = "pos";
     $("sc-test").value = "";
   });
 
@@ -4599,7 +4638,7 @@
     if (!text) return;
     $("sc-test-result").textContent =
       "Read as typing, not a scan: " + text + ". Raise the gap if a scanner sent this.";
-    $("sc-test-result").className = "text-sm text-warning";
+    $("sc-test-result").className = "text-warn";
     $("sc-test").value = "";
   });
 
@@ -4626,17 +4665,11 @@
   /** Label-left / value-right rows, separated by dividers — no boxes. */
   function rowList(el, rows) {
     if (!el) return;
+    // The kit's `.fields` grid: the web's `<.detail_list>`.
     el.innerHTML = rows
-      .map(function (row, index) {
-        // The first row's divider would double up with the heading's spacing.
-        var edge = index === 0 ? "" : " border-t border-line";
-        return (
-          '<dt class="py-3 text-sm text-ink-2' + edge + '">' +
-          escapeHtml(row[0]) +
-          '</dt><dd class="py-3 text-sm text-ink break-words' + edge + '">' +
-          escapeHtml(row[1]) +
-          "</dd>"
-        );
+      .map(function (row) {
+        return "<dt>" + escapeHtml(row[0]) + '</dt><dd class="min-w-0 break-words">' +
+          escapeHtml(row[1] == null || row[1] === "" ? "—" : row[1]) + "</dd>";
       })
       .join("");
   }
@@ -4757,7 +4790,7 @@
     // string that a second blank item would then collide with.
     $("it-barcode").value = existing && existing.barcode ? existing.barcode : "";
     $("it-barcode-hint").textContent = "Click here and scan to fill it in";
-    $("it-barcode-hint").className = "text-2xs text-ink-3";
+    $("it-barcode-hint").className = "field-hint";
 
     // Stock. A new item starts untracked: an owner opts each one in.
     var tracked = !!(existing && existing.is_stock_tracked);
@@ -4779,7 +4812,7 @@
     // The code is the key core matches on, so changing it while editing would quietly
     // create a second item rather than rename this one.
     $("it-code").readOnly = !!existing;
-    $("it-code").classList.toggle("bg-base-200", !!existing);
+    $("it-code").classList.toggle("bg-subtle", !!existing);
     setMsg("it-msg", "", false);
 
     // Drawn empty first so the form is never showing the previous item's prices while
@@ -5171,7 +5204,7 @@
   watchForScans($("it-barcode"), function (code) {
     $("it-barcode").value = code;
     $("it-barcode-hint").textContent = "Scanned " + code;
-    $("it-barcode-hint").className = "text-2xs text-success";
+    $("it-barcode-hint").className = "field-hint pos";
     $("it-desc").focus();
   });
   $("it-filter").addEventListener("input", debounce(loadCatalogue, 300));
@@ -5346,7 +5379,7 @@
           '<td><input type="number" min="0" step="0.01" ' +
           'data-cost="' + index + '" aria-label="Cost price" value="' +
           (line.cost_price || "") + '" class="' + box + '" /></td>' +
-          '<td class="num">' + rupees(total) + "</td>" +
+          '<td class="num" data-pu-total="' + index + '">' + rupees(total) + "</td>" +
           '<td class="cell-actions"><button type="button" data-drop="' + index +
           '" aria-label="Remove line" class="btn btn-ghost btn-sm">' +
           '<span class="hero-x-mark size-4" aria-hidden="true"></span></button></td></tr>'
@@ -5363,12 +5396,7 @@
       return sum + Math.round(line.quantity * line.cost_price * 100) / 100;
     }, 0);
     total = Math.round(total * 100) / 100;
-    $("pu-total").innerHTML = purchaseLines.length
-      ? '<dl class="divide-y divide-line border-y border-line tnum">' +
-        '<div class="flex items-baseline justify-between gap-6 py-3">' +
-        '<dt class="font-medium">Purchase total</dt>' +
-        '<dd class="text-base font-semibold">' + rupees(total) + "</dd></div></dl>"
-      : "";
+    renderPurchaseSum(total);
   }
 
   $("purchase-toggle").addEventListener("click", function () {
@@ -5409,20 +5437,26 @@
 
   /** The line totals and the grand total, without touching the inputs. */
   function renderPurchaseTotalOnly() {
-    var cells = $("pu-lines").querySelectorAll("tr");
     var total = 0;
     purchaseLines.forEach(function (line, index) {
       var lineTotal = Math.round(line.quantity * line.cost_price * 100) / 100;
       total += lineTotal;
-      var row = cells[index];
-      if (row) row.children[4].textContent = money(lineTotal);
+      // Found by its own attribute rather than by column position, so a column added to
+      // the table cannot quietly send the figure into the wrong cell.
+      var cell = $("pu-lines").querySelector('[data-pu-total="' + index + '"]');
+      if (cell) cell.textContent = rupees(lineTotal);
     });
     total = Math.round(total * 100) / 100;
+    renderPurchaseSum(total);
+  }
+
+  /** The purchase's total, as the web's summary list. */
+  function renderPurchaseSum(total) {
     $("pu-total").innerHTML = purchaseLines.length
-      ? '<div class="flex items-baseline justify-between gap-4 border-t-2 ' +
-        'border-base-content/15 py-2"><span class="text-base font-semibold">Purchase total' +
-        '</span><span class="font-mono text-2xl font-semibold tabular-nums">' +
-        rupees(total) + "</span></div>"
+      ? '<dl class="divide-y divide-line border-y border-line tnum">' +
+        '<div class="flex items-baseline justify-between gap-6 py-3">' +
+        '<dt class="font-medium">Purchase total</dt>' +
+        '<dd class="text-base font-semibold">' + rupees(total) + "</dd></div></dl>"
       : "";
   }
 
@@ -6075,9 +6109,9 @@
 
     // Written out rather than assembled, so Tailwind can see every class this can produce.
     var TONES = {
-      ok: "text-success",
-      warn: "text-warning",
-      bad: "text-error",
+      ok: "text-pos",
+      warn: "text-warn",
+      bad: "text-neg",
       idle: "text-ink-3",
     };
 
