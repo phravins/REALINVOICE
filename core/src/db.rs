@@ -771,6 +771,53 @@ impl Db {
         Ok(customer)
     }
 
+    /// Corrects a customer's own details: name, mobile, GSTIN, place of supply.
+    ///
+    /// The web's customer form, on the till. The price list and the credit limit are left
+    /// as they are: each has its own owner-only control, and a details form that could
+    /// quietly move a wholesale buyer to retail prices would be a pricing change nobody
+    /// meant. The mobile is the natural key two tills recognise one person by, so it may
+    /// change, but not to a number another customer already has.
+    ///
+    /// Issued bills are not touched. An invoice froze its place of supply and tax split
+    /// when it was saved; a corrected GSTIN applies from the next bill.
+    pub fn update_customer(&mut self, id: i64, new: &NewCustomer) -> Result<Customer> {
+        let current =
+            self.get_customer(id)?.ok_or_else(|| CoreError::NotFound(format!("customer {id}")))?;
+        let name = new.name.trim().to_string();
+        let mobile = new.mobile.trim().to_string();
+        if name.is_empty() {
+            return Err(CoreError::Invalid("customer name is required".into()));
+        }
+        if mobile.is_empty() {
+            return Err(CoreError::Invalid("customer mobile is required".into()));
+        }
+        let place_of_supply = new.place_of_supply.trim().to_uppercase();
+        if place_of_supply.is_empty() {
+            return Err(CoreError::Invalid("place_of_supply is required".into()));
+        }
+        if let Some(other) = self.search_customer(&mobile)? {
+            if other.id != id {
+                return Err(CoreError::Invalid(format!(
+                    "mobile {mobile} is already registered to {}",
+                    other.name
+                )));
+            }
+        }
+        let gstin = new.gstin.as_ref().map(|g| g.trim().to_uppercase()).filter(|g| !g.is_empty());
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE customers SET name = ?1, gstin = ?2, place_of_supply = ?3, mobile = ?4
+              WHERE id = ?5",
+            params![name, gstin, place_of_supply, mobile, id],
+        )?;
+        let customer = Customer { name, gstin, place_of_supply, mobile, ..current };
+        enqueue(&tx, "customers", id, SyncOp::Update, &customer)?;
+        tx.commit()?;
+        Ok(customer)
+    }
+
     /// Inserts a customer, or updates the existing one with that mobile number.
     pub fn upsert_customer(&mut self, new: &NewCustomer) -> Result<Customer> {
         let mobile = new.mobile.trim().to_string();
