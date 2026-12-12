@@ -131,6 +131,11 @@ pub struct Item {
     /// manufacturer's, and most items have neither the same one nor any at all.
     #[serde(default)]
     pub barcode: Option<String>,
+    /// The HSN code of a good or the SAC code of a service: 4, 6 or 8 digits, or `None`
+    /// where nobody has said. Printed on every line it is billed on, because a registered
+    /// seller's tax invoice has to carry it.
+    #[serde(default)]
+    pub hsn_sac: Option<String>,
 }
 
 impl Item {
@@ -167,6 +172,9 @@ pub struct NewItem {
     pub low_stock_threshold: Option<f64>,
     #[serde(default)]
     pub barcode: Option<String>,
+    /// See [`Item::hsn_sac`]. Blank is stored as `None`.
+    #[serde(default)]
+    pub hsn_sac: Option<String>,
 }
 
 impl NewItem {
@@ -188,7 +196,14 @@ impl NewItem {
             is_stock_tracked: false,
             low_stock_threshold: None,
             barcode: None,
+            hsn_sac: None,
         }
+    }
+
+    /// The same item, under an HSN or SAC code.
+    pub fn with_hsn(mut self, code: impl Into<String>) -> Self {
+        self.hsn_sac = Some(code.into());
+        self
     }
 }
 
@@ -614,6 +629,11 @@ pub struct InvoiceLine {
     /// `line_total - discount_amount - invoice_discount_share`: what tax was charged on.
     #[serde(default)]
     pub taxable_value: f64,
+    /// The HSN or SAC code the line was billed under, copied from the item when the line
+    /// was written. A copy and not a lookup: the item's code can be corrected later, and
+    /// an issued invoice must go on saying what it said.
+    #[serde(default)]
+    pub hsn_sac: Option<String>,
 }
 
 impl InvoiceLine {
@@ -1515,4 +1535,41 @@ pub struct GlanceToday {
     pub collected: f64,
     pub outstanding_created: f64,
     pub low_stock_count: i64,
+}
+
+/// The seller, as printed at the head of every invoice.
+///
+/// On a till linked to a back office this comes down on the pull and is edited only
+/// there; a till on its own keeps it itself. `state` is a two-letter code (`TN`), the
+/// same form the till uses for every place of supply, and is what decides CGST and SGST
+/// against IGST.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompanyProfile {
+    pub legal_name: String,
+    #[serde(default)]
+    pub trade_name: Option<String>,
+    #[serde(default)]
+    pub address: Option<String>,
+    pub state: String,
+    #[serde(default)]
+    pub gstin: Option<String>,
+    #[serde(default)]
+    pub pan: Option<String>,
+    #[serde(default)]
+    pub phone: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub bank_name: Option<String>,
+    #[serde(default)]
+    pub bank_account: Option<String>,
+    #[serde(default)]
+    pub ifsc: Option<String>,
+    #[serde(default)]
+    pub upi_id: Option<String>,
+    #[serde(default)]
+    pub invoice_terms: Option<String>,
+    /// When it was last written here. Set by the database; ignored on the way in.
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }

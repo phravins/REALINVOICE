@@ -103,6 +103,8 @@ pub fn run() {
             commands::set_node_id,
             commands::series_tag,
             commands::set_series_tag,
+            commands::company_profile,
+            commands::save_company_profile,
             commands::create_invoice,
             commands::add_line_item,
             commands::list_todays_invoices,

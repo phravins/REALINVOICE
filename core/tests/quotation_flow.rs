@@ -170,6 +170,7 @@ fn a_quote_moves_no_stock_and_creates_no_ledger_entry() {
         is_stock_tracked: true,
         low_stock_threshold: None,
         barcode: None,
+        hsn_sac: None,
     })
     .unwrap();
     stock_up(&mut db, "CEM-OPC-53", 100.0);
@@ -304,6 +305,7 @@ fn converting_bills_it_deducts_stock_and_puts_it_on_the_ledger() {
         is_stock_tracked: true,
         low_stock_threshold: None,
         barcode: None,
+        hsn_sac: None,
     })
     .unwrap();
     stock_up(&mut db, "CEM-OPC-53", 100.0);

@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{CoreError, Result};
 use crate::models::DiscountType;
 
-/// Seller's home state until a settings table exists (stage 2). Tamil Nadu.
+/// Seller's home state until the company profile names one. Tamil Nadu.
 pub const DEFAULT_HOME_STATE: &str = "TN";
 
 /// Rounds money to paise, half away from zero, the way a printed invoice rounds.
@@ -323,6 +323,84 @@ fn apportion(amount: f64, weights: &[f64], total_weight: f64) -> Vec<f64> {
         }
     }
     shares
+}
+
+/* ======================================================= states, HSN and GSTIN
+ *
+ * The same rules the back office applies (`RealinvoiceCloud.Gst.States` and the item
+ * changeset), restated here so a till standing alone refuses what the office would.
+ */
+
+/// The two-letter abbreviations a till stores a state as, with each state's two-digit
+/// GST code. Where two abbreviations are in common use (OD/OR, TS/TG, UK/UT, CG/CT,
+/// DN/DD) both are read, exactly as the back office reads them.
+#[rustfmt::skip]
+const STATE_CODES: &[(&str, &str)] = &[
+    ("JK", "01"), ("HP", "02"), ("PB", "03"), ("CH", "04"), ("UK", "05"), ("UT", "05"),
+    ("HR", "06"), ("DL", "07"), ("RJ", "08"), ("UP", "09"), ("BR", "10"), ("SK", "11"),
+    ("AR", "12"), ("NL", "13"), ("MN", "14"), ("MZ", "15"), ("TR", "16"), ("ML", "17"),
+    ("AS", "18"), ("WB", "19"), ("JH", "20"), ("OD", "21"), ("OR", "21"), ("CG", "22"),
+    ("CT", "22"), ("MP", "23"), ("GJ", "24"), ("DN", "26"), ("DD", "26"), ("MH", "27"),
+    ("KA", "29"), ("GA", "30"), ("LD", "31"), ("KL", "32"), ("TN", "33"), ("PY", "34"),
+    ("AN", "35"), ("TS", "36"), ("TG", "36"), ("AP", "37"), ("LA", "38"), ("OT", "97"),
+];
+
+/// The GST state code for a two-letter abbreviation (`"TN"` → `"33"`), or `None` for
+/// anything that is not one. Case and padding are ignored.
+pub fn state_gst_code(abbreviation: &str) -> Option<&'static str> {
+    let wanted = abbreviation.trim().to_ascii_uppercase();
+    STATE_CODES.iter().find(|(abbr, _)| *abbr == wanted).map(|(_, code)| *code)
+}
+
+/// An HSN or SAC code as typed, made ready to store.
+///
+/// Whitespace anywhere is dropped (`"7214 10"` is `"721410"`) and a blank box means no
+/// code. What is left must be 4, 6 or 8 digits: the lengths the GST rules print, and the
+/// back office's own check, so a code a till accepts is one the office will too.
+pub fn normalise_hsn_sac(code: Option<&str>) -> Result<Option<String>> {
+    let Some(code) = code else { return Ok(None) };
+    let code: String = code.chars().filter(|c| !c.is_whitespace()).collect();
+    if code.is_empty() {
+        return Ok(None);
+    }
+    if !matches!(code.len(), 4 | 6 | 8) || !code.chars().all(|c| c.is_ascii_digit()) {
+        return Err(CoreError::Invalid(format!("HSN/SAC {code} must be 4, 6 or 8 digits")));
+    }
+    Ok(Some(code))
+}
+
+/// Checks a GSTIN's shape and that it belongs to `state`.
+///
+/// Fifteen characters: the two-digit state code, the ten-character PAN, an entity
+/// number, `Z`, and a check character. The first two digits have to be the seller's own
+/// state, because a GSTIN is issued per state and one from elsewhere on a bill is wrong
+/// in a way the buyer's input-tax claim will find.
+pub fn validate_gstin(gstin: &str, state: &str) -> Result<()> {
+    let g = gstin.as_bytes();
+    let pan_ok = g.len() == 15
+        && g[2..7].iter().all(u8::is_ascii_uppercase)
+        && g[7..11].iter().all(u8::is_ascii_digit)
+        && g[11].is_ascii_uppercase();
+    let shape_ok = pan_ok
+        && g[0..2].iter().all(u8::is_ascii_digit)
+        && g[12].is_ascii_alphanumeric()
+        && g[13] == b'Z'
+        && g[14].is_ascii_alphanumeric();
+    if !shape_ok {
+        return Err(CoreError::Invalid(format!("{gstin} is not a valid GSTIN")));
+    }
+    match state_gst_code(state) {
+        Some(code) if code.as_bytes() == &g[0..2] => Ok(()),
+        _ => Err(CoreError::Invalid(format!(
+            "GSTIN {gstin} is not registered in {}",
+            state.trim().to_ascii_uppercase()
+        ))),
+    }
+}
+
+/// The PAN inside a GSTIN: characters 3 to 12.
+pub fn pan_from_gstin(gstin: &str) -> Option<String> {
+    gstin.get(2..12).map(String::from)
 }
 
 #[cfg(test)]
@@ -689,5 +767,30 @@ mod tests {
         assert_eq!(new.grand_total, old.grand_total);
         assert_eq!(new.pre_discount_subtotal, new.subtotal, "nothing was taken off");
         assert_eq!(new.discount_amount, 0.0);
+    }
+
+    #[test]
+    fn hsn_codes_are_four_six_or_eight_digits() {
+        assert_eq!(normalise_hsn_sac(None).unwrap(), None);
+        assert_eq!(normalise_hsn_sac(Some("  ")).unwrap(), None);
+        assert_eq!(normalise_hsn_sac(Some("7214 10")).unwrap().as_deref(), Some("721410"));
+        assert_eq!(normalise_hsn_sac(Some("2523")).unwrap().as_deref(), Some("2523"));
+        assert_eq!(normalise_hsn_sac(Some("99733100")).unwrap().as_deref(), Some("99733100"));
+        for bad in ["252", "25231", "2523A1", "123456789"] {
+            assert!(normalise_hsn_sac(Some(bad)).is_err(), "{bad} should be refused");
+        }
+    }
+
+    #[test]
+    fn a_gstin_must_belong_to_the_sellers_state() {
+        assert!(validate_gstin("33AABCU9603R1ZM", "TN").is_ok());
+        assert!(validate_gstin("33AABCU9603R1ZM", " tn ").is_ok());
+        assert!(validate_gstin("29AACCN5678K1ZS", "KA").is_ok());
+        assert!(validate_gstin("29AACCN5678K1ZS", "TN").is_err());
+        assert!(validate_gstin("33AABCU9603R1Z", "TN").is_err());
+        assert!(validate_gstin("33aabcu9603r1zm", "TN").is_err());
+        assert_eq!(pan_from_gstin("33AABCU9603R1ZM").as_deref(), Some("AABCU9603R"));
+        assert_eq!(state_gst_code("od"), Some("21"));
+        assert_eq!(state_gst_code("XX"), None);
     }
 }

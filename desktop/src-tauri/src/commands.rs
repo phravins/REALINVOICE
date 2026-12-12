@@ -7,9 +7,9 @@
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use realinvoice_core::{
-    auth, gst, sync, ConvertQuotation, CreditCheck, CreditNote, CreditNoteDetail, CreditableLine,
-    Customer, CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal, DateRange,
-    DemoDataCleared, DiscountType, DiscountedTotals, GlanceToday, GstSummary, Invoice,
+    auth, gst, sync, CompanyProfile, ConvertQuotation, CreditCheck, CreditNote, CreditNoteDetail,
+    CreditableLine, Customer, CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal,
+    DateRange, DemoDataCleared, DiscountType, DiscountedTotals, GlanceToday, GstSummary, Invoice,
     InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet, InvoiceSummary, Item, ItemFilter,
     ItemPrice, ItemPriceRow, LinePriceChoice, Lockout, LoginOutcome, NewCreditNote,
     NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment, NewPurchase,
@@ -715,6 +715,64 @@ pub fn set_series_tag(tag: String, state: State<'_, AppState>) -> Result<SeriesT
     Ok(SeriesTagView::of(&stored))
 }
 
+/// The seller, and who keeps it.
+#[derive(Debug, Clone, Serialize)]
+pub struct CompanyView {
+    /// `None` on a till nobody has told yet; its bills then name no supplier.
+    pub profile: Option<CompanyProfile>,
+    /// True on a till pointed at a back office. The profile is then the office's, comes
+    /// down on the pull, and is read-only here.
+    pub managed_by_office: bool,
+    /// The state that decides CGST and SGST against IGST, profile or not.
+    pub home_state: String,
+}
+
+fn company_view(state: &State<'_, AppState>) -> Result<CompanyView, String> {
+    let db = state.db();
+    Ok(CompanyView {
+        profile: db.company_profile().map_err(|e| e.to_string())?,
+        managed_by_office: linked_to_office(&db)?,
+        home_state: db.home_state().to_string(),
+    })
+}
+
+/// Whether this till has a back office to answer to: an address is set.
+fn linked_to_office(db: &realinvoice_core::Db) -> Result<bool, String> {
+    let endpoint = db.get_setting(sync::ENDPOINT_KEY).map_err(|e| e.to_string())?;
+    Ok(endpoint.is_some_and(|e| !e.trim().is_empty()))
+}
+
+/// The seller printed at the head of every invoice. Any signed-in user may read it: a
+/// cashier prints bills too.
+#[tauri::command]
+pub fn company_profile(state: State<'_, AppState>) -> Result<CompanyView, String> {
+    require_session(&state)?;
+    company_view(&state)
+}
+
+/// Records the seller on a till that stands alone. Owner-only.
+///
+/// Refused on a till linked to a back office: there the office keeps the profile and
+/// sends it down, and a second copy edited here would print a different shop on this
+/// till's bills until the next pull quietly put it back.
+#[tauri::command]
+pub fn save_company_profile(
+    profile: CompanyProfile,
+    state: State<'_, AppState>,
+) -> Result<CompanyView, String> {
+    require_owner(&state)?;
+    {
+        let mut db = state.db();
+        if linked_to_office(&db)? {
+            return Err("This till is linked to a back office. Change the company details \
+                        there; they reach this till on the next sync."
+                .to_string());
+        }
+        db.save_company_profile(&profile).map_err(|e| e.to_string())?;
+    }
+    company_view(&state)
+}
+
 /// What the Sync screen shows about this node's numbering.
 #[derive(Debug, Clone, Serialize)]
 pub struct SeriesTagView {
@@ -1151,6 +1209,9 @@ pub struct NewItemPayload {
     /// one, which is most of a services catalogue and all loose goods.
     #[serde(default)]
     pub barcode: Option<String>,
+    /// The HSN code of a good or the SAC code of a service. Blank means none.
+    #[serde(default)]
+    pub hsn_sac: Option<String>,
 }
 
 /// Deletes a catalogue record here and tells every other node.
@@ -1229,6 +1290,10 @@ fn check_item(item: &NewItemPayload) -> Result<NewItem, String> {
     // quantity is only ever moved by a sale, a purchase or an adjustment, each of which
     // writes a movement explaining itself. Letting the edit form set it would put a number
     // on the shelf that the history cannot account for.
+    // Checked here as well as in core so the message is the form's, not the database's.
+    let hsn_sac = gst::normalise_hsn_sac(item.hsn_sac.as_deref())
+        .map_err(|_| "HSN/SAC must be 4, 6 or 8 digits.".to_string())?;
+
     let uom = item.uom.trim();
     Ok(NewItem {
         item_code: item.item_code.trim().to_string(),
@@ -1242,6 +1307,7 @@ fn check_item(item: &NewItemPayload) -> Result<NewItem, String> {
         is_stock_tracked: item.is_stock_tracked,
         low_stock_threshold: threshold,
         barcode: barcode.map(str::to_string),
+        hsn_sac,
     })
 }
 

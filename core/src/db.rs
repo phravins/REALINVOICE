@@ -27,7 +27,7 @@ const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst
 /// [`INVOICE_COLUMNS`] exists: the stock columns were added to four queries at once, and
 /// the fifth one somebody writes next year has to get them for free.
 const ITEM_COLUMNS: &str = "id, item_code, description, rate, tax_rate, uom, custom,
-     is_stock_tracked, stock_quantity, low_stock_threshold, barcode";
+     is_stock_tracked, stock_quantity, low_stock_threshold, barcode, hsn_sac";
 
 /// Every column of `quotations`, aliased `q.` so one const serves both the single read
 /// and the list query that joins the customer on.
@@ -90,7 +90,13 @@ impl Db {
 
     fn from_connection(mut conn: Connection) -> Result<Self> {
         run_migrations(&mut conn)?;
-        Ok(Self { conn, home_state: DEFAULT_HOME_STATE.to_string() })
+        let mut db = Self { conn, home_state: DEFAULT_HOME_STATE.to_string() };
+        // The seller's state is the company's once one is on file. Until then the
+        // default stands, as it always has.
+        if let Some(profile) = db.company_profile()? {
+            db.home_state = profile.state;
+        }
+        Ok(db)
     }
 
     /// Overrides the seller's home state (default `TN`).
@@ -101,6 +107,202 @@ impl Db {
 
     pub fn home_state(&self) -> &str {
         &self.home_state
+    }
+
+    // ------------------------------------------------------------------ company
+
+    /// The seller, or `None` on a till nobody has told yet.
+    pub fn company_profile(&self) -> Result<Option<CompanyProfile>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT legal_name, trade_name, address, state, gstin, pan, phone, email,
+                        bank_name, bank_account, ifsc, upi_id, invoice_terms, updated_at
+                   FROM company_profile WHERE id = 1",
+                [],
+                |r| {
+                    Ok(CompanyProfile {
+                        legal_name: r.get(0)?,
+                        trade_name: r.get(1)?,
+                        address: r.get(2)?,
+                        state: r.get(3)?,
+                        gstin: r.get(4)?,
+                        pan: r.get(5)?,
+                        phone: r.get(6)?,
+                        email: r.get(7)?,
+                        bank_name: r.get(8)?,
+                        bank_account: r.get(9)?,
+                        ifsc: r.get(10)?,
+                        upi_id: r.get(11)?,
+                        invoice_terms: r.get(12)?,
+                        updated_at: r.get(13)?,
+                    })
+                },
+            )
+            .optional()?)
+    }
+
+    /// Records the seller as entered on this till, and makes its state the home state.
+    ///
+    /// For a till that stands alone. One linked to a back office takes the profile from
+    /// the pull instead, and the app refuses this there: two places editing one seller
+    /// would print two different shops. Nothing here is queued for sync.
+    ///
+    /// The same rules the back office applies: a legal name and a state are required, a
+    /// GSTIN must be well formed and issued in that state, and the PAN is taken from the
+    /// GSTIN when one is given and the PAN box was left empty.
+    pub fn save_company_profile(&mut self, new: &CompanyProfile) -> Result<CompanyProfile> {
+        fn text(v: &Option<String>) -> Option<String> {
+            v.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(String::from)
+        }
+        fn upper(v: &Option<String>) -> Option<String> {
+            text(v).map(|t| t.to_ascii_uppercase())
+        }
+
+        let legal_name = new.legal_name.trim().to_string();
+        if legal_name.is_empty() {
+            return Err(CoreError::Invalid("the legal name is required".into()));
+        }
+        if legal_name.chars().count() > 160 {
+            return Err(CoreError::Invalid("the legal name is longer than 160 characters".into()));
+        }
+        let state = new.state.trim().to_ascii_uppercase();
+        if gst::state_gst_code(&state).is_none() {
+            return Err(CoreError::Invalid(format!("{state} is not a state or union territory")));
+        }
+        let gstin = upper(&new.gstin);
+        if let Some(g) = &gstin {
+            gst::validate_gstin(g, &state)?;
+        }
+        let pan = upper(&new.pan).or_else(|| gstin.as_deref().and_then(gst::pan_from_gstin));
+        if let Some(p) = &pan {
+            let b = p.as_bytes();
+            let ok = b.len() == 10
+                && b[0..5].iter().all(u8::is_ascii_uppercase)
+                && b[5..9].iter().all(u8::is_ascii_digit)
+                && b[9].is_ascii_uppercase();
+            if !ok {
+                return Err(CoreError::Invalid(format!("{p} is not a valid PAN")));
+            }
+        }
+        let ifsc = upper(&new.ifsc);
+        if let Some(code) = &ifsc {
+            let b = code.as_bytes();
+            let ok = b.len() == 11
+                && b[0..4].iter().all(u8::is_ascii_uppercase)
+                && b[4] == b'0'
+                && b[5..].iter().all(u8::is_ascii_alphanumeric);
+            if !ok {
+                return Err(CoreError::Invalid(format!("{code} is not a valid IFSC")));
+            }
+        }
+        let email = text(&new.email);
+        if let Some(e) = &email {
+            let ok = e.split('@').count() == 2
+                && !e.starts_with('@')
+                && !e.ends_with('@')
+                && !e.contains([',', ';', ' ']);
+            if !ok {
+                return Err(CoreError::Invalid(format!("{e} is not an email address")));
+            }
+        }
+
+        let profile = CompanyProfile {
+            legal_name,
+            trade_name: text(&new.trade_name),
+            address: text(&new.address),
+            state,
+            gstin,
+            pan,
+            phone: text(&new.phone),
+            email,
+            bank_name: text(&new.bank_name),
+            bank_account: text(&new.bank_account),
+            ifsc,
+            upi_id: text(&new.upi_id),
+            invoice_terms: text(&new.invoice_terms),
+            updated_at: None,
+        };
+        self.write_company_profile(None, &profile)?;
+        self.company_profile()?.ok_or_else(|| CoreError::NotFound("company profile".into()))
+    }
+
+    /// Writes the one profile row and takes its state as the home state.
+    fn write_company_profile(&mut self, uid: Option<&str>, p: &CompanyProfile) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO company_profile
+                 (id, uid, legal_name, trade_name, address, state, gstin, pan, phone, email,
+                  bank_name, bank_account, ifsc, upi_id, invoice_terms, updated_at)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
+                     datetime('now'))
+             ON CONFLICT (id) DO UPDATE SET
+                 uid = COALESCE(excluded.uid, company_profile.uid),
+                 legal_name = excluded.legal_name, trade_name = excluded.trade_name,
+                 address = excluded.address, state = excluded.state, gstin = excluded.gstin,
+                 pan = excluded.pan, phone = excluded.phone, email = excluded.email,
+                 bank_name = excluded.bank_name, bank_account = excluded.bank_account,
+                 ifsc = excluded.ifsc, upi_id = excluded.upi_id,
+                 invoice_terms = excluded.invoice_terms, updated_at = excluded.updated_at",
+            params![
+                uid,
+                p.legal_name,
+                p.trade_name,
+                p.address,
+                p.state,
+                p.gstin,
+                p.pan,
+                p.phone,
+                p.email,
+                p.bank_name,
+                p.bank_account,
+                p.ifsc,
+                p.upi_id,
+                p.invoice_terms
+            ],
+        )?;
+        self.home_state = p.state.clone();
+        Ok(())
+    }
+
+    /// Takes the company profile the back office sent.
+    ///
+    /// The office has already validated it, and it is the authority, so it is stored as
+    /// sent rather than checked again — a till refusing its own office's GSTIN would only
+    /// leave it printing an older one. The two things a bill cannot do without are still
+    /// insisted on: a name, and a state the till recognises. A state the office could not
+    /// put in two letters keeps the one this till already had.
+    fn apply_company_profile(&mut self, row: &RemoteRow) -> Result<()> {
+        let field = |key: &str| {
+            row.payload
+                .get(key)
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(String::from)
+        };
+        let legal_name = field("legal_name")
+            .ok_or_else(|| CoreError::Invalid("a company profile must have a name".into()))?;
+        let state = field("state")
+            .map(|s| s.to_ascii_uppercase())
+            .filter(|s| gst::state_gst_code(s).is_some())
+            .unwrap_or_else(|| self.home_state.clone());
+        let profile = CompanyProfile {
+            legal_name,
+            trade_name: field("trade_name"),
+            address: field("address"),
+            state,
+            gstin: field("gstin"),
+            pan: field("pan"),
+            phone: field("phone"),
+            email: field("email"),
+            bank_name: field("bank_name"),
+            bank_account: field("bank_account"),
+            ifsc: field("ifsc"),
+            upi_id: field("upi_id"),
+            invoice_terms: field("invoice_terms"),
+            updated_at: None,
+        };
+        self.write_company_profile(Some(&row.uid), &profile)
     }
 
     // ----------------------------------------------------------------- settings
@@ -1066,6 +1268,9 @@ impl Db {
         // NULL as distinct, and every item with `''` as the same.
         let barcode = new.barcode.as_ref().map(|b| b.trim()).filter(|b| !b.is_empty());
 
+        // The back office's rule exactly, so an item saved here is never one it refuses.
+        let hsn_sac = gst::normalise_hsn_sac(new.hsn_sac.as_deref())?;
+
         // Checked here so the message can name the item somebody has to go and look at.
         // The unique index would refuse this anyway, but it would refuse it as
         // "UNIQUE constraint failed: items.barcode", which tells a shopkeeper nothing
@@ -1094,8 +1299,8 @@ impl Db {
                 tx.execute(
                     "UPDATE items SET description = ?1, rate = ?2, tax_rate = ?3, uom = ?4,
                                      custom = ?5, is_stock_tracked = ?6, stock_quantity = ?7,
-                                     low_stock_threshold = ?8, barcode = ?9
-                      WHERE id = ?10",
+                                     low_stock_threshold = ?8, barcode = ?9, hsn_sac = ?10
+                      WHERE id = ?11",
                     params![
                         new.description,
                         new.rate,
@@ -1106,6 +1311,7 @@ impl Db {
                         stock_quantity,
                         low_stock_threshold,
                         barcode,
+                        hsn_sac,
                         id,
                     ],
                 )?;
@@ -1115,8 +1321,8 @@ impl Db {
                 tx.execute(
                     "INSERT INTO items (item_code, description, rate, tax_rate, uom, custom,
                                         is_stock_tracked, stock_quantity, low_stock_threshold,
-                                        barcode)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+                                        barcode, hsn_sac)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
                     params![
                         code,
                         new.description,
@@ -1128,6 +1334,7 @@ impl Db {
                         stock_quantity,
                         low_stock_threshold,
                         barcode,
+                        hsn_sac,
                     ],
                 )?;
                 (tx.last_insert_rowid(), SyncOp::Insert)
@@ -1146,6 +1353,7 @@ impl Db {
             stock_quantity,
             low_stock_threshold,
             barcode: barcode.map(|b| b.to_string()),
+            hsn_sac,
         };
         enqueue(&tx, "items", item.id, op, &item)?;
         tx.commit()?;
@@ -1259,6 +1467,7 @@ impl Db {
             // A one-off is typed at the counter for one bill. There is nothing printed
             // on it to scan.
             barcode: None,
+            hsn_sac: None,
         })
     }
 
@@ -1635,7 +1844,7 @@ impl Db {
             enqueue(&tx, "invoice_lines", stored.id, SyncOp::Update, &moved)?;
         }
 
-        let line_id = insert_line(&tx, invoice_id, item_id, &billed, &computed)?;
+        let (line_id, hsn_sac) = insert_line(&tx, invoice_id, item_id, &billed, &computed)?;
         tx.execute(
             "UPDATE invoices
                 SET pre_discount_subtotal = ?1, discount_amount = ?2,
@@ -1692,6 +1901,7 @@ impl Db {
             discount_amount: computed.discount_amount,
             invoice_discount_share: computed.invoice_discount_share,
             taxable_value: computed.taxable_value,
+            hsn_sac,
         })
     }
 
@@ -1779,7 +1989,7 @@ impl Db {
         let mut stmt = self.conn.prepare(
             "SELECT l.id, l.invoice_id, l.item_id, l.qty, l.rate, l.tax_rate, l.line_total,
                     l.discount_type, l.discount_value, l.discount_amount,
-                    l.invoice_discount_share, l.taxable_value,
+                    l.invoice_discount_share, l.taxable_value, l.hsn_sac,
                     it.item_code, it.description, it.uom, it.custom
                FROM invoice_lines l
                JOIN items it ON it.id = l.item_id
@@ -1789,10 +1999,10 @@ impl Db {
         let rows = stmt.query_map([id], |row| {
             Ok(InvoiceDetailLine {
                 line: line_from_row(row)?,
-                item_code: row.get(12)?,
-                description: row.get(13)?,
-                uom: row.get(14)?,
-                custom: row.get::<_, i64>(15)? != 0,
+                item_code: row.get(13)?,
+                description: row.get(14)?,
+                uom: row.get(15)?,
+                custom: row.get::<_, i64>(16)? != 0,
             })
         })?;
 
@@ -1825,7 +2035,7 @@ impl Db {
         let mut stmt = self.conn.prepare(
             "SELECT id, invoice_id, item_id, qty, rate, tax_rate, line_total,
                     discount_type, discount_value, discount_amount, invoice_discount_share,
-                    taxable_value
+                    taxable_value, hsn_sac
                FROM invoice_lines
               WHERE invoice_id = ?1
               ORDER BY id",
@@ -4611,11 +4821,18 @@ impl Db {
 
         // Not a table but an event about one: the office cancelled one of this till's
         // bills. It changes columns on that invoice and nothing else.
-        if row.table_name == crate::sync::INVOICE_CANCELLATIONS {
+        //
+        // Nor is the company profile: one row, the seller, which the office owns.
+        let event = row.table_name.as_str();
+        if event == crate::sync::INVOICE_CANCELLATIONS || event == crate::sync::COMPANY_PROFILE {
             let held = self.held_stamp(&row.table_name, &row.uid)?;
             let decision = merge(&row.table_name, held.as_ref(), &row.stamp(), op);
-            if decision == Decision::Accept {
-                self.apply_cancellation(row)?;
+            if decision == Decision::Accept && op != SyncOp::Delete {
+                if event == crate::sync::COMPANY_PROFILE {
+                    self.apply_company_profile(row)?;
+                } else {
+                    self.apply_cancellation(row)?;
+                }
                 self.remember_applied(row)?;
             }
             return Ok(Applied {
@@ -5361,13 +5578,19 @@ fn insert_line(
     item_id: i64,
     billed: &DiscountedLine,
     computed: &PricedLine,
-) -> Result<i64> {
+) -> Result<(i64, Option<String>)> {
+    // The item's code as it stands now, frozen onto the line. Read inside the same
+    // transaction as the insert, so the bill carries the code the item had when it sold.
+    let hsn_sac: Option<String> = tx
+        .query_row("SELECT hsn_sac FROM items WHERE id = ?1", [item_id], |r| r.get(0))
+        .optional()?
+        .flatten();
     tx.execute(
         "INSERT INTO invoice_lines
              (invoice_id, item_id, qty, rate, tax_rate, line_total,
               discount_type, discount_value, discount_amount, invoice_discount_share,
-              taxable_value)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+              taxable_value, hsn_sac)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
         params![
             invoice_id,
             item_id,
@@ -5380,6 +5603,7 @@ fn insert_line(
             computed.discount_amount,
             computed.invoice_discount_share,
             computed.taxable_value,
+            hsn_sac,
         ],
     )?;
     let id = tx.last_insert_rowid();
@@ -5397,9 +5621,10 @@ fn insert_line(
         discount_amount: computed.discount_amount,
         invoice_discount_share: computed.invoice_discount_share,
         taxable_value: computed.taxable_value,
+        hsn_sac: hsn_sac.clone(),
     };
     enqueue(tx, "invoice_lines", id, SyncOp::Insert, &line)?;
-    Ok(id)
+    Ok((id, hsn_sac))
 }
 
 /* ----------------------------------------------------- suppressing the log
@@ -5771,6 +5996,7 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Item> {
         stock_quantity: row.get(8)?,
         low_stock_threshold: row.get(9)?,
         barcode: row.get(10)?,
+        hsn_sac: row.get(11)?,
     })
 }
 
@@ -5875,6 +6101,7 @@ fn line_from_row(row: &Row<'_>) -> rusqlite::Result<InvoiceLine> {
         discount_amount: row.get(9)?,
         invoice_discount_share: row.get(10)?,
         taxable_value: row.get(11)?,
+        hsn_sac: row.get(12)?,
     })
 }
 

@@ -84,6 +84,7 @@ pub fn demo_items() -> Vec<NewItem> {
             barcode: Some("8901234500017".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
+            hsn_sac: Some("9403".into()),
         },
         NewItem {
             item_code: "ABCOS-ENT-LIC".into(),
@@ -95,6 +96,7 @@ pub fn demo_items() -> Vec<NewItem> {
             barcode: None,
             is_stock_tracked: false,
             low_stock_threshold: None,
+            hsn_sac: Some("997331".into()),
         },
         NewItem {
             item_code: "CEM-OPC-53".into(),
@@ -106,6 +108,7 @@ pub fn demo_items() -> Vec<NewItem> {
             barcode: Some("8901234500024".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
+            hsn_sac: Some("2523".into()),
         },
         NewItem {
             item_code: "TMT-12MM".into(),
@@ -117,6 +120,7 @@ pub fn demo_items() -> Vec<NewItem> {
             barcode: Some("8901234500031".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
+            hsn_sac: Some("7214".into()),
         },
         NewItem {
             item_code: "PVC-PIPE-4".into(),
@@ -128,6 +132,7 @@ pub fn demo_items() -> Vec<NewItem> {
             barcode: Some("8901234500048".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
+            hsn_sac: Some("3917".into()),
         },
         NewItem {
             item_code: "PAINT-WH-20".into(),
@@ -139,6 +144,7 @@ pub fn demo_items() -> Vec<NewItem> {
             barcode: Some("8901234500055".into()),
             is_stock_tracked: true,
             low_stock_threshold: None,
+            hsn_sac: Some("3209".into()),
         },
         NewItem {
             item_code: "SAND-M-UNIT".into(),
@@ -150,6 +156,7 @@ pub fn demo_items() -> Vec<NewItem> {
             barcode: None,
             is_stock_tracked: true,
             low_stock_threshold: None,
+            hsn_sac: Some("2505".into()),
         },
     ]
 }
