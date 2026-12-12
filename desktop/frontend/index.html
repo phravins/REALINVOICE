@@ -310,19 +310,27 @@
                   data-page="inventory" data-view="purchase" hidden>
             <span class="hero-arrow-left size-4" aria-hidden="true"></span> All items
           </button>
+          <button class="btn btn-primary btn-sm" id="cu-new" type="button" data-page="customers" hidden>
+            <span class="hero-plus size-4" aria-hidden="true"></span> New customer
+          </button>
+          <button class="btn btn-ghost btn-sm" id="cf-back" type="button"
+                  data-page="customers" data-view="customer-form" hidden>
+            <span class="hero-arrow-left size-4" aria-hidden="true"></span> Back
+          </button>
+          <button class="btn btn-ghost btn-sm" id="lg-edit" type="button"
+                  data-page="customers" data-view="ledger" hidden>
+            <span class="hero-pencil-square size-4" aria-hidden="true"></span> Edit
+          </button>
           <button class="btn btn-ghost btn-sm" id="lg-back" type="button"
                   data-page="customers" data-view="ledger" hidden>
             <span class="hero-arrow-left size-4" aria-hidden="true"></span> All customers
-          </button>
-          <button class="btn btn-ghost btn-sm text-neg" id="lg-delete" type="button"
-                  data-page="customers" data-view="ledger" data-owner hidden>
-            <span class="hero-trash size-4" aria-hidden="true"></span> Delete
           </button>
           <button class="btn btn-primary btn-sm" id="lg-pay" type="button"
                   data-page="customers" data-view="ledger" hidden>
             <span class="hero-banknotes size-4" aria-hidden="true"></span> Record payment
           </button>
-          <button class="btn btn-primary btn-sm" id="page-new-invoice" type="button" hidden>
+          <button class="btn btn-primary btn-sm" id="page-new-invoice" type="button"
+                  data-page="history" hidden>
             <span class="hero-plus size-4" aria-hidden="true"></span> New invoice
           </button>
           <!-- Real state, not a stub: filled by loadSyncBadge() from the push worker. It
@@ -634,6 +642,8 @@
               </button>
               <button id="quote-save" type="button" hidden class="btn btn-primary">Save quotation</button>
               <button id="quote-convert" type="button" hidden class="btn">Convert to invoice</button>
+              <button id="bill-cancel" type="button" class="btn btn-ghost w-full">Cancel</button>
+              <p class="text-xs text-ink-3" id="bill-hint">Choose an item on at least one line.</p>
               <p class="text-xs text-ink-3" id="action-msg"></p>
             </div>
 
@@ -883,6 +893,7 @@
 
           <div class="viewbar justify-between text-ink-2">
             <span class="tnum" id="catalogue-count"></span>
+            <span class="text-xs" id="catalogue-msg" aria-live="polite"></span>
             <span class="tnum" id="catalogue-low"></span>
           </div>
 
@@ -1018,11 +1029,6 @@
                 <button type="submit" id="it-save" class="btn btn-primary">Save item</button>
                 <button type="button" id="it-cancel" class="btn btn-ghost">Cancel</button>
                 <span class="text-xs text-ink-2" id="it-msg" aria-live="polite"></span>
-                <!-- Last, and away from Save: an owner-only action that cannot be undone
-                     should not sit under the hand reaching for the primary. -->
-                <button type="button" id="it-delete" class="btn btn-ghost ml-auto text-neg" hidden>
-                  <span class="hero-trash size-4" aria-hidden="true"></span> Delete item
-                </button>
               </div>
             </form>
 
@@ -1137,6 +1143,17 @@
             <p class="empty-title">Nothing billed in this period</p>
             <p class="text-ink-2">Pick a longer period, or raise an invoice.</p>
           </div>
+
+          <!-- The web's dashboard Shortcuts, each going where the web's does. -->
+          <section>
+            <div class="mb-3"><h2 class="section-title mb-0">Shortcuts</h2></div>
+            <div class="flex flex-wrap gap-2" id="an-shortcuts">
+              <button type="button" class="btn btn-sm" data-shortcut="today">Today's invoices</button>
+              <button type="button" class="btn btn-sm" data-shortcut="new-invoice">New invoice</button>
+              <button type="button" class="btn btn-sm" data-shortcut="reports">GST reports</button>
+              <button type="button" class="btn btn-sm" data-shortcut="customers">Customers</button>
+            </div>
+          </section>
         </div>
       </section>
 
@@ -1518,6 +1535,7 @@
 
           <div class="viewbar justify-between text-ink-2">
             <span class="tnum" id="customers-count"></span>
+            <span class="text-xs" id="customers-msg" aria-live="polite"></span>
             <span class="tnum" id="customers-owed"></span>
           </div>
 
@@ -1647,6 +1665,54 @@
             </section>
           </div>
         </div>
+
+        <!-- One customer's details, as the web's customer form: new or edit. -->
+        <div class="panel-body" id="customer-form-card" hidden>
+          <div class="grid max-w-5xl gap-10 lg:grid-cols-[minmax(0,1fr)_18rem]">
+            <form id="customer-form" class="space-y-8" autocomplete="off" novalidate>
+              <section>
+                <div class="mb-3"><h2 class="section-title mb-0">Business</h2></div>
+                <div class="grid gap-5">
+                  <div class="field mb-0">
+                    <label for="cf-name" class="field-label">Name</label>
+                    <input id="cf-name" type="text" maxlength="160" placeholder="Vaanavil Systems Pvt Ltd" class="input w-full" />
+                  </div>
+                  <div class="field mb-0 sm:max-w-[calc(50%-0.625rem)]">
+                    <label for="cf-mobile" class="field-label">Mobile</label>
+                    <input id="cf-mobile" type="tel" placeholder="98400 11223" class="input w-full tnum" />
+                    <p class="field-hint">How the till finds them at the counter.</p>
+                  </div>
+                </div>
+              </section>
+              <section>
+                <div class="mb-3">
+                  <h2 class="section-title mb-0">Tax registration</h2>
+                  <p class="mt-0.5 text-ink-2">Leave the GSTIN blank for an unregistered customer.</p>
+                </div>
+                <div class="grid gap-5 sm:grid-cols-2">
+                  <div class="field mb-0">
+                    <label for="cf-gstin" class="field-label">GSTIN</label>
+                    <input id="cf-gstin" type="text" maxlength="15" spellcheck="false" placeholder="33AABCV1234M1ZG" class="input w-full uppercase" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="cf-pos" class="field-label">Place of supply</label>
+                    <select id="cf-pos" class="select w-full"></select>
+                  </div>
+                </div>
+              </section>
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="submit" id="cf-save" class="btn btn-primary">Add customer</button>
+                <button type="button" id="cf-cancel" class="btn btn-ghost">Cancel</button>
+                <span class="text-xs text-ink-2" id="cf-msg" aria-live="polite"></span>
+              </div>
+            </form>
+            <!-- The web's "How they are taxed". -->
+            <aside class="h-fit border-y border-line py-5 lg:mt-[1.85rem]">
+              <p class="text-2xs font-semibold uppercase tracking-wider text-ink-4">How they are taxed</p>
+              <p class="mt-2 text-ink-3" id="cf-tax">Choose a place of supply, or type a GSTIN, to see which GST applies.</p>
+            </aside>
+          </div>
+        </div>
       </section>
 
       <!-- Owner-only. Lists who can sign in on this machine and adds more. There is no
@@ -1726,6 +1792,36 @@
         </div>
       </section>
     </main>
+
+    <!-- The web's confirm box (its root layout's #app-confirm), opened by askConfirm() in
+         place of the browser's own confirm() and prompt(): those look like nothing else
+         in the app, and some desktop webviews do not show them at all, which leaves the
+         button that asked looking dead. The optional field serves a rename. -->
+    <dialog id="app-confirm" aria-labelledby="app-confirm-title" aria-describedby="app-confirm-message"
+            class="m-auto w-[calc(100%-2rem)] max-w-md rounded-[var(--ta-radius-md)] border border-line bg-surface p-0 text-ink shadow-[var(--shadow-pop)]">
+      <form method="dialog" class="p-5" id="app-confirm-form">
+        <div class="flex items-start gap-3">
+          <span data-confirm-icon="default"
+                class="flex size-8 shrink-0 items-center justify-center rounded-full bg-subtle text-ink-2">
+            <span class="hero-question-mark-circle size-5" aria-hidden="true"></span>
+          </span>
+          <span data-confirm-icon="danger" hidden
+                class="flex size-8 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+            <span class="hero-exclamation-triangle size-5" aria-hidden="true"></span>
+          </span>
+          <div class="min-w-0 flex-1">
+            <h2 id="app-confirm-title" class="text-sm font-semibold">Please confirm</h2>
+            <p id="app-confirm-message" class="mt-1 text-sm text-ink-2 whitespace-pre-line"></p>
+            <input id="app-confirm-input" type="text" autocomplete="off" class="input mt-3 w-full" hidden />
+          </div>
+        </div>
+        <div class="mt-5 flex justify-end gap-2">
+          <button type="submit" value="cancel" class="btn btn-sm" id="app-confirm-cancel">Cancel</button>
+          <button type="submit" value="ok" class="btn btn-primary btn-sm" id="app-confirm-ok">Confirm</button>
+          <button type="submit" value="ok" class="btn btn-danger btn-sm" id="app-confirm-ok-danger" hidden>Confirm</button>
+        </div>
+      </form>
+    </dialog>
 
     <!-- Asked for when a cashier discounts past the shop's limit. Credentials rather
          than a flag: the check that matters runs in Rust on the way to the save, and this
