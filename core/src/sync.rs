@@ -699,6 +699,10 @@ pub const SYNC_TABLES: &[TableSpec] = &[
 /// [`class_of`], so a replay merges to "already have".
 pub const INVOICE_CANCELLATIONS: &str = "invoice_cancellations";
 
+/// The seller's own details, as the back office keeps them. One row, never deleted;
+/// applied into the till's `company_profile` table, which nothing on a linked till edits.
+pub const COMPANY_PROFILE: &str = "company_profile";
+
 pub fn spec_for(table: &str) -> Option<&'static TableSpec> {
     SYNC_TABLES.iter().find(|s| s.table == table)
 }

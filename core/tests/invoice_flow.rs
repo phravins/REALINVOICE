@@ -99,6 +99,7 @@ fn sync_queue_picks_up_the_invoice_and_every_line() {
             low_stock_threshold: None,
             barcode: None,
             custom: false,
+            hsn_sac: None,
         })
         .unwrap();
 
@@ -1193,6 +1194,7 @@ fn adding_an_item_puts_it_in_the_catalogue_and_the_sync_queue() {
             low_stock_threshold: None,
             barcode: None,
             custom: false,
+            hsn_sac: None,
         })
         .unwrap();
 
@@ -2341,6 +2343,7 @@ fn clearing_demo_data_twice_is_harmless_and_spares_real_rows() {
             low_stock_threshold: None,
             barcode: None,
             custom: false,
+            hsn_sac: None,
         })
         .unwrap();
     let real_customer = db
@@ -2923,6 +2926,7 @@ fn a_discounted_invoice_is_unchanged_by_a_later_price_change() {
         is_stock_tracked: false,
         low_stock_threshold: None,
         barcode: None,
+        hsn_sac: None,
     })
     .unwrap();
     db.set_customer_price_list(buyer.id, Some(wholesale.id)).unwrap();

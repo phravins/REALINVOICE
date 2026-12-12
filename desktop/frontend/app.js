@@ -727,6 +727,7 @@
   var SETTINGS_PAGES = {
     profile: { icon: "hero-user-circle", subtitle: "Your account on this till" },
     appearance: { icon: "hero-swatch", subtitle: "How this till looks" },
+    company: { icon: "hero-building-office-2", subtitle: "Who is selling, as every invoice prints it" },
     numbering: { icon: "hero-hashtag", subtitle: "This till's invoice series" },
     pricelists: { icon: "hero-scale", subtitle: "What each kind of customer pays" },
     discount: { icon: "hero-receipt-percent", subtitle: "How far a cashier may discount" },
@@ -894,6 +895,9 @@
     // word comes from the nav item that opened it, which is the same word the user just
     // clicked — one source, so the two can never disagree.
     setPageTitle(name);
+    // The seller can change under a linked till on any pull; re-read it on the way into
+    // every screen, so the next document drawn names the office's current details.
+    refreshCompany();
     var keys = $("shortcuts");
     if (keys) keys.hidden = name !== "billing";
 
@@ -956,6 +960,7 @@
       pageEl.hidden = pageEl.dataset.settingsPage !== key;
     });
     if (key === "numbering") refreshSeries();
+    if (key === "company") { renderCompany(); refreshCompany(); }
     if (currentPane === "settings") {
       lightNav("settings");
       setPageTitle("settings");
@@ -2595,6 +2600,8 @@
         description: entry.description,
         uom: entry.uom,
         custom: entry.custom,
+        // The code the line was billed under, frozen when it was written.
+        hsn_sac: entry.line.hsn_sac || null,
         qty: entry.line.qty,
         rate: entry.line.rate,
         tax_rate: entry.line.tax_rate,
@@ -2719,28 +2726,43 @@
   var tillNode = "";
 
   /**
-   * The tax summary: taxable value and tax by GST rate. The till keeps no HSN code, so the
-   * rows are by rate, under "—" as the web prints a missing code. Each row's tax is worked
-   * from its taxable value; the last row takes up any paisa of rounding so the table adds
-   * up to the invoice's own CGST, SGST and IGST exactly.
+   * The seller, from `company_profile`: `{ profile, managed_by_office, home_state }`.
+   * `profile` is null until somebody fills it in (or the office sends it).
+   */
+  var company = null;
+
+  /**
+   * The tax summary: taxable value and tax by HSN/SAC code and GST rate, grouped and
+   * ordered as the web's `Tax.hsn_summary` — by code, then rate, with a line that has no
+   * code under "—". Each row's tax is worked from its taxable value; the last row takes up
+   * any paisa of rounding so the table adds up to the invoice's own CGST, SGST and IGST.
    */
   function taxSummary(invoice, lines) {
-    var byRate = {};
+    var groups = {};
     var order = [];
     lines.forEach(function (line) {
-      var key = String(Number(line.tax_rate));
-      if (!(key in byRate)) { byRate[key] = 0; order.push(key); }
-      byRate[key] += line.total;
+      var hsn = line.hsn_sac || "";
+      var key = hsn + "|" + Number(line.tax_rate);
+      if (!(key in groups)) {
+        groups[key] = { hsn: hsn, rate: Number(line.tax_rate), total: 0 };
+        order.push(key);
+      }
+      groups[key].total += line.total;
     });
-    // Spread a bill-level discount across the rates in proportion, so the taxable column
+    order.sort(function (a, b) {
+      var x = groups[a], y = groups[b];
+      return x.hsn < y.hsn ? -1 : x.hsn > y.hsn ? 1 : x.rate - y.rate;
+    });
+    // Spread a bill-level discount across the rows in proportion, so the taxable column
     // sums to the invoice's taxable value.
-    var linesTaxable = order.reduce(function (sum, k) { return sum + byRate[k]; }, 0);
+    var linesTaxable = order.reduce(function (sum, k) { return sum + groups[k].total; }, 0);
     var scale = linesTaxable > 0 ? invoice.subtotal / linesTaxable : 1;
     var intra = !(invoice.igst > 0);
     var rows = order.map(function (k) {
-      var taxable = gstRound(byRate[k] * scale);
-      var tax = gstRound((taxable * Number(k)) / 100);
-      return { rate: Number(k), taxable: taxable, half: gstRound(tax / 2), tax: tax };
+      var g = groups[k];
+      var taxable = gstRound(g.total * scale);
+      var tax = gstRound((taxable * g.rate) / 100);
+      return { hsn: g.hsn, rate: g.rate, taxable: taxable, half: gstRound(tax / 2), tax: tax };
     });
     if (rows.length) {
       var last = rows[rows.length - 1];
@@ -2769,7 +2791,8 @@
           ? '<td class="invoice-number">' + (r.rate / 2) + '%</td><td class="invoice-number">' + rupees(r.half) +
             '</td><td class="invoice-number">' + (r.rate / 2) + '%</td><td class="invoice-number">' + rupees(r.half) + "</td>"
           : '<td class="invoice-number">' + r.rate + '%</td><td class="invoice-number">' + rupees(r.tax) + "</td>";
-        return "<tr><td>—</td><td class=\"invoice-number\">" + rupees(r.taxable) + "</td>" + cells +
+        return "<tr><td>" + (r.hsn ? escapeHtml(r.hsn) : "—") + '</td><td class="invoice-number">' +
+          rupees(r.taxable) + "</td>" + cells +
           '<td class="invoice-number">' + rupees(intra ? r.half * 2 : r.tax) + "</td></tr>";
       }).join("") +
       "</tbody></table></div></section>"
@@ -2783,6 +2806,30 @@
     var lines = detailLines(detail);
     var node = tillNode || "this till";
     var discounted = invoice.discount_amount > 0;
+    // The seller, as the web's `Company.issuer`: the trade name if there is one, else the
+    // legal name, and "RealInvoice" only on a till nobody has told who it is.
+    var co = (company && company.profile) || null;
+    var issuer = co ? co.trade_name || co.legal_name : "RealInvoice";
+    var issuerState = (co && co.state) || (company && company.home_state) || "TN";
+    var pan = co && (co.pan || (co.gstin ? co.gstin.slice(2, 12) : ""));
+    function para(text, cls) {
+      return text ? "<p" + (cls ? ' class="' + cls + '"' : "") + ">" + escapeHtml(text) + "</p>" : "";
+    }
+    var supplier =
+      '<p class="invoice-party-name">' + escapeHtml(issuer) + "</p>" +
+      (co ? para(co.address, "invoice-preserve-lines") : "") +
+      (co && co.gstin ? "<p>GSTIN: <strong>" + escapeHtml(co.gstin) + "</strong></p>" : "") +
+      (pan ? "<p>PAN: " + escapeHtml(pan) + "</p>" : "") +
+      "<p>State: " + escapeHtml(stateName(issuerState)) + "</p>" +
+      (co ? para(co.email) + para(co.phone) : "") +
+      "<p>Billing desk · " + escapeHtml(node) + "</p>";
+    var payTo =
+      (co ? para(co.invoice_terms, "invoice-preserve-lines") : "") +
+      (co && co.bank_account
+        ? '<p id="invoice-bank">Bank: ' + escapeHtml(co.bank_name || "") + " · A/c " +
+          escapeHtml(co.bank_account) + " · IFSC " + escapeHtml(co.ifsc || "") + "</p>"
+        : "") +
+      (co && co.upi_id ? "<p>UPI: " + escapeHtml(co.upi_id) + "</p>" : "");
 
     var lineRows = lines.map(function (line, index) {
       return (
@@ -2791,7 +2838,7 @@
         '<td class="invoice-item"><span class="invoice-item-name">' + escapeHtml(line.description) + "</span>" +
         '<span class="invoice-item-code">' + (line.custom ? "One-off" : escapeHtml(line.item_code)) +
         (line.uom ? " · " + escapeHtml(line.uom) : "") + "</span></td>" +
-        '<td class="invoice-nowrap">—</td>' +
+        '<td class="invoice-nowrap">' + (line.hsn_sac ? escapeHtml(line.hsn_sac) : "—") + "</td>" +
         '<td class="invoice-number">' + escapeHtml(String(line.qty)) +
         (line.uom ? '<span class="invoice-unit"> ' + escapeHtml(line.uom) + "</span>" : "") + "</td>" +
         '<td class="invoice-number">' + rupees(line.rate) +
@@ -2827,16 +2874,13 @@
       '<header class="invoice-document-header">' +
       '<div class="invoice-brand"><div class="invoice-brand-mark" aria-hidden="true">' +
       '<span class="hero-receipt-percent"></span></div><div>' +
-      '<p class="invoice-brand-name">RealInvoice</p>' +
+      '<p class="invoice-brand-name">' + escapeHtml(issuer) + "</p>" +
       '<p class="invoice-brand-caption">TAX INVOICE</p></div></div>' +
       '<div class="invoice-heading"><h2>' + escapeHtml(invoice.invoice_no) + "</h2>" +
       "<p>Issued " + escapeHtml(shortDate(invoice.date)) + "</p>" +
       '<span class="invoice-desk">' + escapeHtml(node) + "</span></div></header>" +
       '<div class="invoice-parties">' +
-      "<section><h3>Supplier</h3>" +
-      '<p class="invoice-party-name">RealInvoice</p>' +
-      "<p>State: " + escapeHtml(stateName("TN")) + "</p>" +
-      "<p>Billing desk · " + escapeHtml(node) + "</p></section>" +
+      "<section><h3>Supplier</h3>" + supplier + "</section>" +
       "<section><h3>Bill to</h3>" +
       '<p class="invoice-party-name">' + escapeHtml(buyer.name) + "</p>" +
       "<p>" + (buyer.gstin ? "GSTIN " + escapeHtml(buyer.gstin) : "Unregistered") + "</p>" +
@@ -2855,14 +2899,14 @@
       "</tr></thead><tbody>" + lineRows + "</tbody></table></div></section>" +
       taxSummary(invoice, lines) +
       '<div class="invoice-bottom"><section class="invoice-notes"><h3>Notes</h3>' +
-      "<p>Thank you for your business.</p>" +
+      payTo + "<p>Thank you for your business.</p>" +
       '<p class="invoice-amount-caption">Amount in words</p>' +
       '<p class="invoice-amount-words">' + escapeHtml(amountInWords(invoice.grand_total)) + "</p></section>" +
       '<dl class="invoice-totals" aria-label="Invoice totals">' + totals + "</dl></div>" +
       '<div class="invoice-sign-off"><p class="invoice-declaration">Declaration: we declare that ' +
       "this invoice shows the actual price of the goods or services described and that all " +
       "particulars are true and correct.</p>" +
-      '<div class="invoice-signatory"><p>For RealInvoice</p><div class="invoice-signature-space"></div>' +
+      '<div class="invoice-signatory"><p>For ' + escapeHtml(issuer) + "</p>" + '<div class="invoice-signature-space"></div>' +
       "<p>Authorised signatory</p></div></div>" +
       '<footer class="invoice-document-footer"><span>Generated with RealInvoice · subject to the ' +
       "jurisdiction of the supplier's state</span><span>" + escapeHtml(node) + " · " +
@@ -4735,6 +4779,10 @@
               '<td class="whitespace-nowrap font-medium"><button type="button" ' +
               'class="hover:underline" data-edit="' + index + '">' + code + "</button></td>" +
               "<td>" + escapeHtml(item.description) + "</td>" +
+              '<td class="tnum">' + (item.hsn_sac
+                ? escapeHtml(item.hsn_sac)
+                : '<span class="text-xs text-neg" title="Rule 46 requires an HSN/SAC code on a tax invoice">Missing</span>') +
+              "</td>" +
               "<td>" + (item.uom ? escapeHtml(item.uom) : '<span class="text-ink-4">—</span>') + "</td>" +
               '<td class="num">' + rupees(item.rate) + "</td>" +
               '<td class="num">' + escapeHtml(String(Number(item.tax_rate))) + "%</td>" +
@@ -4789,6 +4837,7 @@
     // barcode, and saving blank leaves the column null rather than storing an empty
     // string that a second blank item would then collide with.
     $("it-barcode").value = existing && existing.barcode ? existing.barcode : "";
+    $("it-hsn").value = existing && existing.hsn_sac ? existing.hsn_sac : "";
     $("it-barcode-hint").textContent = "Click here and scan to fill it in";
     $("it-barcode-hint").className = "field-hint";
 
@@ -5026,6 +5075,8 @@
         // Sent as typed; core trims it and turns blank into null, and refuses the save
         // naming the other item if this barcode is already on one.
         barcode: $("it-barcode").value.trim() || null,
+        // Spaces are dropped and the length checked in the command, as the web's form.
+        hsn_sac: $("it-hsn").value.trim() || null,
         is_stock_tracked: $("it-tracked").checked,
         // Blank means no reorder point, which is not a reorder point of zero: zero says
         // "tell me when it is gone", blank says "do not tell me".
@@ -6564,6 +6615,88 @@
   $("sync-now").addEventListener("click", syncNow);
   $("endpoint-form").addEventListener("submit", saveEndpoint);
   $("series-form").addEventListener("submit", saveSeries);
+
+  /* ---------------------------------------------------------------- company */
+
+  var COMPANY_FIELDS = ["legal_name", "trade_name", "address", "phone", "email", "gstin",
+    "pan", "state", "bank_name", "bank_account", "ifsc", "upi_id", "invoice_terms"];
+
+  function refreshCompany() {
+    if (!invoke || !user) return Promise.resolve(company);
+    return invoke("company_profile")
+      .then(function (view) {
+        company = view;
+        if (settingsPage === "company" && currentPane === "settings") renderCompany();
+        return view;
+      })
+      .catch(function () {
+        // Silent: a document drawn meanwhile names the till's last-known seller, and
+        // the screen that needs this most — Settings › Company — says so when it loads.
+        return company;
+      });
+  }
+
+  /** Fills Settings › Company. Read-only for a cashier, and on a till the office runs. */
+  function renderCompany() {
+    var view = company || { profile: null, managed_by_office: false, home_state: "TN" };
+    var p = view.profile || {};
+    var select = $("co-state");
+    if (!select.options.length) {
+      select.innerHTML = '<option value="">Choose a state</option>' +
+        Object.keys(GST_STATES)
+          .sort(function (a, b) { return GST_STATES[a][0] < GST_STATES[b][0] ? -1 : 1; })
+          .map(function (code) {
+            return '<option value="' + code + '">' + escapeHtml(GST_STATES[code][0]) + "</option>";
+          }).join("");
+    }
+    var form = $("company-form");
+    var busy = form.contains(document.activeElement);
+    COMPANY_FIELDS.forEach(function (key) {
+      var el = $("co-" + key);
+      // Do not fight somebody mid-edit.
+      if (!busy) el.value = key === "state" ? (p.state || (view.profile ? "" : view.home_state)) : p[key] || "";
+    });
+    var editable = isOwner() && !view.managed_by_office;
+    Array.prototype.forEach.call(form.querySelectorAll("input, select, textarea"), function (el) {
+      el.disabled = !editable;
+    });
+    $("company-save").hidden = !editable;
+    $("co-office-note").hidden = !view.managed_by_office;
+    $("co-empty-note").hidden = !!view.profile || view.managed_by_office;
+    if (!busy) setMsg("company-msg", "", false);
+  }
+
+  function saveCompany(event) {
+    if (event) event.preventDefault();
+    if (!invoke) return bridgeMissing("save_company_profile");
+    var profile = {};
+    COMPANY_FIELDS.forEach(function (key) {
+      var value = $("co-" + key).value.trim();
+      profile[key] = value === "" ? null : value;
+    });
+    // Both are required by the command's shape; empty strings let core say which.
+    profile.legal_name = profile.legal_name || "";
+    profile.state = profile.state || "";
+    var button = $("company-save");
+    button.disabled = true;
+    setMsg("company-msg", "Saving…", false);
+    invoke("save_company_profile", { profile: profile })
+      .then(function (view) {
+        button.disabled = false;
+        company = view;
+        if (document.activeElement) document.activeElement.blur();
+        renderCompany();
+        setMsg("company-msg", "Saved. Every invoice from now on prints these details.", false);
+        status("Company profile saved.");
+      })
+      .catch(function (err) {
+        button.disabled = false;
+        setMsg("company-msg", errText(err), true);
+      });
+  }
+
+  $("company-form").addEventListener("submit", saveCompany);
+
   $("node-form").addEventListener("submit", saveNode);
   $("auto-sync").addEventListener("change", saveAutoSync);
   // The badge is a shortcut to the page that explains it.

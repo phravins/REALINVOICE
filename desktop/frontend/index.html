@@ -138,6 +138,9 @@
         </div>
         <div>
           <div class="nav-section">Business</div>
+          <button type="button" class="nav-item" data-settings="company" title="Company">
+            <span class="nav-icon hero-building-office-2" aria-hidden="true"></span><span class="truncate">Company</span>
+          </button>
           <button type="button" class="nav-item" data-settings="numbering" title="Numbering">
             <span class="nav-icon hero-hashtag" aria-hidden="true"></span><span class="truncate">Numbering</span>
           </button>
@@ -890,6 +893,7 @@
                   <th class="sno-col cell-id"><span class="th">S.No</span></th>
                   <th><span class="th"><span class="hero-hashtag" aria-hidden="true"></span>Code</span></th>
                   <th><span class="th"><span class="hero-bars-3-bottom-left" aria-hidden="true"></span>Description</span></th>
+                  <th><span class="th"><span class="hero-qr-code" aria-hidden="true"></span>HSN/SAC</span></th>
                   <th><span class="th"><span class="hero-scale" aria-hidden="true"></span>UOM</span></th>
                   <th class="num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Rate</span></th>
                   <th class="num"><span class="th"><span class="hero-receipt-percent" aria-hidden="true"></span>Tax</span></th>
@@ -925,6 +929,12 @@
                   <div class="field">
                     <label for="it-uom" class="field-label">Unit</label>
                     <input id="it-uom" type="text" maxlength="8" placeholder="NOS" class="input w-full" />
+                  </div>
+                  <div class="field sm:col-span-2">
+                    <label for="it-hsn" class="field-label">HSN / SAC code</label>
+                    <input id="it-hsn" type="text" inputmode="numeric" maxlength="11" placeholder="85176290"
+                           autocomplete="off" spellcheck="false" class="input w-full tnum" />
+                    <p class="field-hint">4, 6 or 8 digits — HSN for goods, SAC (starting 99) for services. Printed on every tax invoice and in GSTR-1 table 12.</p>
                   </div>
                   <div class="field sm:col-span-2">
                     <label for="it-desc" class="field-label">Description</label>
@@ -1244,6 +1254,100 @@
                   <span class="hero-moon size-4" aria-hidden="true"></span> Dark</button>
               </div>
             </section>
+          </div>
+
+          <div data-settings-page="company" hidden>
+            <!-- The web's Settings › Company, field for field. Editable here only on a till
+                 that stands alone; a linked till shows the office's copy, read-only. -->
+            <p class="mb-6 callout block" id="co-office-note" hidden>
+              This till is linked to a back office, which keeps the company details. Change them
+              there; they reach this till on the next sync.
+            </p>
+            <p class="mb-6 callout block" id="co-empty-note" hidden>
+              No company details yet. Every tax invoice prints them — fill them in before
+              billing.
+            </p>
+            <form id="company-form" class="space-y-8" autocomplete="off" novalidate>
+              <section>
+                <div class="mb-3"><h2 class="section-title mb-0">Business</h2></div>
+                <div class="grid gap-4 sm:grid-cols-2">
+                  <div class="field mb-0">
+                    <label for="co-legal_name" class="field-label">Legal name</label>
+                    <input id="co-legal_name" name="legal_name" type="text" maxlength="160" required class="input w-full" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="co-trade_name" class="field-label">Trade name (if different)</label>
+                    <input id="co-trade_name" name="trade_name" type="text" maxlength="160" class="input w-full" />
+                  </div>
+                  <div class="field mb-0 sm:col-span-2">
+                    <label for="co-address" class="field-label">Registered address</label>
+                    <textarea id="co-address" name="address" rows="3" maxlength="500" class="textarea w-full"></textarea>
+                  </div>
+                  <div class="field mb-0">
+                    <label for="co-phone" class="field-label">Phone</label>
+                    <input id="co-phone" name="phone" type="tel" class="input w-full" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="co-email" class="field-label">Email</label>
+                    <input id="co-email" name="email" type="email" class="input w-full" />
+                  </div>
+                </div>
+              </section>
+
+              <section>
+                <div class="mb-3">
+                  <h2 class="section-title mb-0">Tax registration</h2>
+                  <p class="mt-0.5 text-ink-2">The state decides CGST + SGST or IGST on every invoice. It must match the GSTIN.</p>
+                </div>
+                <div class="grid gap-4 sm:grid-cols-3">
+                  <div class="field mb-0">
+                    <label for="co-gstin" class="field-label">GSTIN</label>
+                    <input id="co-gstin" name="gstin" type="text" maxlength="15" spellcheck="false" class="input w-full uppercase" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="co-pan" class="field-label">PAN</label>
+                    <input id="co-pan" name="pan" type="text" maxlength="10" spellcheck="false" class="input w-full uppercase" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="co-state" class="field-label">State</label>
+                    <select id="co-state" name="state" class="select w-full"></select>
+                  </div>
+                </div>
+              </section>
+
+              <section>
+                <div class="mb-3">
+                  <h2 class="section-title mb-0">Getting paid</h2>
+                  <p class="mt-0.5 text-ink-2">Printed on invoices so customers know where to pay.</p>
+                </div>
+                <div class="grid gap-4 sm:grid-cols-2">
+                  <div class="field mb-0">
+                    <label for="co-bank_name" class="field-label">Bank</label>
+                    <input id="co-bank_name" name="bank_name" type="text" class="input w-full" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="co-bank_account" class="field-label">Account number</label>
+                    <input id="co-bank_account" name="bank_account" type="text" class="input w-full" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="co-ifsc" class="field-label">IFSC</label>
+                    <input id="co-ifsc" name="ifsc" type="text" maxlength="11" spellcheck="false" class="input w-full uppercase" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="co-upi_id" class="field-label">UPI ID</label>
+                    <input id="co-upi_id" name="upi_id" type="text" class="input w-full" />
+                  </div>
+                  <div class="field mb-0 sm:col-span-2">
+                    <label for="co-invoice_terms" class="field-label">Terms printed on invoices</label>
+                    <textarea id="co-invoice_terms" name="invoice_terms" rows="3" maxlength="2000" class="textarea w-full"></textarea>
+                  </div>
+                </div>
+              </section>
+              <div class="flex flex-wrap items-center gap-3">
+                <button type="submit" id="company-save" class="btn btn-primary">Save company profile</button>
+                <span class="text-xs text-ink-2" id="company-msg" aria-live="polite"></span>
+              </div>
+            </form>
           </div>
 
           <div data-settings-page="numbering" hidden>

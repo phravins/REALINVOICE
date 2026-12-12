@@ -588,6 +588,7 @@ fn new_item(code: &str, rate: f64) -> NewItem {
         is_stock_tracked: false,
         low_stock_threshold: None,
         barcode: None,
+        hsn_sac: None,
     }
 }
 

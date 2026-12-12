@@ -440,6 +440,7 @@ fn a_tracked_items_current_stock_rides_along_with_its_sales() {
         is_stock_tracked: true,
         low_stock_threshold: Some(40.0),
         barcode: None,
+        hsn_sac: None,
     })
     .unwrap();
     db.record_purchase(&NewPurchase {

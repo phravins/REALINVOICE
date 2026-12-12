@@ -42,7 +42,8 @@ If a change fails that, it is a parity bug, and the fix goes in the desktop.
 | Landing | Dashboard | **New invoice** — a till opens on the bill |
 | Keyboard | — | F2 find item, F5 save & print, F9 sync, Esc clear the bill, with their hints under the bill |
 | Sync state | Billing desks (every till) | a *Connected* badge in the topbar, and Settings › Sync (this till) |
-| Screens | Purchases, Vendors, Receipts, GST, Billing desks, Company, Audit log, Backup | Quotations, Price lists, Discount limit, Barcode scanner, Demo data |
+| Screens | Purchases, Vendors, Receipts, GST, Billing desks, Audit log, Backup | Quotations, Price lists, Discount limit, Barcode scanner, Demo data |
+| Company | Settings › Company, where it is edited | Settings › Company, the same form: read-only on a till linked to a back office (the office's copy arrives on the pull as `company_profile`), editable on a till that stands alone |
 | Summary | beside the form only on very wide screens | beside the form from 1024px, sticky: a till keeps its total in sight |
 
 The last row is a difference of *scope*, not of design: the desktop does not list a
@@ -57,6 +58,7 @@ screen it has no data behind, and its own screens are drawn with the web's parts
 | 3 | The bill as the web's invoice form (Invoice details, Line items, Summary), keeping F2/F5/F9/Esc and the scanner | done |
 | 4 | Dashboard (period switcher, stat cards, sparklines, daily chart, breakdown cards), the web's invoice document on screen and on paper, and Reports & exports | done |
 | 5 | Settings as the web's settings shell — the sidebar becomes the settings menu, with Sync and Users & roles inside it — plus the sign-in page, dialogs and toasts | done |
+| 6 | The seller and the codes: Settings › Company, HSN/SAC on items (form and list) and on every invoice line, and the invoice document's supplier, bank, UPI and terms, with the tax summary by HSN/SAC and rate | done |
 
 No screen still uses daisyUI's components: only its radius utilities are compiled, and
 its theme variables point at the web's tokens.

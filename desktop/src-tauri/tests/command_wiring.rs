@@ -1047,6 +1047,7 @@ fn item_payload(rate: f64, tax_rate: f64, uom: &str) -> NewItemPayload {
         is_stock_tracked: false,
         low_stock_threshold: None,
         barcode: None,
+        hsn_sac: None,
     }
 }
 
@@ -2016,6 +2017,7 @@ fn the_item_form_can_turn_stock_tracking_on_and_set_a_reorder_point() {
         is_stock_tracked: true,
         low_stock_threshold: Some(40.0),
         barcode: None,
+        hsn_sac: None,
     })
     .expect("valid");
 
@@ -2052,6 +2054,7 @@ fn stock_item_payload(tracked: bool, threshold: Option<f64>) -> NewItemPayload {
         is_stock_tracked: tracked,
         low_stock_threshold: threshold,
         barcode: None,
+        hsn_sac: None,
     }
 }
 

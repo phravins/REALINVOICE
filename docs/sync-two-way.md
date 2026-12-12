@@ -420,6 +420,33 @@ list's outstanding), and the sales register, GST summary, sales summary, daily t
 top items and payment mix all skip it. It stays on record, tagged "Cancelled" with the
 office's reason. The till refuses a payment or a credit note against it.
 
+## The seller: the company profile
+
+Every tax invoice names its supplier, and on a linked till the office is the only place
+that is edited. Each save of Settings › Company in the back office puts one
+`company_profile` row on every till's next pull — one row, under a fixed uid, never
+deleted:
+
+```json
+{ "table_name": "company_profile", "uid": "00000000-0000-4000-8000-00000000c0de",
+  "op": "update",
+  "payload": { "legal_name": "…", "trade_name": "…", "address": "…", "state": "KA",
+               "gstin": "29…", "pan": "…", "phone": "…", "email": "…", "bank_name": "…",
+               "bank_account": "…", "ifsc": "…", "upi_id": "…", "invoice_terms": "…" } }
+```
+
+`state` is the till's own two-letter code. The till stores the row in `company_profile`
+(migration 019), takes its state as the home state that decides CGST and SGST against IGST,
+and merges it as a catalogue row: later wins, a replay is "already have". It is not
+re-validated — the office is the authority — but a row with no name is reported rather
+than stored, and a state the till does not recognise keeps the one it had. Nothing about
+the seller is ever pushed, and the app refuses to edit it on a till with a back office
+address.
+
+HSN and SAC codes ride on rows that already sync: `items.hsn_sac`, and `invoice_lines.hsn_sac`,
+the code copied from the item when the line was billed so a later correction to the item
+does not rewrite an issued invoice.
+
 ## When the office merges two customers
 
 Two tills can each save their own record of one person under the same mobile. When the

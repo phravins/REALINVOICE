@@ -23,6 +23,7 @@ fn new_item(code: &str, barcode: Option<&str>) -> NewItem {
         is_stock_tracked: false,
         low_stock_threshold: None,
         barcode: barcode.map(Into::into),
+        hsn_sac: None,
     }
 }
 
