@@ -479,7 +479,26 @@ deletion: the merged-away row goes, unless its bills point at it.
   `numbering.rs` rather than handled.
 - **Retention.** `deletes` and `sync_applied` grow without bound. Both are small per row,
   but neither is ever pruned.
-- **Nothing has run against the real back office.** The Phoenix side implements this
-  protocol (`POST /api/sync/v2` and `/v2/pull`, which answer `{rows, cursor, more}`), and
-  both ends have been tested — but only separately, each against the other's described
-  shape. The two have never been pointed at each other.
+- **No end-to-end test in CI.** Each end is tested against the other's described shape,
+  and the two have been run against each other by hand (below), but nothing repeats that
+  run automatically.
+
+## Run against the real back office
+
+Two real tills (this crate's sync worker, each with its own database, signed credentials
+and series tag) against a running RealInvoice Web, on both `main` branches as of
+2026-12-13. Each result was checked in both databases, not taken from the responses.
+
+| What | Result |
+|---|---|
+| Signed push and pull; each till bills under its own series (`RI-C-…`, `RI-D-…`) | as designed |
+| Shared catalogue: a till's customer and item reach the other till; an office invoice reaches neither | as designed |
+| A payment taken at a till becomes one receipt in the office, allocated to its bill | as designed |
+| The same batch sent again (twice) | no second receipt |
+| A bill and its payment in one batch | one receipt, nothing owed |
+| The office cancels a bill the till was paid against | refused (`has_receipts`) |
+| The office cancels an unpaid till bill | cancelled on the till, nothing owed |
+| Company profile saved in the office, then saved again | both tills hold the latest; state as `KA` |
+| HSN: a till's item and invoice line keep 8544; an office change reaches both tills | as designed |
+| Billing address: till → office → other till, office edits back; a till edit that omits it | kept everywhere |
+| The office merges one customer saved at both tills under one mobile | each till keeps its row and local id, under the kept name |
