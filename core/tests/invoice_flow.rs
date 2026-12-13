@@ -86,6 +86,7 @@ fn sync_queue_picks_up_the_invoice_and_every_line() {
             mobile: "9840012345".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .unwrap();
     let widget = db
@@ -407,6 +408,7 @@ fn a_new_customer_can_be_registered_from_the_counter() {
             mobile: " 9884455661 ".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .expect("register customer");
 
@@ -436,6 +438,7 @@ fn registering_a_duplicate_mobile_is_refused() {
         mobile: "9840012345".into(),
         price_list_id: None,
         credit_limit: None,
+        address: None,
     });
     assert!(matches!(duplicate, Err(CoreError::Invalid(_))));
 
@@ -455,6 +458,7 @@ fn a_blank_gstin_is_stored_as_unregistered() {
             mobile: "9112233445".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .unwrap();
 
@@ -471,6 +475,7 @@ fn incomplete_customers_are_refused() {
         mobile: "9111111111".into(),
         price_list_id: None,
         credit_limit: None,
+        address: None,
     };
 
     let no_name = db.create_customer(&NewCustomer { name: "  ".into(), ..base.clone() });
@@ -1962,6 +1967,7 @@ fn a_credit_note_reverses_the_tax_that_was_actually_charged() {
             place_of_supply: "KA".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .unwrap();
     let rack = item(&db, "RACK-42U-PRO");
@@ -2354,6 +2360,7 @@ fn clearing_demo_data_twice_is_harmless_and_spares_real_rows() {
             place_of_supply: "TN".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .unwrap();
 
@@ -2443,6 +2450,7 @@ fn two_customers_on_different_lists_are_billed_different_rates_for_the_same_item
             place_of_supply: "TN".into(),
             price_list_id: Some(wholesale.id),
             credit_limit: None,
+            address: None,
         })
         .unwrap();
     let walk_in = customer(&db, "9840012345"); // left on the default
@@ -2523,6 +2531,7 @@ fn an_item_with_no_entry_on_the_list_falls_back_to_its_base_rate() {
             place_of_supply: "TN".into(),
             price_list_id: Some(wholesale.id),
             credit_limit: None,
+            address: None,
         })
         .unwrap();
 

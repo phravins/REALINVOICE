@@ -261,6 +261,7 @@ fn a_new_row_is_given_a_uid_without_anyone_asking() {
             place_of_supply: "TN".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .expect("create")
         .id
@@ -306,6 +307,7 @@ fn the_change_log_stamps_itself_with_this_node_and_a_time() {
             place_of_supply: "TN".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .expect("create");
     }
@@ -403,6 +405,7 @@ fn new_customer(name: &str, mobile: &str) -> NewCustomer {
         place_of_supply: "TN".into(),
         price_list_id: None,
         credit_limit: None,
+        address: None,
     }
 }
 

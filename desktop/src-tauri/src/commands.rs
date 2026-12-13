@@ -369,6 +369,9 @@ pub struct NewCustomerPayload {
     /// Absent means nobody set one, which is not a limit of zero.
     #[serde(default)]
     pub credit_limit: Option<f64>,
+    /// The billing address. Absent or blank means none.
+    #[serde(default)]
+    pub address: Option<String>,
 }
 
 impl From<NewCustomerPayload> for NewCustomer {
@@ -380,6 +383,7 @@ impl From<NewCustomerPayload> for NewCustomer {
             mobile: payload.mobile,
             price_list_id: payload.price_list_id,
             credit_limit: payload.credit_limit,
+            address: payload.address,
         }
     }
 }

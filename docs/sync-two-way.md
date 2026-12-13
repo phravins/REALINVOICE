@@ -443,6 +443,11 @@ than stored, and a state the till does not recognise keeps the one it had. Nothi
 the seller is ever pushed, and the app refuses to edit it on a till with a back office
 address.
 
+A customer's billing address rides on the `customers` row both ways (`customers.address`,
+migration 020): the office already sent it, and now the till keeps it, prints it under
+*Bill to*, and sends its own. An edit that does not mention the address keeps the one on
+file.
+
 HSN and SAC codes ride on rows that already sync: `items.hsn_sac`, and `invoice_lines.hsn_sac`,
 the code copied from the item when the line was billed so a later correction to the item
 does not rewrite an issued invoice.

@@ -75,6 +75,10 @@ pub struct Customer {
     /// not have every credit sale refused.
     #[serde(default)]
     pub credit_limit: Option<f64>,
+    /// The billing address, printed under "Bill to": a tax invoice has to carry the
+    /// recipient's address. `None` where nobody has entered one.
+    #[serde(default)]
+    pub address: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -87,6 +91,9 @@ pub struct NewCustomer {
     pub price_list_id: Option<i64>,
     #[serde(default)]
     pub credit_limit: Option<f64>,
+    /// See [`Customer::address`]. Blank is stored as `None`.
+    #[serde(default)]
+    pub address: Option<String>,
 }
 
 /// A sellable line item. `tax_rate` is the total GST percentage (e.g. 18.0), which the

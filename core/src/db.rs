@@ -709,7 +709,8 @@ impl Db {
         let found = self
             .conn
             .query_row(
-                "SELECT id, name, gstin, place_of_supply, mobile, price_list_id, credit_limit
+                "SELECT id, name, gstin, place_of_supply, mobile, price_list_id, credit_limit,
+                        address
                    FROM customers
                   WHERE mobile = ?1",
                 [mobile],
@@ -754,18 +755,21 @@ impl Db {
             }
         }
 
+        let address = clean_address(new.address.as_deref())?;
+
         let tx = self.conn.transaction()?;
         tx.execute(
             "INSERT INTO customers
-                 (name, gstin, place_of_supply, mobile, price_list_id, credit_limit)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                 (name, gstin, place_of_supply, mobile, price_list_id, credit_limit, address)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             params![
                 new.name.trim(),
                 gstin,
                 place_of_supply,
                 mobile,
                 new.price_list_id,
-                new.credit_limit
+                new.credit_limit,
+                address
             ],
         )?;
         let customer = Customer {
@@ -776,13 +780,14 @@ impl Db {
             mobile,
             price_list_id: new.price_list_id,
             credit_limit: new.credit_limit,
+            address,
         };
         enqueue(&tx, "customers", customer.id, SyncOp::Insert, &customer)?;
         tx.commit()?;
         Ok(customer)
     }
 
-    /// Corrects a customer's own details: name, mobile, GSTIN, place of supply.
+    /// Corrects a customer's own details: name, mobile, address, GSTIN, place of supply.
     ///
     /// The web's customer form, on the till. The price list and the credit limit are left
     /// as they are: each has its own owner-only control, and a details form that could
@@ -816,14 +821,16 @@ impl Db {
             }
         }
         let gstin = new.gstin.as_ref().map(|g| g.trim().to_uppercase()).filter(|g| !g.is_empty());
+        let address = clean_address(new.address.as_deref())?;
 
         let tx = self.conn.transaction()?;
         tx.execute(
-            "UPDATE customers SET name = ?1, gstin = ?2, place_of_supply = ?3, mobile = ?4
-              WHERE id = ?5",
-            params![name, gstin, place_of_supply, mobile, id],
+            "UPDATE customers SET name = ?1, gstin = ?2, place_of_supply = ?3, mobile = ?4,
+                                  address = ?5
+              WHERE id = ?6",
+            params![name, gstin, place_of_supply, mobile, address, id],
         )?;
-        let customer = Customer { name, gstin, place_of_supply, mobile, ..current };
+        let customer = Customer { name, gstin, place_of_supply, mobile, address, ..current };
         enqueue(&tx, "customers", id, SyncOp::Update, &customer)?;
         tx.commit()?;
         Ok(customer)
@@ -847,17 +854,20 @@ impl Db {
                 // wholesale buyer back to retail prices.
                 let price_list_id = new.price_list_id.or(current.price_list_id);
                 let credit_limit = new.credit_limit.or(current.credit_limit);
+                // Likewise an address: one that is not mentioned is kept, not erased.
+                let address = clean_address(new.address.as_deref())?.or(current.address);
                 tx.execute(
                     "UPDATE customers
                         SET name = ?1, gstin = ?2, place_of_supply = ?3, price_list_id = ?4,
-                            credit_limit = ?5
-                      WHERE id = ?6",
+                            credit_limit = ?5, address = ?6
+                      WHERE id = ?7",
                     params![
                         new.name,
                         new.gstin,
                         new.place_of_supply,
                         price_list_id,
                         credit_limit,
+                        address,
                         current.id
                     ],
                 )?;
@@ -869,20 +879,24 @@ impl Db {
                     mobile,
                     price_list_id,
                     credit_limit,
+                    address,
                 }
             }
             None => {
+                let address = clean_address(new.address.as_deref())?;
                 tx.execute(
                     "INSERT INTO customers
-                         (name, gstin, place_of_supply, mobile, price_list_id, credit_limit)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                         (name, gstin, place_of_supply, mobile, price_list_id, credit_limit,
+                          address)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         new.name,
                         new.gstin,
                         new.place_of_supply,
                         mobile,
                         new.price_list_id,
-                        new.credit_limit
+                        new.credit_limit,
+                        address
                     ],
                 )?;
                 Customer {
@@ -893,6 +907,7 @@ impl Db {
                     mobile,
                     price_list_id: new.price_list_id,
                     credit_limit: new.credit_limit,
+                    address,
                 }
             }
         };
@@ -907,7 +922,8 @@ impl Db {
         Ok(self
             .conn
             .query_row(
-                "SELECT id, name, gstin, place_of_supply, mobile, price_list_id, credit_limit
+                "SELECT id, name, gstin, place_of_supply, mobile, price_list_id, credit_limit,
+                        address
                    FROM customers WHERE id = ?1",
                 [id],
                 customer_from_row,
@@ -2805,7 +2821,8 @@ impl Db {
                                      WHERE p.customer_id = c.id
                                        AND p.invoice_id IS NULL), 0), 2) AS outstanding,
                     (SELECT COUNT(*) FROM invoices i WHERE i.customer_id = c.id),
-                    (SELECT MAX(i.date) FROM invoices i WHERE i.customer_id = c.id)
+                    (SELECT MAX(i.date) FROM invoices i WHERE i.customer_id = c.id),
+                    c.address AS address
                FROM customers c
               WHERE (?1 = ''
                      OR c.name LIKE ?2 COLLATE NOCASE
@@ -6023,7 +6040,22 @@ fn customer_from_row(row: &Row<'_>) -> rusqlite::Result<Customer> {
         mobile: row.get(4)?,
         price_list_id: row.get(5)?,
         credit_limit: row.get(6)?,
+        // By name, so the queries that add their own columns after the customer's keep
+        // their positions.
+        address: row.get("address")?,
     })
+}
+
+/// A billing address as typed, ready to store: trimmed, blank meaning none, and no
+/// longer than the back office keeps (500 characters).
+fn clean_address(address: Option<&str>) -> Result<Option<String>> {
+    let address = address.map(str::trim).filter(|a| !a.is_empty());
+    if let Some(a) = address {
+        if a.chars().count() > 500 {
+            return Err(CoreError::Invalid("the address is longer than 500 characters".into()));
+        }
+    }
+    Ok(address.map(String::from))
 }
 
 fn payment_from_row(row: &Row<'_>) -> rusqlite::Result<Payment> {

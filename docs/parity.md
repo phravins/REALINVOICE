@@ -61,6 +61,7 @@ screen it has no data behind, and its own screens are drawn with the web's parts
 | 5 | Settings as the web's settings shell — the sidebar becomes the settings menu, with Sync and Users & roles inside it — plus the sign-in page, dialogs and toasts | done |
 | 6 | The seller and the codes: Settings › Company, HSN/SAC on items (form and list) and on every invoice line, and the invoice document's supplier, bank, UPI and terms, with the tax summary by HSN/SAC and rate | done |
 | 7 | Buttons as the web's: per-page header actions, the dashboard Shortcuts, the customer form (new and edit), Delete as a row action, busy labels, the bill's Cancel, and the web's confirm box in place of the browser's | done |
+| 8 | The buyer's billing address: on the customer form and page, and under *Bill to* as the web prints it (name, address, GSTIN, its state, mobile); synced both ways | done |
 
 No screen still uses daisyUI's components: only its radius utilities are compiled, and
 its theme variables point at the web's tokens.
