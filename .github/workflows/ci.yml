@@ -1,0 +1,116 @@
+# The Office Console's checks. Three jobs:
+#
+#   rust          formatting, clippy and every Rust test — core and the command layer.
+#   app-linux     the real app, built and driven through tauri-driver on WebKitGTK.
+#   app-windows   the same app and the same script on Windows, through WebView2 — the
+#                 runtime the shop's tills actually use.
+#
+# The app jobs run desktop/e2e/e2e.mjs against a fresh database: first-run setup, the
+# company profile, items, customers, a bill saved and its tax invoice printed. Their
+# screenshots are kept as an artifact whatever the outcome.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned so a new clippy lint upstream cannot turn a green branch red on its own.
+  # Raise it deliberately, with whatever fixes the new version asks for.
+  RUST_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  app-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries, WebKitWebDriver and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build -p realinvoice-desktop
+      - run: cargo install tauri-driver --locked
+      - name: Drive the app
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/config"
+          mkdir -p "$XDG_CONFIG_HOME"
+          xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" bash -c '
+            tauri-driver --port 4444 --native-driver /usr/bin/WebKitWebDriver &
+            sleep 2
+            node desktop/e2e/e2e.mjs
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots-linux
+          path: target/e2e-shots
+
+  app-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build -p realinvoice-desktop
+      - run: cargo install tauri-driver --locked
+      # msedgedriver has to match the WebView2 runtime on the runner; this tool fetches
+      # the one that does, as Tauri's own WebDriver guide does.
+      - name: msedgedriver for this runner's WebView2
+        run: |
+          cargo install --git https://github.com/chippers/msedgedriver-tool
+          & "$env:USERPROFILE\.cargo\bin\msedgedriver-tool.exe"
+          Get-Item .\msedgedriver.exe
+        shell: pwsh
+      - name: Drive the app
+        shell: pwsh
+        run: |
+          $driver = Start-Process -PassThru -NoNewWindow `
+            -FilePath "$env:USERPROFILE\.cargo\bin\tauri-driver.exe" `
+            -ArgumentList "--port", "4444", "--native-driver", "$PWD\msedgedriver.exe"
+          Start-Sleep -Seconds 3
+          node desktop/e2e/e2e.mjs
+          $code = $LASTEXITCODE
+          Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots-windows
+          path: target/e2e-shots
