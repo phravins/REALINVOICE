@@ -257,6 +257,9 @@
   .m-auto {
     margin: auto;
   }
+  .mx-auto {
+    margin-inline: auto;
+  }
   .-mt-8 {
     margin-top: calc(var(--spacing) * -8);
   }
@@ -1352,6 +1355,9 @@
   .overflow-y-auto {
     overflow-y: auto;
   }
+  .rounded {
+    border-radius: 0.25rem;
+  }
   .rounded-\[3px\] {
     border-radius: 3px;
   }
@@ -1378,6 +1384,10 @@
   .rounded-r-field {
     border-top-right-radius: var(--radius-field);
     border-bottom-right-radius: var(--radius-field);
+  }
+  .rounded-b-\[4px\] {
+    border-bottom-right-radius: 4px;
+    border-bottom-left-radius: 4px;
   }
   .border {
     border-style: var(--tw-border-style);
@@ -1439,6 +1449,12 @@
     background-color: var(--destructive);
     @supports (color: color-mix(in lab, red, red)) {
       background-color: color-mix(in oklab, var(--destructive) 10%, transparent);
+    }
+  }
+  .bg-destructive\/60 {
+    background-color: var(--destructive);
+    @supports (color: color-mix(in lab, red, red)) {
+      background-color: color-mix(in oklab, var(--destructive) 60%, transparent);
     }
   }
   .bg-ink {

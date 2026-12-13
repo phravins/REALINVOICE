@@ -2712,6 +2712,9 @@
         discount_value: entry.line.discount_value,
         discount_amount: entry.line.discount_amount,
         total: gstRound(entry.line.line_total - entry.line.discount_amount),
+        // What tax was charged on: the line's own discount and its share of the bill
+        // discount both taken off. Stored on the line, never re-derived.
+        taxable: entry.line.taxable_value,
       };
     });
   }
@@ -2785,9 +2788,21 @@
     AP: ["Andhra Pradesh", "37"], LA: ["Ladakh", "38"],
   };
 
+  /**
+   * The other abbreviations in common use for one state, as core and the back office
+   * read them: each names the state its canonical code does.
+   */
+  var STATE_ALIASES = { OR: "OD", TG: "TS", UT: "UK", CT: "CG", DD: "DN" };
+
+  /** " or " -> "OD": an abbreviation as the canonical key of GST_STATES. */
+  function canonicalState(code) {
+    var key = String(code || "").trim().toUpperCase();
+    return STATE_ALIASES[key] || key;
+  }
+
   /** "TN" -> "Tamil Nadu (33)", as the web prints a place of supply. */
   function stateName(code) {
-    var known = GST_STATES[String(code || "").toUpperCase()];
+    var known = GST_STATES[canonicalState(code)];
     return known ? known[0] + " (" + known[1] + ")" : code || "—";
   }
 
@@ -2838,46 +2853,36 @@
    * code under "—". Each row's tax is worked from its taxable value; the last row takes up
    * any paisa of rounding so the table adds up to the invoice's own CGST, SGST and IGST.
    */
-  function taxSummary(invoice, lines) {
+  function taxSummary(invoice, lines, intra) {
     var groups = {};
     var order = [];
+    // Each line's tax is rounded on its own, exactly as core rounds it, and only then
+    // summed per code and rate: rounding a group's combined taxable value once can move a
+    // paisa from one HSN code to another.
     lines.forEach(function (line) {
       var hsn = line.hsn_sac || "";
-      var key = hsn + "|" + Number(line.tax_rate);
+      var rate = Number(line.tax_rate);
+      var key = hsn + "|" + rate;
       if (!(key in groups)) {
-        groups[key] = { hsn: hsn, rate: Number(line.tax_rate), total: 0 };
+        groups[key] = { hsn: hsn, rate: rate, taxable: 0, half: 0, tax: 0 };
         order.push(key);
       }
-      groups[key].total += line.total;
+      var g = groups[key];
+      var raw = (line.taxable * rate) / 100;
+      g.taxable += line.taxable;
+      if (intra) g.half += gstRound(raw / 2);
+      else g.tax += gstRound(raw);
     });
     order.sort(function (a, b) {
       var x = groups[a], y = groups[b];
       return x.hsn < y.hsn ? -1 : x.hsn > y.hsn ? 1 : x.rate - y.rate;
     });
-    // Spread a bill-level discount across the rows in proportion, so the taxable column
-    // sums to the invoice's taxable value.
-    var linesTaxable = order.reduce(function (sum, k) { return sum + groups[k].total; }, 0);
-    var scale = linesTaxable > 0 ? invoice.subtotal / linesTaxable : 1;
-    var intra = !(invoice.igst > 0);
     var rows = order.map(function (k) {
       var g = groups[k];
-      var taxable = gstRound(g.total * scale);
-      var tax = gstRound((taxable * g.rate) / 100);
-      return { hsn: g.hsn, rate: g.rate, taxable: taxable, half: gstRound(tax / 2), tax: tax };
+      var half = gstRound(g.half);
+      return { hsn: g.hsn, rate: g.rate, taxable: gstRound(g.taxable), half: half,
+               tax: intra ? gstRound(half * 2) : gstRound(g.tax) };
     });
-    if (rows.length) {
-      var last = rows[rows.length - 1];
-      var otherTaxable = rows.slice(0, -1).reduce(function (a, r) { return a + r.taxable; }, 0);
-      last.taxable = gstRound(invoice.subtotal - otherTaxable);
-      if (intra) {
-        var otherHalf = rows.slice(0, -1).reduce(function (a, r) { return a + r.half; }, 0);
-        last.half = gstRound(invoice.cgst - otherHalf);
-        last.tax = gstRound(last.half * 2);
-      } else {
-        var otherTax = rows.slice(0, -1).reduce(function (a, r) { return a + r.tax; }, 0);
-        last.tax = gstRound(invoice.igst - otherTax);
-      }
-    }
     var head = intra
       ? '<th class="invoice-number">CGST rate</th><th class="invoice-number">CGST</th>' +
         '<th class="invoice-number">SGST/UTGST rate</th><th class="invoice-number">SGST/UTGST</th>'
@@ -2894,10 +2899,32 @@
           : '<td class="invoice-number">' + r.rate + '%</td><td class="invoice-number">' + rupees(r.tax) + "</td>";
         return "<tr><td>" + (r.hsn ? escapeHtml(r.hsn) : "—") + '</td><td class="invoice-number">' +
           rupees(r.taxable) + "</td>" + cells +
-          '<td class="invoice-number">' + rupees(intra ? r.half * 2 : r.tax) + "</td></tr>";
+          '<td class="invoice-number">' + rupees(r.tax) + "</td></tr>";
       }).join("") +
       "</tbody></table></div></section>"
     );
+  }
+
+  /**
+   * Whether an invoice was billed intra-state (CGST + SGST) or inter-state (IGST).
+   *
+   * The tax it carries says so whenever it carries any. A bill with none — every line at
+   * 0%, or tax that rounded to nothing — is decided as core decides it, from the seller's
+   * state against the place of supply, by GST state code so OD and OR are one state.
+   */
+  function invoiceIsIntraState(invoice, buyer) {
+    if (invoice.igst > 0) return false;
+    if (invoice.cgst > 0 || invoice.sgst > 0) return true;
+    var home = (company && company.home_state) || "TN";
+    return sameState(home, buyer && buyer.place_of_supply);
+  }
+
+  /** Two state abbreviations name one state: compared by GST code, as core compares. */
+  function sameState(a, b) {
+    var x = GST_STATES[canonicalState(a)];
+    var y = GST_STATES[canonicalState(b)];
+    if (x && y) return x[1] === y[1];
+    return String(a || "").trim().toUpperCase() === String(b || "").trim().toUpperCase();
   }
 
   /** The web's invoice document, as an HTML string, for a saved invoice. */
@@ -2907,6 +2934,7 @@
     var lines = detailLines(detail);
     var node = tillNode || "this till";
     var discounted = invoice.discount_amount > 0;
+    var intra = invoiceIsIntraState(invoice, buyer);
     // The seller, as the web's `Company.issuer`: the trade name if there is one, else the
     // legal name, and "RealInvoice" only on a till nobody has told who it is.
     var co = (company && company.profile) || null;
@@ -2947,7 +2975,7 @@
           ? '<span class="invoice-item-code">less ' + rupees(line.discount_amount) + "</span>"
           : "") + "</td>" +
         '<td class="invoice-number">' + escapeHtml(String(Number(line.tax_rate))) + "%</td>" +
-        '<td class="invoice-number invoice-line-total">' + rupees(line.total) + "</td>" +
+        '<td class="invoice-number invoice-line-total">' + rupees(line.taxable) + "</td>" +
         "</tr>"
       );
     }).join("");
@@ -2961,7 +2989,7 @@
           total("Discount", "−" + rupees(invoice.discount_amount))
         : "") +
       total("Taxable value", rupees(invoice.subtotal)) +
-      (invoice.igst > 0
+      (!intra
         ? total("IGST", rupees(invoice.igst))
         : total("CGST", rupees(invoice.cgst)) + total("SGST", rupees(invoice.sgst))) +
       total("Amount payable", rupees(invoice.grand_total), "invoice-final-total") +
@@ -2998,7 +3026,7 @@
       '<th class="invoice-number">Qty</th><th class="invoice-number">Rate</th>' +
       '<th class="invoice-number">GST</th><th class="invoice-number">Taxable value</th>' +
       "</tr></thead><tbody>" + lineRows + "</tbody></table></div></section>" +
-      taxSummary(invoice, lines) +
+      taxSummary(invoice, lines, intra) +
       '<div class="invoice-bottom"><section class="invoice-notes"><h3>Notes</h3>' +
       payTo + "<p>Thank you for your business.</p>" +
       '<p class="invoice-amount-caption">Amount in words</p>' +
@@ -4489,7 +4517,7 @@
     $("cf-name").value = existing ? existing.name : "";
     $("cf-mobile").value = existing ? existing.mobile : "";
     $("cf-gstin").value = existing && existing.gstin ? existing.gstin : "";
-    $("cf-pos").value = existing ? existing.place_of_supply : "";
+    $("cf-pos").value = existing ? canonicalState(existing.place_of_supply) : "";
     $("cf-save").textContent = existing ? "Save changes" : "Add customer";
     setMsg("cf-msg", "", false);
     renderCustomerTax();
@@ -4512,7 +4540,7 @@
     var home = (company && company.home_state) || "TN";
     $("cf-tax").textContent = !pos
       ? "Choose a place of supply, or type a GSTIN, to see which GST applies."
-      : pos === home
+      : sameState(pos, home)
         ? "Intra-state: " + GST_STATES[pos][0] + " is this shop's state, so CGST + SGST applies."
         : "Inter-state: billed from " + (GST_STATES[home] ? GST_STATES[home][0] : home) +
           " to " + GST_STATES[pos][0] + ", so IGST applies.";
@@ -6400,7 +6428,14 @@
         var cards =
           UI.card("Payment modes", "How the period's invoices were settled.",
                   UI.donutChart(modes, UI.compact(s.net_total), "net")) +
-          UI.card("Output GST", "Tax charged on invoices, less tax reversed by credit notes.",
+          // The split is what the invoices charged. Credit notes reverse tax as one figure,
+          // not per component, so the net is said beside it rather than implied by bars
+          // that do not show it.
+          UI.card("Output GST",
+                  s.credited_tax > 0
+                    ? "Tax charged on invoices. Credit notes reversed " + rupees(s.credited_tax) +
+                      ", leaving " + rupees(s.net_tax) + "."
+                    : "Tax charged on invoices in this period.",
                   UI.stackBar([
                     { label: "CGST", value: s.cgst, display: rupees(s.cgst) },
                     { label: "SGST / UTGST", value: s.sgst, display: rupees(s.sgst) },
@@ -6961,7 +6996,7 @@
     COMPANY_FIELDS.forEach(function (key) {
       var el = $("co-" + key);
       // Do not fight somebody mid-edit.
-      if (!busy) el.value = key === "state" ? (p.state || (view.profile ? "" : view.home_state)) : p[key] || "";
+      if (!busy) el.value = key === "state" ? canonicalState(p.state || (view.profile ? "" : view.home_state)) : p[key] || "";
     });
     var editable = isOwner() && !view.managed_by_office;
     Array.prototype.forEach.call(form.querySelectorAll("input, select, textarea"), function (el) {

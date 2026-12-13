@@ -115,14 +115,21 @@ var UI = (function () {
    */
   function barChart(days) {
     if (!days.length) return "";
+    // A signed scale: a day whose credit notes outweigh its invoices nets negative, and
+    // that is true and worth seeing, so it is drawn below a zero line rather than clamped
+    // to nothing. With no negative day the chart is exactly the all-positive one.
     var peak = days.reduce(function (acc, d) { return Math.max(acc, d.value); }, 0);
-    var max = niceMax(peak);
+    var trough = days.reduce(function (acc, d) { return Math.min(acc, d.value); }, 0);
+    var top = peak > 0 || trough >= 0 ? niceMax(peak) : 0;
+    var bottom = trough < 0 ? -niceMax(-trough) : 0;
+    var range = top - bottom;
+    var zero = (-bottom / range) * 100;
     var ticks = [0, 25, 50, 75, 100];
 
     var axis = ticks
       .map(function (pct) {
         return '<span class="absolute right-0 -translate-y-1/2" style="bottom: ' + pct + '%">' +
-          esc(compact((max * pct) / 100)) + "</span>";
+          esc(compact(bottom + (range * pct) / 100)) + "</span>";
       })
       .join("");
     var grid = ticks
@@ -131,14 +138,24 @@ var UI = (function () {
           (pct === 0 ? "border-line" : "border-line/50 border-dashed") +
           '" style="bottom: ' + pct + '%"></div>';
       })
-      .join("");
+      .join("") +
+      (bottom < 0
+        ? '<div class="absolute inset-x-0 border-t border-line" style="bottom: ' + zero.toFixed(1) + '%"></div>'
+        : "");
     var bars = days
       .map(function (d, i) {
-        var h = max > 0 ? Math.max((d.value / max) * 100, d.value > 0 ? 0.5 : 0) : 0;
+        var size = Math.abs(d.value) / range * 100;
+        var h = d.value !== 0 ? Math.max(size, 0.5) : 0;
+        var below = d.value < 0;
+        var place = below
+          ? "bottom: " + (zero - h).toFixed(1) + "%; height: " + h.toFixed(1) + "%"
+          : "bottom: " + zero.toFixed(1) + "%; height: " + h.toFixed(1) + "%";
         var side = i < days.length / 2 ? "left-0" : "right-0";
         return (
           '<div class="chart-mark group relative flex h-full min-w-0 flex-1 items-end justify-center">' +
-          '<div class="relative w-full max-w-7 rounded-t-[4px] bg-chart-1" style="height: ' + h.toFixed(1) + '%"></div>' +
+          '<div class="absolute inset-x-0 mx-auto w-full max-w-7 ' +
+          (below ? "rounded-b-[4px] bg-destructive/60" : "rounded-t-[4px] bg-chart-1") +
+          '" style="' + place + '"></div>' +
           '<div class="pointer-events-none absolute bottom-full z-10 mb-1 hidden w-max rounded-[var(--ta-radius-md)] ' +
           "border border-line bg-surface px-2.5 py-1.5 text-xs text-ink shadow-[var(--shadow-pop)] " +
           "group-hover:block " + side + '">' +

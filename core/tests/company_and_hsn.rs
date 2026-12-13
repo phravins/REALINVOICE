@@ -75,7 +75,7 @@ fn office_profile(ms: i64, name: &str, state: Option<&str>) -> RemoteRow {
             "trade_name": null,
             "address": "4 Anna Salai, Chennai",
             "state": state,
-            "gstin": "33AABCU9603R1ZM",
+            "gstin": "33AABCU9603R1ZU",
             "pan": "AABCU9603R",
             "phone": null,
             "email": null,
@@ -271,6 +271,14 @@ fn a_profile_the_office_would_refuse_is_refused_here() {
             "not a valid IFSC",
         ),
         (CompanyProfile { email: Some("accounts".into()), ..karnataka_seller() }, "not an email"),
+        (
+            CompanyProfile { pan: Some("AACCN5678L".into()), ..karnataka_seller() },
+            "does not match the PAN",
+        ),
+        (
+            CompanyProfile { gstin: Some("29AACCN5678K1ZT".into()), ..karnataka_seller() },
+            "check digit",
+        ),
     ];
     for (profile, expected) in cases {
         let err = db.save_company_profile(&profile).unwrap_err().to_string();
@@ -299,7 +307,7 @@ fn the_office_s_profile_arrives_and_a_stale_copy_does_not_undo_it() {
     assert_eq!(out.decision, Decision::Accept);
     let p = db.company_profile().unwrap().unwrap();
     assert_eq!(p.legal_name, "Chola Traders");
-    assert_eq!(p.gstin.as_deref(), Some("33AABCU9603R1ZM"));
+    assert_eq!(p.gstin.as_deref(), Some("33AABCU9603R1ZU"));
     assert_eq!(p.invoice_terms.as_deref(), Some("Payment within 30 days."));
     assert_eq!(db.home_state(), "TN");
 

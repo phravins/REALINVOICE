@@ -174,7 +174,11 @@ impl Db {
         if let Some(g) = &gstin {
             gst::validate_gstin(g, &state)?;
         }
-        let pan = upper(&new.pan).or_else(|| gstin.as_deref().and_then(gst::pan_from_gstin));
+        // A GSTIN carries its holder's PAN inside it, so the two cannot disagree: a PAN
+        // left blank is read from the GSTIN, and a different one is refused, as the back
+        // office refuses it.
+        let embedded = gstin.as_deref().and_then(gst::pan_from_gstin);
+        let pan = upper(&new.pan).or_else(|| embedded.clone());
         if let Some(p) = &pan {
             let b = p.as_bytes();
             let ok = b.len() == 10
@@ -183,6 +187,13 @@ impl Db {
                 && b[9].is_ascii_uppercase();
             if !ok {
                 return Err(CoreError::Invalid(format!("{p} is not a valid PAN")));
+            }
+        }
+        if let (Some(p), Some(e)) = (&pan, &embedded) {
+            if p != e {
+                return Err(CoreError::Invalid(format!(
+                    "PAN {p} does not match the PAN inside the GSTIN ({e})"
+                )));
             }
         }
         let ifsc = upper(&new.ifsc);
