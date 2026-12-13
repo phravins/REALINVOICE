@@ -3,7 +3,8 @@
 #   rust          formatting, clippy and every Rust test — core and the command layer.
 #   app-linux     the real app, built and driven through tauri-driver on WebKitGTK.
 #   app-windows   the same app and the same script on Windows, through WebView2 — the
-#                 runtime the shop's tills actually use.
+#                 runtime the shop's tills actually use. There msedgedriver attaches to
+#                 the running app over WebView2's remote debugging port.
 #
 # The app jobs run desktop/e2e/e2e.mjs against a fresh database: first-run setup, the
 # company profile, items, customers, a bill saved and its tax invoice printed. Their
@@ -89,25 +90,49 @@ jobs:
         with:
           node-version: 22
       - run: cargo build -p realinvoice-desktop
-      - run: cargo install tauri-driver --locked
       # msedgedriver has to match the WebView2 runtime on the runner; this tool fetches
       # the one that does, as Tauri's own WebDriver guide does.
       - name: msedgedriver for this runner's WebView2
         run: |
           cargo install --git https://github.com/chippers/msedgedriver-tool
           & "$env:USERPROFILE\.cargo\bin\msedgedriver-tool.exe"
-          Get-Item .\msedgedriver.exe
+          .\msedgedriver.exe --version
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          "WebView2 runtime: $((Get-ItemProperty $key -ErrorAction SilentlyContinue).pv)"
         shell: pwsh
-      - name: Drive the app
+      # The app is started here with WebView2's remote debugging switched on, and
+      # msedgedriver attaches to it (Microsoft's "attach to a running WebView2 app").
+      # Handing the binary to msedgedriver through tauri-driver instead never produced
+      # the DevToolsActivePort it waits for.
+      - name: Start the app with remote debugging
         shell: pwsh
         run: |
-          $driver = Start-Process -PassThru -NoNewWindow `
-            -FilePath "$env:USERPROFILE\.cargo\bin\tauri-driver.exe" `
-            -ArgumentList "--port", "4444", "--native-driver", "$PWD\msedgedriver.exe"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
+          $app = Start-Process -PassThru -FilePath "$PWD\target\debug\realinvoice-desktop.exe" `
+            -RedirectStandardOutput app.out -RedirectStandardError app.err
+          "app pid $($app.Id)" | Tee-Object app.pid
+          $ready = $false
+          foreach ($i in 1..60) {
+            if ($app.HasExited) { break }
+            try { Invoke-RestMethod http://127.0.0.1:9222/json/version | Format-List; $ready = $true; break } catch {}
+            Start-Sleep -Seconds 1
+          }
+          if (-not $ready) {
+            "The app did not open a debugging port. Exited: $($app.HasExited) $($app.ExitCode)"
+            Get-Content app.out, app.err -ErrorAction SilentlyContinue
+            exit 1
+          }
+      - name: Drive the app
+        shell: pwsh
+        env:
+          WEBDRIVER_DEBUGGER_ADDRESS: 127.0.0.1:9222
+        run: |
+          $driver = Start-Process -PassThru -NoNewWindow -FilePath "$PWD\msedgedriver.exe" -ArgumentList "--port=4444"
           Start-Sleep -Seconds 3
           node desktop/e2e/e2e.mjs
           $code = $LASTEXITCODE
           Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue
+          Get-Process realinvoice-desktop -ErrorAction SilentlyContinue | Stop-Process
           exit $code
       - uses: actions/upload-artifact@v4
         if: always()

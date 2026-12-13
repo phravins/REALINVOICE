@@ -19,11 +19,19 @@ async function call(method, path, body) {
   return json.value;
 }
 
-/** Starts the app at `application` and returns a handle on its window. */
+/**
+ * Starts the app at `application` and returns a handle on its window.
+ *
+ * With `WEBDRIVER_DEBUGGER_ADDRESS` set (host:port), it instead attaches msedgedriver to
+ * an app already running with WebView2's remote debugging on that port — Microsoft's
+ * documented way to automate a WebView2 app, and the one CI uses on Windows.
+ */
 export async function open(application) {
-  const value = await call("POST", "/session", {
-    capabilities: { alwaysMatch: { "tauri:options": { application } } },
-  });
+  const debuggerAddress = process.env.WEBDRIVER_DEBUGGER_ADDRESS;
+  const capabilities = debuggerAddress
+    ? { alwaysMatch: { browserName: "webview2", "ms:edgeOptions": { debuggerAddress } } }
+    : { alwaysMatch: { "tauri:options": { application } } };
+  const value = await call("POST", "/session", { capabilities });
   const at = (p) => `/session/${value.sessionId}${p}`;
   const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
