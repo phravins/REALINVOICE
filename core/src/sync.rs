@@ -127,6 +127,13 @@ pub struct SyncStatus {
     /// billing, the queue keeps filling, and everything goes the moment the office turns
     /// it back on — which is why this says so plainly instead of showing a fault.
     pub paused_by_office: bool,
+    /// True while the back office has answered 429: this till sent more than its share
+    /// of requests this minute, and has been told how long to wait.
+    ///
+    /// Like a pause, not a fault. Nothing is lost and nothing needs doing: the worker
+    /// waits as long as it was asked ([`SyncStatus::retry_in_seconds`] counts it down)
+    /// and carries on. Shown as a fault, it would send somebody hunting for a problem.
+    pub office_busy: bool,
     /// Whether the worker is syncing on its own schedule, or only when asked.
     ///
     /// Shown rather than assumed: a till that is deliberately on manual looks exactly
@@ -189,6 +196,7 @@ impl SyncStatus {
             pull_deferred: 0,
             pull_refused: 0,
             paused_by_office: false,
+            office_busy: false,
             auto: true,
             last_collision: None,
             last_apply_error: None,
@@ -942,6 +950,8 @@ mod worker {
         };
 
         let mut failures: u32 = 0;
+        // A wait the back office asked for, used once in place of the usual one.
+        let mut asked_to_wait: Option<Duration> = None;
 
         loop {
             // Re-read every pass. The screen can turn this off while the worker is
@@ -951,7 +961,9 @@ mod worker {
                 let db = db.lock().unwrap_or_else(|p| p.into_inner());
                 auto_enabled(&db)
             };
-            let wait = backoff_for(failures, config.poll_interval, config.max_backoff);
+            let wait = asked_to_wait
+                .take()
+                .unwrap_or_else(|| backoff_for(failures, config.poll_interval, config.max_backoff));
             set(&handle, |s| {
                 s.auto = auto;
                 // Nothing is scheduled on manual, so reporting a countdown would be a
@@ -997,6 +1009,7 @@ mod worker {
             match attempt(&db, &config, &client, &handle).await {
                 Outcome::Idle | Outcome::Sent => failures = 0,
                 Outcome::Failed | Outcome::Rejected => failures = failures.saturating_add(1),
+                Outcome::Busy(wait) => asked_to_wait = Some(wait),
             }
         }
     }
@@ -1008,6 +1021,9 @@ mod worker {
         Failed,
         /// The back office refused the credential. Retrying it changes nothing.
         Rejected,
+        /// The back office is busy (429) and said how long to wait. Not a failure, so
+        /// it does not grow the backoff; the next attempt waits exactly this long.
+        Busy(Duration),
     }
 
     async fn attempt(
@@ -1111,9 +1127,14 @@ mod worker {
                 // Then the other direction, in the same cycle. Pulling only after a
                 // successful push keeps the ordering a shop would expect: what this till
                 // did is on the server before it starts taking what everyone else did.
-                set(handle, |s| s.paused_by_office = false);
-                pull(db, config, client, handle, &endpoint, &token, &secret).await;
-                Outcome::Sent
+                set(handle, |s| {
+                    s.paused_by_office = false;
+                    s.office_busy = false;
+                });
+                match pull(db, config, client, handle, &endpoint, &token, &secret).await {
+                    Some(wait) => Outcome::Busy(wait),
+                    None => Outcome::Sent,
+                }
             }
             Ok(response) if response.status() == reqwest::StatusCode::UNAUTHORIZED => {
                 let code = response
@@ -1153,6 +1174,14 @@ mod worker {
                     s.consecutive_failures = s.consecutive_failures.saturating_add(1);
                 });
                 Outcome::Rejected
+            }
+            Ok(response) if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {
+                // Nothing is marked, so the batch goes again after the wait. Not counted
+                // as a failure: backing off further than the office asked would only
+                // delay the queue, and a red badge would report a fault that is not one.
+                let wait = retry_after(&response);
+                set_busy(handle, wait);
+                Outcome::Busy(wait)
             }
             Ok(response) if response.status() == reqwest::StatusCode::LOCKED => {
                 // The office has paused this till. Deliberately not treated as a failure:
@@ -1222,7 +1251,7 @@ mod worker {
         endpoint: &str,
         token: &str,
         secret: &str,
-    ) {
+    ) -> Option<Duration> {
         // A page at a time, and never forever: a server that always says `more` must not
         // be able to hold the worker in this loop and starve the push side.
         for _ in 0..MAX_PULL_PAGES {
@@ -1246,23 +1275,29 @@ mod worker {
                                 "the back office sent a page this till could not read: {err}"
                             ));
                         });
-                        return;
+                        return None;
                     }
                 },
                 // A back office that has not implemented pull yet answers 404. That is
                 // not a fault on this till, and it must not turn the badge red on a shop
                 // whose push is working perfectly.
-                Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => return,
+                Ok(r) if r.status() == reqwest::StatusCode::NOT_FOUND => return None,
+                // The cursor stays where it is, so the next pull asks for the same page.
+                Ok(r) if r.status() == reqwest::StatusCode::TOO_MANY_REQUESTS => {
+                    let wait = retry_after(&r);
+                    set_busy(handle, wait);
+                    return Some(wait);
+                }
                 Ok(r) => {
                     let status = r.status();
                     set(handle, |s| {
                         s.last_error = Some(format!("pull answered {status}"));
                     });
-                    return;
+                    return None;
                 }
                 Err(err) => {
                     set(handle, |s| s.last_error = Some(describe(&err)));
-                    return;
+                    return None;
                 }
             };
 
@@ -1341,9 +1376,31 @@ mod worker {
             // waiting for a parent — asking for the next page would only move further
             // past the parent it needs.
             if !response.more || deferred > 0 {
-                return;
+                return None;
             }
         }
+        None
+    }
+
+    /// How long the back office asked this till to wait, from `Retry-After` (seconds).
+    /// A minute when it did not say, and never more than five whatever it says, so a
+    /// confused server cannot park a till for an afternoon.
+    fn retry_after(response: &reqwest::Response) -> Duration {
+        let secs = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<u64>().ok())
+            .unwrap_or(60);
+        Duration::from_secs(secs.clamp(1, 300))
+    }
+
+    fn set_busy(handle: &SyncHandle, wait: Duration) {
+        set(handle, |s| {
+            s.office_busy = true;
+            s.last_error = None;
+            s.retry_in_seconds = wait.as_secs();
+        });
     }
 
     /// A JSON POST with this node's credentials, signed when a signing secret is stored.

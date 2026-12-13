@@ -224,7 +224,7 @@ reversible with one switch.
 | --- | --- | --- |
 | `401 unauthorized` | the credential will not work | stop, and ask for a new token |
 | `423 paused` | the office has paused this desk | wait, and keep its queue |
-| `429 rate_limited` | too many requests | back off and retry |
+| `429 rate_limited` | too many requests this minute | wait as long as `Retry-After` says, and keep its queue |
 
 The server check sits at the **end** of the auth chain, after HTTPS, the token, the rate
 limit and the signature: a paused desk is a desk in good standing that has been asked to
@@ -234,6 +234,13 @@ On the desk, a 423 is neither a failure nor a credential problem and is counted 
 neither — counting it as a failure would back the worker off to five-minute retries and
 light the badge as though something had broken. The queue is left exactly as it is, the
 till keeps billing, and everything goes on the first poll after the pause lifts.
+
+A 429 is treated the same way. The desk waits exactly as long as `Retry-After` asks (a
+minute if it does not say, never more than five), does not count it as a failure or grow
+its backoff, keeps its queue and its pull cursor, and shows "Back office busy" rather than
+an error. Sync Now still sends at once. The back office allows 120 requests a minute per
+desk, twice what an idle desk makes on the default two-second poll (a push and a pull each
+cycle), so this is the rare case of a desk paging through a long backlog.
 
 Paused and revoked are **independent**. A desk can be both, and resuming lifts the pause
 and nothing else.

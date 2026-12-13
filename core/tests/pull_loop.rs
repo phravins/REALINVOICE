@@ -28,6 +28,8 @@ struct Script {
     /// paused desk is refused wherever it knocks, and a script that paused only `/pull`
     /// would let the push succeed and never reproduce the case at all.
     everything: Option<(u16, String)>,
+    /// Extra response header lines, sent with every answer (`"retry-after: 7"`).
+    headers: Vec<String>,
     /// Every request it received, as `(path, body)`.
     seen: Vec<(String, String)>,
     /// The lowercased header block of every request, so the token can be checked.
@@ -85,11 +87,12 @@ async fn serve(script: Shared) -> String {
                     .to_string();
                 let body = String::from_utf8_lossy(&buf[head_end..head_end + len]).to_string();
 
-                let (status, reply) = {
+                let (status, reply, extra) = {
                     let mut s = script.lock().unwrap();
+                    let extra: String = s.headers.iter().map(|h| format!("{h}\r\n")).collect();
                     s.heads.push(head.to_lowercase());
                     s.seen.push((path.clone(), body));
-                    if let Some(answer) = s.everything.clone() {
+                    let (status, reply) = if let Some(answer) = s.everything.clone() {
                         answer
                     } else if path.ends_with("/pull") {
                         if s.pull_replies.len() > 1 {
@@ -100,11 +103,12 @@ async fn serve(script: Shared) -> String {
                     } else {
                         // The push half. Always accepted; it is not what is under test.
                         (200, "{}".to_string())
-                    }
+                    };
+                    (status, reply, extra)
                 };
 
                 let out = format!(
-                    "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\n\
+                    "HTTP/1.1 {status} OK\r\ncontent-type: application/json\r\n{extra}\
                      content-length: {}\r\nconnection: close\r\n\r\n{reply}",
                     reply.len()
                 );
@@ -621,4 +625,100 @@ async fn a_record_the_till_cannot_store_is_named_rather_than_only_counted() {
     // A report of a real loss, not a warning about something that worked anyway.
     assert!(db.lock().unwrap().search_customer("9840034343").unwrap().is_none());
     assert!(handle.status().pull_refused > 0, "still counted as well as named");
+}
+
+/* ============================================= the back office is busy
+ *
+ * A 429 means this till sent more than its share this minute, and the answer says how
+ * long to wait. Like a pause it is not a fault: nothing is lost, nothing needs doing, and
+ * backing off further than asked would only hold the queue up.
+ */
+
+fn busy(retry_after: Option<&str>) -> Shared {
+    Arc::new(Mutex::new(Script {
+        everything: Some((429, r#"{"error":"rate_limited"}"#.to_string())),
+        headers: retry_after.map(|s| vec![format!("retry-after: {s}")]).unwrap_or_default(),
+        ..Default::default()
+    }))
+}
+
+#[tokio::test]
+async fn a_busy_back_office_is_waited_on_not_reported_as_a_fault() {
+    let script = busy(Some("7"));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, _db, handle) = till(&url);
+
+    assert!(
+        until(|| handle.status().office_busy).await,
+        "the till should know it was told to wait"
+    );
+    let status = handle.status();
+    assert!(status.last_error.is_none(), "busy is not a fault, got {:?}", status.last_error);
+    assert_eq!(status.consecutive_failures, 0, "and not a failure to back off from");
+    assert_eq!(status.retry_in_seconds, 7, "it waits as long as it was asked");
+
+    // On a 40 ms poll it would knock a dozen more times in half a second. It does not.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(script.lock().unwrap().seen.len(), 1, "nothing more until the wait is over");
+}
+
+#[tokio::test]
+async fn the_wait_is_a_minute_when_unsaid_and_never_more_than_five() {
+    for (header, expected) in [(None, 60), (Some("86400"), 300), (Some("soon"), 60)] {
+        let url = serve(busy(header)).await;
+        let (_dir, _db, handle) = till(&url);
+        assert!(until(|| handle.status().office_busy).await);
+        assert_eq!(handle.status().retry_in_seconds, expected, "retry-after {header:?}");
+    }
+}
+
+#[tokio::test]
+async fn the_queue_goes_once_the_office_has_room_again() {
+    let script = busy(Some("120"));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, handle) = till(&url);
+    assert!(until(|| handle.status().office_busy).await);
+
+    db.lock()
+        .unwrap()
+        .create_customer(&realinvoice_core::NewCustomer {
+            name: "Billed While Busy".into(),
+            mobile: "9840088888".into(),
+            gstin: None,
+            place_of_supply: "TN".into(),
+            price_list_id: None,
+            credit_limit: None,
+            address: None,
+        })
+        .expect("billing is unaffected");
+
+    {
+        let mut s = script.lock().unwrap();
+        s.everything = None;
+        s.headers.clear();
+        s.pull_replies = vec![(200, empty_page())];
+    }
+    // Sync Now does not wait out the two minutes: a person asked.
+    handle.sync_now();
+
+    let cleared = until(|| db.lock().unwrap().pending_sync_count().unwrap_or(1) == 0).await;
+    assert!(cleared, "the queue should go as soon as there is room");
+    assert!(!handle.status().office_busy, "and the screen should stop saying busy");
+}
+
+#[tokio::test]
+async fn a_busy_answer_to_a_pull_leaves_the_cursor_where_it_was() {
+    let script: Shared = Arc::new(Mutex::new(Script {
+        pull_replies: vec![(429, r#"{"error":"rate_limited"}"#.to_string())],
+        headers: vec!["retry-after: 5".to_string()],
+        ..Default::default()
+    }));
+    let url = serve(Arc::clone(&script)).await;
+    let (_dir, db, handle) = till(&url);
+
+    assert!(until(|| handle.status().office_busy).await, "a busy pull is a wait too");
+    let status = handle.status();
+    assert!(status.last_error.is_none(), "{:?}", status.last_error);
+    assert_eq!(status.retry_in_seconds, 5);
+    assert_eq!(db.lock().unwrap().sync_cursor().unwrap(), 0, "the same page is asked for again");
 }
