@@ -98,7 +98,7 @@ jobs:
       - name: Build the app with WebView2's debugging port open
         run: cargo build -p realinvoice-desktop
         env:
-          TAURI_CONFIG: '{"app":{"windows":[{"label":"main","title":"RealInvoice","width":1180,"height":760,"minWidth":760,"minHeight":520,"resizable":true,"additionalBrowserArgs":"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222"}]}}'
+          TAURI_CONFIG: '{"app":{"windows":[{"label":"main","title":"RealInvoice","width":1180,"height":760,"minWidth":760,"minHeight":520,"resizable":true,"additionalBrowserArgs":"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222 --remote-allow-origins=*"}]}}'
       # msedgedriver has to match the WebView2 runtime on the runner; this tool fetches
       # the one that does, as Tauri's own WebDriver guide does.
       - name: msedgedriver for this runner's WebView2
@@ -109,16 +109,18 @@ jobs:
           $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           "WebView2 runtime: $((Get-ItemProperty $key -ErrorAction SilentlyContinue).pv)"
         shell: pwsh
-      # The app is started here, with the debugging port the build above opened, and
+      # The app is started with the debugging port the build above opened, and
       # msedgedriver attaches to it (Microsoft's "attach to a running WebView2 app").
+      # One step, so the app is certainly still running when the driver connects.
       # Handing the binary to msedgedriver through tauri-driver instead never produced
       # the DevToolsActivePort it waits for, for the reason given above the build.
-      - name: Start the app with remote debugging
+      - name: Drive the app
         shell: pwsh
+        env:
+          WEBDRIVER_DEBUGGER_ADDRESS: 127.0.0.1:9222
         run: |
           $app = Start-Process -PassThru -FilePath "$PWD\target\debug\realinvoice-desktop.exe" `
             -RedirectStandardOutput app.out -RedirectStandardError app.err
-          "app pid $($app.Id)" | Tee-Object app.pid
           $ready = $false
           foreach ($i in 1..60) {
             if ($app.HasExited) { break }
@@ -133,17 +135,18 @@ jobs:
               Select-Object -First 3 -ExpandProperty CommandLine
             exit 1
           }
-      - name: Drive the app
-        shell: pwsh
-        env:
-          WEBDRIVER_DEBUGGER_ADDRESS: 127.0.0.1:9222
-        run: |
-          $driver = Start-Process -PassThru -NoNewWindow -FilePath "$PWD\msedgedriver.exe" -ArgumentList "--port=4444"
+          Invoke-RestMethod http://127.0.0.1:9222/json/list | Format-Table type, url -AutoSize
+          $driver = Start-Process -PassThru -NoNewWindow -FilePath "$PWD\msedgedriver.exe" `
+            -ArgumentList "--port=4444", "--verbose", "--log-path=$PWD\msedgedriver.log"
           Start-Sleep -Seconds 3
           node desktop/e2e/e2e.mjs
           $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            "--- msedgedriver log (last 60 lines) ---"
+            Get-Content msedgedriver.log -Tail 60 -ErrorAction SilentlyContinue
+          }
           Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue
-          Get-Process realinvoice-desktop -ErrorAction SilentlyContinue | Stop-Process
+          Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
           exit $code
       - uses: actions/upload-artifact@v4
         if: always()
