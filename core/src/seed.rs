@@ -17,6 +17,7 @@ pub fn demo_customers() -> Vec<NewCustomer> {
             mobile: "9840012345".into(),
             price_list_id: None,
             credit_limit: None,
+            address: Some("12 Mint Street, Chennai 600079".into()),
         },
         NewCustomer {
             name: "Kaveri Hardware".into(),
@@ -25,6 +26,7 @@ pub fn demo_customers() -> Vec<NewCustomer> {
             mobile: "9791045678".into(),
             price_list_id: None,
             credit_limit: None,
+            address: Some("45 Gandhi Road, Coimbatore 641001".into()),
         },
         // Inter-state, so the IGST path is reachable from the UI too.
         NewCustomer {
@@ -34,6 +36,7 @@ pub fn demo_customers() -> Vec<NewCustomer> {
             mobile: "9845567890".into(),
             price_list_id: None,
             credit_limit: None,
+            address: Some("8 Residency Road, Bengaluru 560025".into()),
         },
         NewCustomer {
             name: "Ishta Capital Investments".into(),
@@ -42,6 +45,7 @@ pub fn demo_customers() -> Vec<NewCustomer> {
             mobile: "9600011223".into(),
             price_list_id: None,
             credit_limit: None,
+            address: Some("3 Cathedral Road, Chennai 600086".into()),
         },
         // Unregistered walk-in: no GSTIN.
         NewCustomer {
@@ -51,6 +55,7 @@ pub fn demo_customers() -> Vec<NewCustomer> {
             mobile: "9000000000".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         },
     ]
 }

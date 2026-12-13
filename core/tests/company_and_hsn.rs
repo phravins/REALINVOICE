@@ -18,6 +18,7 @@ fn customer(db: &mut Db, state: &str, mobile: &str) -> Customer {
         mobile: mobile.into(),
         price_list_id: None,
         credit_limit: None,
+        address: None,
     })
     .unwrap()
 }
@@ -361,6 +362,7 @@ fn a_customer_s_details_can_be_corrected_and_the_office_hears_of_it() {
                 mobile: "9000000011".into(),
                 price_list_id: None,
                 credit_limit: None,
+                address: None,
             },
         )
         .unwrap();
@@ -393,9 +395,88 @@ fn a_customer_cannot_take_another_s_mobile() {
                 mobile: "9000000021".into(),
                 price_list_id: None,
                 credit_limit: None,
+                address: None,
             },
         )
         .unwrap_err()
         .to_string();
     assert!(err.contains("already registered"), "{err}");
+}
+
+/* ============================================================== customer address */
+
+#[test]
+fn a_customer_s_address_is_kept_shown_and_sent_to_the_office() {
+    let mut db = Db::open_in_memory().unwrap();
+    let c = db
+        .create_customer(&NewCustomer {
+            name: "Vaanavil Systems".into(),
+            gstin: None,
+            place_of_supply: "TN".into(),
+            mobile: "9000000030".into(),
+            price_list_id: None,
+            credit_limit: None,
+            address: Some("  4 Anna Salai\nChennai 600002  ".into()),
+        })
+        .unwrap();
+    assert_eq!(c.address.as_deref(), Some("4 Anna Salai\nChennai 600002"));
+    assert_eq!(db.get_customer(c.id).unwrap().unwrap().address, c.address);
+    let listed = db.list_customers(&CustomerFilter::default()).unwrap();
+    assert_eq!(listed.iter().find(|r| r.customer.id == c.id).unwrap().customer.address, c.address);
+    let pushed: serde_json::Value = serde_json::from_str(
+        &db.pending_sync_rows_for("customers").unwrap().last().unwrap().payload_json,
+    )
+    .unwrap();
+    assert_eq!(pushed["address"], "4 Anna Salai\nChennai 600002");
+
+    // Edited, and cleared with a blank box.
+    let mut edit = NewCustomer {
+        name: c.name.clone(),
+        gstin: None,
+        place_of_supply: "TN".into(),
+        mobile: c.mobile.clone(),
+        price_list_id: None,
+        credit_limit: None,
+        address: Some("9 Mount Road, Chennai".into()),
+    };
+    assert_eq!(
+        db.update_customer(c.id, &edit).unwrap().address.as_deref(),
+        Some("9 Mount Road, Chennai")
+    );
+    edit.address = Some("   ".into());
+    assert_eq!(db.update_customer(c.id, &edit).unwrap().address, None);
+
+    // Longer than the office keeps: refused.
+    edit.address = Some("x".repeat(501));
+    assert!(db.update_customer(c.id, &edit).is_err());
+}
+
+#[test]
+fn the_office_s_address_for_a_customer_arrives_on_the_pull() {
+    let mut db = Db::open_in_memory().unwrap();
+    let uid = "22222222-2222-4222-8222-222222222222";
+    let out = db
+        .apply_remote(&RemoteRow {
+            server_seq: 1,
+            table_name: "customers".into(),
+            uid: uid.into(),
+            op: "update".into(),
+            updated_at_ms: 1_000,
+            origin_node: "WEB".into(),
+            payload: serde_json::json!({
+                "uid": uid, "name": "Annai Steel Centre", "mobile": "9000000040",
+                "gstin": null, "place_of_supply": "TN", "credit_limit": null,
+                "address": "22 Big Street, Madurai", "email": null,
+            }),
+        })
+        .unwrap();
+    assert_eq!(out.decision, Decision::Accept);
+    let c = db.search_customer("9000000040").unwrap().unwrap();
+    assert_eq!(c.address.as_deref(), Some("22 Big Street, Madurai"));
+}
+
+#[test]
+fn the_demo_customers_have_addresses_except_the_walk_in() {
+    let customers = realinvoice_core::seed::demo_customers();
+    assert!(customers.iter().filter(|c| c.gstin.is_some()).all(|c| c.address.is_some()));
 }

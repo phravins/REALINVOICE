@@ -564,6 +564,7 @@ async fn a_paused_till_keeps_its_queue_and_sends_it_when_the_pause_lifts() {
             place_of_supply: "TN".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .expect("billing is unaffected by a pause");
 

@@ -556,6 +556,7 @@ fn totals_that_disagree_with_the_screen_are_refused() {
             place_of_supply: "KA".into(),
             price_list_id: None,
             credit_limit: None,
+            address: None,
         })
         .unwrap();
     let mut elsewhere = worked_example(&state);
@@ -1521,6 +1522,7 @@ fn the_customer_form_carries_a_price_list_through_to_core() {
         mobile: "9111122233".into(),
         price_list_id: Some(wholesale.id),
         credit_limit: None,
+        address: None,
     }
     .into();
     assert_eq!(assigned.price_list_id, Some(wholesale.id));
@@ -1535,6 +1537,7 @@ fn the_customer_form_carries_a_price_list_through_to_core() {
         mobile: "9111122244".into(),
         price_list_id: None,
         credit_limit: None,
+        address: None,
     }
     .into();
     let walk_in = state.db().create_customer(&unassigned).unwrap();

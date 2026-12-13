@@ -2800,6 +2800,14 @@
     return STATE_ALIASES[key] || key;
   }
 
+  /** The state a GSTIN is registered in, from its first two digits: "33…" -> "TN". */
+  function gstinState(gstin) {
+    var digits = String(gstin || "").slice(0, 2);
+    return Object.keys(GST_STATES).filter(function (code) {
+      return GST_STATES[code][1] === digits;
+    })[0] || null;
+  }
+
   /** "TN" -> "Tamil Nadu (33)", as the web prints a place of supply. */
   function stateName(code) {
     var known = GST_STATES[canonicalState(code)];
@@ -3010,10 +3018,15 @@
       '<span class="invoice-desk">' + escapeHtml(node) + "</span></div></header>" +
       '<div class="invoice-parties">' +
       "<section><h3>Supplier</h3>" + supplier + "</section>" +
+      // The web's Bill to: name, address, GSTIN (or Unregistered), the GSTIN's state, mobile.
       "<section><h3>Bill to</h3>" +
       '<p class="invoice-party-name">' + escapeHtml(buyer.name) + "</p>" +
-      "<p>" + (buyer.gstin ? "GSTIN " + escapeHtml(buyer.gstin) : "Unregistered") + "</p>" +
-      "<p>" + escapeHtml(buyer.mobile) + "</p></section></div>" +
+      para(buyer.address, "invoice-preserve-lines") +
+      (buyer.gstin
+        ? "<p>GSTIN: <strong>" + escapeHtml(buyer.gstin) + "</strong></p>" +
+          (gstinState(buyer.gstin) ? "<p>State: " + escapeHtml(stateName(gstinState(buyer.gstin))) + "</p>" : "")
+        : "<p>Unregistered</p>") +
+      para(buyer.mobile) + "</section></div>" +
       '<dl class="invoice-metadata">' +
       "<div><dt>Invoice date</dt><dd>" + escapeHtml(shortDate(invoice.date)) + "</dd></div>" +
       "<div><dt>Place of supply</dt><dd>" + escapeHtml(stateName(buyer.place_of_supply)) + "</dd></div>" +
@@ -4423,6 +4436,8 @@
 
     fieldRows($("lg-fields"), [
       ["Name", buyer.name],
+      // Line breaks kept, as the address was typed.
+      ["Billing address", buyer.address ? escapeHtml(buyer.address).replace(/\n/g, "<br>") : "", true],
       ["GSTIN", buyer.gstin || ""],
       ["Place of supply", buyer.place_of_supply],
       ["Mobile", buyer.mobile],
@@ -4516,6 +4531,7 @@
     });
     $("cf-name").value = existing ? existing.name : "";
     $("cf-mobile").value = existing ? existing.mobile : "";
+    $("cf-address").value = existing && existing.address ? existing.address : "";
     $("cf-gstin").value = existing && existing.gstin ? existing.gstin : "";
     $("cf-pos").value = existing ? canonicalState(existing.place_of_supply) : "";
     $("cf-save").textContent = existing ? "Save changes" : "Add customer";
@@ -4564,6 +4580,7 @@
     var payload = {
       name: $("cf-name").value.trim(),
       mobile: $("cf-mobile").value.replace(/\s+/g, ""),
+      address: $("cf-address").value.trim() || null,
       gstin: $("cf-gstin").value.trim().toUpperCase() || null,
       place_of_supply: $("cf-pos").value,
       price_list_id: formCustomer ? formCustomer.price_list_id : null,
