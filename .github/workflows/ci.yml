@@ -89,7 +89,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: cargo build -p realinvoice-desktop
+      # Tauri hands WebView2 its own browser arguments, which take the place of the
+      # WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS msedgedriver relies on, so the debugging port
+      # is asked for through Tauri's own window setting instead — in this test build only.
+      # TAURI_CONFIG is merged over tauri.conf.json at compile time; the window is restated
+      # whole because a merge replaces an array. The first two arguments are Tauri's own
+      # defaults, kept as they are.
+      - name: Build the app with WebView2's debugging port open
+        run: cargo build -p realinvoice-desktop
+        env:
+          TAURI_CONFIG: '{"app":{"windows":[{"label":"main","title":"RealInvoice","width":1180,"height":760,"minWidth":760,"minHeight":520,"resizable":true,"additionalBrowserArgs":"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222"}]}}'
       # msedgedriver has to match the WebView2 runtime on the runner; this tool fetches
       # the one that does, as Tauri's own WebDriver guide does.
       - name: msedgedriver for this runner's WebView2
@@ -100,14 +109,13 @@ jobs:
           $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
           "WebView2 runtime: $((Get-ItemProperty $key -ErrorAction SilentlyContinue).pv)"
         shell: pwsh
-      # The app is started here with WebView2's remote debugging switched on, and
+      # The app is started here, with the debugging port the build above opened, and
       # msedgedriver attaches to it (Microsoft's "attach to a running WebView2 app").
       # Handing the binary to msedgedriver through tauri-driver instead never produced
-      # the DevToolsActivePort it waits for.
+      # the DevToolsActivePort it waits for, for the reason given above the build.
       - name: Start the app with remote debugging
         shell: pwsh
         run: |
-          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=9222"
           $app = Start-Process -PassThru -FilePath "$PWD\target\debug\realinvoice-desktop.exe" `
             -RedirectStandardOutput app.out -RedirectStandardError app.err
           "app pid $($app.Id)" | Tee-Object app.pid
@@ -120,6 +128,9 @@ jobs:
           if (-not $ready) {
             "The app did not open a debugging port. Exited: $($app.HasExited) $($app.ExitCode)"
             Get-Content app.out, app.err -ErrorAction SilentlyContinue
+            "WebView2 processes and their command lines:"
+            Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
+              Select-Object -First 3 -ExpandProperty CommandLine
             exit 1
           }
       - name: Drive the app
