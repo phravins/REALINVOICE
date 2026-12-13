@@ -1,0 +1,155 @@
+# The Office Console's checks. Three jobs:
+#
+#   rust          formatting, clippy and every Rust test — core and the command layer.
+#   app-linux     the real app, built and driven through tauri-driver on WebKitGTK.
+#   app-windows   the same app and the same script on Windows, through WebView2 — the
+#                 runtime the shop's tills actually use. There msedgedriver attaches to
+#                 the running app over WebView2's remote debugging port.
+#
+# The app jobs run desktop/e2e/e2e.mjs against a fresh database: first-run setup, the
+# company profile, items, customers, a bill saved and its tax invoice printed. Their
+# screenshots are kept as an artifact whatever the outcome.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Pinned so a new clippy lint upstream cannot turn a green branch red on its own.
+  # Raise it deliberately, with whatever fixes the new version asks for.
+  RUST_TOOLCHAIN: "1.97.0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries for Tauri
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev librsvg2-dev
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  app-linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: System libraries, WebKitWebDriver and a virtual display
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libsoup-3.0-dev \
+            libjavascriptcoregtk-4.1-dev librsvg2-dev webkit2gtk-driver xvfb
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: cargo build -p realinvoice-desktop
+      - run: cargo install tauri-driver --locked
+      - name: Drive the app
+        run: |
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/config"
+          mkdir -p "$XDG_CONFIG_HOME"
+          xvfb-run --auto-servernum --server-args="-screen 0 1440x900x24" bash -c '
+            tauri-driver --port 4444 --native-driver /usr/bin/WebKitWebDriver &
+            sleep 2
+            node desktop/e2e/e2e.mjs
+          '
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots-linux
+          path: target/e2e-shots
+
+  app-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Tauri hands WebView2 its own browser arguments, which take the place of the
+      # WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS msedgedriver relies on, so the debugging port
+      # is asked for through Tauri's own window setting instead — in this test build only.
+      # TAURI_CONFIG is merged over tauri.conf.json at compile time; the window is restated
+      # whole because a merge replaces an array. The first two arguments are Tauri's own
+      # defaults, kept as they are.
+      - name: Build the app with WebView2's debugging port open
+        run: cargo build -p realinvoice-desktop
+        env:
+          TAURI_CONFIG: '{"app":{"windows":[{"label":"main","title":"RealInvoice","width":1180,"height":760,"minWidth":760,"minHeight":520,"resizable":true,"additionalBrowserArgs":"--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --remote-debugging-port=9222 --remote-allow-origins=*"}]}}'
+      # msedgedriver has to match the WebView2 runtime on the runner; this tool fetches
+      # the one that does, as Tauri's own WebDriver guide does.
+      - name: msedgedriver for this runner's WebView2
+        run: |
+          cargo install --git https://github.com/chippers/msedgedriver-tool
+          & "$env:USERPROFILE\.cargo\bin\msedgedriver-tool.exe"
+          .\msedgedriver.exe --version
+          $key = 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}'
+          "WebView2 runtime: $((Get-ItemProperty $key -ErrorAction SilentlyContinue).pv)"
+        shell: pwsh
+      # The app is started with the debugging port the build above opened, and
+      # msedgedriver attaches to it (Microsoft's "attach to a running WebView2 app").
+      # One step, so the app is certainly still running when the driver connects.
+      # Handing the binary to msedgedriver through tauri-driver instead never produced
+      # the DevToolsActivePort it waits for, for the reason given above the build.
+      - name: Drive the app
+        shell: pwsh
+        env:
+          WEBDRIVER_DEBUGGER_ADDRESS: 127.0.0.1:9222
+        run: |
+          $app = Start-Process -PassThru -FilePath "$PWD\target\debug\realinvoice-desktop.exe" `
+            -RedirectStandardOutput app.out -RedirectStandardError app.err
+          $ready = $false
+          foreach ($i in 1..60) {
+            if ($app.HasExited) { break }
+            try { Invoke-RestMethod http://127.0.0.1:9222/json/version | Format-List; $ready = $true; break } catch {}
+            Start-Sleep -Seconds 1
+          }
+          if (-not $ready) {
+            "The app did not open a debugging port. Exited: $($app.HasExited) $($app.ExitCode)"
+            Get-Content app.out, app.err -ErrorAction SilentlyContinue
+            "WebView2 processes and their command lines:"
+            Get-CimInstance Win32_Process -Filter "name='msedgewebview2.exe'" |
+              Select-Object -First 3 -ExpandProperty CommandLine
+            exit 1
+          }
+          Invoke-RestMethod http://127.0.0.1:9222/json/list | Format-Table type, url -AutoSize
+          $driver = Start-Process -PassThru -NoNewWindow -FilePath "$PWD\msedgedriver.exe" `
+            -ArgumentList "--port=4444", "--verbose", "--log-path=$PWD\msedgedriver.log"
+          Start-Sleep -Seconds 3
+          node desktop/e2e/e2e.mjs
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            "--- msedgedriver log (last 60 lines) ---"
+            Get-Content msedgedriver.log -Tail 60 -ErrorAction SilentlyContinue
+          }
+          Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue
+          Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+          exit $code
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots-windows
+          path: target/e2e-shots
