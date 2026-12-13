@@ -61,6 +61,106 @@
     status(where + ": Tauri bridge unavailable — run this through the desktop app.");
   }
 
+  /* ------------------------------------------------------------- busy buttons */
+
+  /**
+   * The web's `phx-disable-with`: while a save is in flight its button is disabled and
+   * says what is happening ("Saving…"), so a second click cannot send it twice and
+   * nobody wonders whether the first one registered. `idle` puts the label back.
+   */
+  function busy(button, label) {
+    if (!button) return;
+    if (button.dataset.idleHtml === undefined) button.dataset.idleHtml = button.innerHTML;
+    button.disabled = true;
+    button.textContent = label || "Saving…";
+  }
+
+  function idle(button) {
+    if (!button) return;
+    button.disabled = false;
+    if (button.dataset.idleHtml !== undefined) {
+      button.innerHTML = button.dataset.idleHtml;
+      delete button.dataset.idleHtml;
+    }
+  }
+
+  /* ------------------------------------------------------------ confirm box */
+
+  /**
+   * The web's confirm box (assets/js/confirm_dialog.js), as a promise.
+   *
+   * `opts`: `message`, and optionally `title` ("Please confirm"), `ok` ("Confirm"),
+   * `tone: "danger"` for a red confirm button, and `value` to ask for a line of text —
+   * then the promise resolves to the text, or null when cancelled. Otherwise it resolves
+   * true or false.
+   *
+   * A destructive action starts on Cancel, so Enter never confirms by accident; a click
+   * on the dimmed backdrop is Cancel, and so is Esc.
+   */
+  function askConfirm(opts) {
+    var box = $("app-confirm");
+    var asking = typeof opts.value === "string";
+    var danger = opts.tone === "danger";
+    var ok = $("app-confirm-ok");
+    var okDanger = $("app-confirm-ok-danger");
+    var input = $("app-confirm-input");
+
+    $("app-confirm-title").textContent = opts.title || "Please confirm";
+    $("app-confirm-message").textContent = opts.message || "";
+    ok.hidden = danger;
+    okDanger.hidden = !danger;
+    ok.textContent = opts.ok || "Confirm";
+    okDanger.textContent = opts.ok || "Confirm";
+    box.querySelector('[data-confirm-icon="default"]').hidden = danger;
+    box.querySelector('[data-confirm-icon="danger"]').hidden = !danger;
+    input.hidden = !asking;
+    input.value = asking ? opts.value : "";
+
+    return new Promise(function (resolve) {
+      box.returnValue = "";
+      box.addEventListener("close", function () {
+        var yes = box.returnValue === "ok";
+        if (asking) resolve(yes ? input.value : null);
+        else resolve(yes);
+      }, { once: true });
+      if (typeof box.showModal === "function") {
+        box.showModal();
+      } else {
+        // A webview without <dialog>: fall back to the browser's own boxes.
+        box.returnValue = asking
+          ? ((input.value = window.prompt(opts.message, opts.value)) != null ? "ok" : "cancel")
+          : (window.confirm(opts.message) ? "ok" : "cancel");
+        box.dispatchEvent(new Event("close"));
+        return;
+      }
+      if (asking) {
+        input.focus();
+        input.select();
+      } else {
+        (danger ? $("app-confirm-cancel") : ok).focus();
+      }
+    });
+  }
+
+  // A click on the dimmed backdrop (outside the panel) closes it, like Cancel.
+  $("app-confirm").addEventListener("click", function (event) {
+    if (event.target === $("app-confirm")) $("app-confirm").close("cancel");
+  });
+
+  // While the box is open it owns the keyboard: Esc closes it (the dialog's own
+  // behaviour) and must not also clear the bill behind it, and F2/F5/F9 must not act on
+  // a screen the cashier cannot see properly.
+  window.addEventListener("keydown", function (event) {
+    if (!$("app-confirm").open) return;
+    event.stopImmediatePropagation();
+    if (/^F\d+$/.test(event.key)) event.preventDefault();
+    // Enter in the text field confirms, as typing a new name and pressing Enter should.
+    if (event.key === "Enter" && event.target === $("app-confirm-input")) {
+      event.preventDefault();
+      $("app-confirm").close("ok");
+    }
+  }, true);
+
   /* --------------------------------------------------------------------- state */
 
   /** The resolved customer, or null. `place_of_supply` drives the GST split. */
@@ -792,13 +892,11 @@
         el.hidden = !show;
         if (show) own = true;
       });
-    // Every list but the bill offers a way to start one, because a till's first job is
-    // billing and the sidebar has no separate "Billing" item. A page with its own actions
-    // shows those instead: two brand buttons side by side leave nobody sure which one the
-    // page is for.
-    var add = $("page-new-invoice");
-    // Settings is a place of its own on the web, with no "New invoice" in its topbar.
-    if (add) add.hidden = currentPane === "billing" || own || !!SETTINGS_PANES[currentPane];
+    // Every action carries the page (and record view) it belongs to, as the web's
+    // topbars do: "New invoice" on Invoices, "New customer" on Customers, "New item" on
+    // Items. A till still reaches a new bill from anywhere with F2, and from the
+    // dashboard's Shortcuts.
+    return own;
   }
 
   /**
@@ -1433,6 +1531,11 @@
     var body = $("items-body");
     $("empty-rows").hidden = rows.length > 0;
     body.innerHTML = rows.length ? lineRowsHtml(rows, !locked) : "";
+    // As the web's form: the save button waits until there is something to bill, and
+    // says why underneath. Left alone mid-save, when busy() holds it.
+    var save = $("print-lock");
+    if (save.dataset.idleHtml === undefined) save.disabled = !rows.length;
+    $("bill-hint").hidden = rows.length > 0;
   }
 
   /**
@@ -2289,7 +2392,7 @@
     if (!invoke) return bridgeMissing("create_invoice");
 
     var button = $("print-lock");
-    button.disabled = true;
+    busy(button, "Saving…");
     actionMsg("Saving…", false);
 
     // What the panel is showing, discounts included. Core refuses the save if it prices
@@ -2326,7 +2429,7 @@
         });
       })
       .then(function (saved) {
-        button.disabled = false;
+        idle(button);
         showSaved(saved);
         // Billing on credit moves what they owe, and the badge is beside their name.
         loadOutstanding();
@@ -2334,7 +2437,7 @@
       .catch(function (err) {
         // Nothing was written — core rolls the whole transaction back — so the form stays
         // exactly as it was and the operator can retry.
-        button.disabled = false;
+        idle(button);
         saveError(errText(err));
       });
   }
@@ -2495,8 +2598,6 @@
               "</td>" +
               '<td class="cell-actions">' +
               rowActions([
-                { icon: "hero-eye", label: "Open invoice " + inv.invoice_no,
-                  data: 'data-open="' + index + '"' },
                 { icon: "hero-printer", label: "Print invoice " + inv.invoice_no,
                   data: 'data-print="' + index + '"' },
               ]) +
@@ -2611,6 +2712,9 @@
         discount_value: entry.line.discount_value,
         discount_amount: entry.line.discount_amount,
         total: gstRound(entry.line.line_total - entry.line.discount_amount),
+        // What tax was charged on: the line's own discount and its share of the bill
+        // discount both taken off. Stored on the line, never re-derived.
+        taxable: entry.line.taxable_value,
       };
     });
   }
@@ -2684,9 +2788,21 @@
     AP: ["Andhra Pradesh", "37"], LA: ["Ladakh", "38"],
   };
 
+  /**
+   * The other abbreviations in common use for one state, as core and the back office
+   * read them: each names the state its canonical code does.
+   */
+  var STATE_ALIASES = { OR: "OD", TG: "TS", UT: "UK", CT: "CG", DD: "DN" };
+
+  /** " or " -> "OD": an abbreviation as the canonical key of GST_STATES. */
+  function canonicalState(code) {
+    var key = String(code || "").trim().toUpperCase();
+    return STATE_ALIASES[key] || key;
+  }
+
   /** "TN" -> "Tamil Nadu (33)", as the web prints a place of supply. */
   function stateName(code) {
-    var known = GST_STATES[String(code || "").toUpperCase()];
+    var known = GST_STATES[canonicalState(code)];
     return known ? known[0] + " (" + known[1] + ")" : code || "—";
   }
 
@@ -2737,46 +2853,36 @@
    * code under "—". Each row's tax is worked from its taxable value; the last row takes up
    * any paisa of rounding so the table adds up to the invoice's own CGST, SGST and IGST.
    */
-  function taxSummary(invoice, lines) {
+  function taxSummary(invoice, lines, intra) {
     var groups = {};
     var order = [];
+    // Each line's tax is rounded on its own, exactly as core rounds it, and only then
+    // summed per code and rate: rounding a group's combined taxable value once can move a
+    // paisa from one HSN code to another.
     lines.forEach(function (line) {
       var hsn = line.hsn_sac || "";
-      var key = hsn + "|" + Number(line.tax_rate);
+      var rate = Number(line.tax_rate);
+      var key = hsn + "|" + rate;
       if (!(key in groups)) {
-        groups[key] = { hsn: hsn, rate: Number(line.tax_rate), total: 0 };
+        groups[key] = { hsn: hsn, rate: rate, taxable: 0, half: 0, tax: 0 };
         order.push(key);
       }
-      groups[key].total += line.total;
+      var g = groups[key];
+      var raw = (line.taxable * rate) / 100;
+      g.taxable += line.taxable;
+      if (intra) g.half += gstRound(raw / 2);
+      else g.tax += gstRound(raw);
     });
     order.sort(function (a, b) {
       var x = groups[a], y = groups[b];
       return x.hsn < y.hsn ? -1 : x.hsn > y.hsn ? 1 : x.rate - y.rate;
     });
-    // Spread a bill-level discount across the rows in proportion, so the taxable column
-    // sums to the invoice's taxable value.
-    var linesTaxable = order.reduce(function (sum, k) { return sum + groups[k].total; }, 0);
-    var scale = linesTaxable > 0 ? invoice.subtotal / linesTaxable : 1;
-    var intra = !(invoice.igst > 0);
     var rows = order.map(function (k) {
       var g = groups[k];
-      var taxable = gstRound(g.total * scale);
-      var tax = gstRound((taxable * g.rate) / 100);
-      return { hsn: g.hsn, rate: g.rate, taxable: taxable, half: gstRound(tax / 2), tax: tax };
+      var half = gstRound(g.half);
+      return { hsn: g.hsn, rate: g.rate, taxable: gstRound(g.taxable), half: half,
+               tax: intra ? gstRound(half * 2) : gstRound(g.tax) };
     });
-    if (rows.length) {
-      var last = rows[rows.length - 1];
-      var otherTaxable = rows.slice(0, -1).reduce(function (a, r) { return a + r.taxable; }, 0);
-      last.taxable = gstRound(invoice.subtotal - otherTaxable);
-      if (intra) {
-        var otherHalf = rows.slice(0, -1).reduce(function (a, r) { return a + r.half; }, 0);
-        last.half = gstRound(invoice.cgst - otherHalf);
-        last.tax = gstRound(last.half * 2);
-      } else {
-        var otherTax = rows.slice(0, -1).reduce(function (a, r) { return a + r.tax; }, 0);
-        last.tax = gstRound(invoice.igst - otherTax);
-      }
-    }
     var head = intra
       ? '<th class="invoice-number">CGST rate</th><th class="invoice-number">CGST</th>' +
         '<th class="invoice-number">SGST/UTGST rate</th><th class="invoice-number">SGST/UTGST</th>'
@@ -2793,10 +2899,32 @@
           : '<td class="invoice-number">' + r.rate + '%</td><td class="invoice-number">' + rupees(r.tax) + "</td>";
         return "<tr><td>" + (r.hsn ? escapeHtml(r.hsn) : "—") + '</td><td class="invoice-number">' +
           rupees(r.taxable) + "</td>" + cells +
-          '<td class="invoice-number">' + rupees(intra ? r.half * 2 : r.tax) + "</td></tr>";
+          '<td class="invoice-number">' + rupees(r.tax) + "</td></tr>";
       }).join("") +
       "</tbody></table></div></section>"
     );
+  }
+
+  /**
+   * Whether an invoice was billed intra-state (CGST + SGST) or inter-state (IGST).
+   *
+   * The tax it carries says so whenever it carries any. A bill with none — every line at
+   * 0%, or tax that rounded to nothing — is decided as core decides it, from the seller's
+   * state against the place of supply, by GST state code so OD and OR are one state.
+   */
+  function invoiceIsIntraState(invoice, buyer) {
+    if (invoice.igst > 0) return false;
+    if (invoice.cgst > 0 || invoice.sgst > 0) return true;
+    var home = (company && company.home_state) || "TN";
+    return sameState(home, buyer && buyer.place_of_supply);
+  }
+
+  /** Two state abbreviations name one state: compared by GST code, as core compares. */
+  function sameState(a, b) {
+    var x = GST_STATES[canonicalState(a)];
+    var y = GST_STATES[canonicalState(b)];
+    if (x && y) return x[1] === y[1];
+    return String(a || "").trim().toUpperCase() === String(b || "").trim().toUpperCase();
   }
 
   /** The web's invoice document, as an HTML string, for a saved invoice. */
@@ -2806,6 +2934,7 @@
     var lines = detailLines(detail);
     var node = tillNode || "this till";
     var discounted = invoice.discount_amount > 0;
+    var intra = invoiceIsIntraState(invoice, buyer);
     // The seller, as the web's `Company.issuer`: the trade name if there is one, else the
     // legal name, and "RealInvoice" only on a till nobody has told who it is.
     var co = (company && company.profile) || null;
@@ -2846,7 +2975,7 @@
           ? '<span class="invoice-item-code">less ' + rupees(line.discount_amount) + "</span>"
           : "") + "</td>" +
         '<td class="invoice-number">' + escapeHtml(String(Number(line.tax_rate))) + "%</td>" +
-        '<td class="invoice-number invoice-line-total">' + rupees(line.total) + "</td>" +
+        '<td class="invoice-number invoice-line-total">' + rupees(line.taxable) + "</td>" +
         "</tr>"
       );
     }).join("");
@@ -2860,7 +2989,7 @@
           total("Discount", "−" + rupees(invoice.discount_amount))
         : "") +
       total("Taxable value", rupees(invoice.subtotal)) +
-      (invoice.igst > 0
+      (!intra
         ? total("IGST", rupees(invoice.igst))
         : total("CGST", rupees(invoice.cgst)) + total("SGST", rupees(invoice.sgst))) +
       total("Amount payable", rupees(invoice.grand_total), "invoice-final-total") +
@@ -2897,7 +3026,7 @@
       '<th class="invoice-number">Qty</th><th class="invoice-number">Rate</th>' +
       '<th class="invoice-number">GST</th><th class="invoice-number">Taxable value</th>' +
       "</tr></thead><tbody>" + lineRows + "</tbody></table></div></section>" +
-      taxSummary(invoice, lines) +
+      taxSummary(invoice, lines, intra) +
       '<div class="invoice-bottom"><section class="invoice-notes"><h3>Notes</h3>' +
       payTo + "<p>Thank you for your business.</p>" +
       '<p class="invoice-amount-caption">Amount in words</p>' +
@@ -3127,7 +3256,7 @@
     }
 
     var button = $("login-submit");
-    button.disabled = true;
+    busy(button, "Signing in…");
     setMsg("login-msg", "Signing in…", false);
 
     invoke("login", { username: username, password: password })
@@ -3147,7 +3276,7 @@
           return;
         }
 
-        button.disabled = false;
+        idle(button);
         $("login-pass").value = "";
         setMsg("login-msg", errText(err), true);
         $("login-pass").focus();
@@ -3245,7 +3374,7 @@
     if (problem) return setMsg("setup-msg", problem, true);
 
     var button = $("setup-submit");
-    button.disabled = true;
+    busy(button, "Creating your account…");
     setMsg("setup-msg", "Creating your account…", false);
 
     invoke("create_first_user", {
@@ -3254,7 +3383,7 @@
       password: password,
     })
       .then(function (session) {
-        button.disabled = false;
+        idle(button);
         // Straight into the shell: they just chose these credentials, so asking them to
         // type them again would be ceremony, not security.
         user = session.user;
@@ -3266,7 +3395,7 @@
         status("Welcome, " + user.display_name + ". This account owns this machine.");
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("setup-msg", errText(err), true);
       });
   }
@@ -3345,7 +3474,7 @@
     if (problem) return setMsg("user-msg", problem, true);
 
     var button = $("user-save");
-    button.disabled = true;
+    busy(button, "Creating…");
     setMsg("user-msg", "Creating…", false);
 
     invoke("create_user", {
@@ -3355,14 +3484,14 @@
       role: $("user-role").value,
     })
       .then(function (created) {
-        button.disabled = false;
+        idle(button);
         resetUserForm();
         showUserForm(false);
         loadUsers();
         status(created.display_name + " can now sign in as a " + created.role + ".");
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("user-msg", errText(err), true);
       });
   }
@@ -3620,7 +3749,7 @@
     if (!invoke) return bridgeMissing("create_quotation");
 
     var button = $("quote-save");
-    button.disabled = true;
+    busy(button, "Saving…");
     actionMsg("Saving…", false);
 
     var editing = openQuote && openQuote.id;
@@ -3633,7 +3762,7 @@
 
     call
       .then(function (detail) {
-        button.disabled = false;
+        idle(button);
         setDocMode("quotation", detail.quotation);
         actionMsg("", false);
         status(
@@ -3642,7 +3771,7 @@
         );
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         saveError(errText(err));
       });
   }
@@ -3862,7 +3991,7 @@
     if (!openQuote || !invoke) return;
 
     var button = $("quote-convert");
-    button.disabled = true;
+    busy(button, "Converting…");
     actionMsg("Converting…", false);
 
     // The same approval prompt a bill gets, because this *is* a bill: a quote drafted
@@ -3884,7 +4013,7 @@
         });
       })
       .then(function (saved) {
-        button.disabled = false;
+        idle(button);
         // Read before the mode is reset: `setDocMode` clears `openQuote`, and the
         // sentence is about the quotation that has just stopped being one.
         var became = openQuote.quote_no;
@@ -3898,12 +4027,57 @@
         );
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         saveError(errText(err));
       });
   }
 
   $("quote-convert").addEventListener("click", startConversion);
+
+  /**
+   * The bill's Cancel, as the web form's: discard it and go back to Invoices. A bill with
+   * lines on it is somebody's work, so that asks first.
+   */
+  function cancelBill() {
+    function leave() {
+      newTransaction();
+      showPane("history");
+      status("Bill discarded.");
+    }
+    if (!rows.length) return leave();
+    askConfirm({
+      title: "Discard this bill?",
+      message: plural(rows.length, "line") + " will be discarded. Nothing has been saved.",
+      ok: "Discard",
+      tone: "danger",
+    }).then(function (yes) {
+      if (yes) leave();
+    });
+  }
+
+  $("bill-cancel").addEventListener("click", cancelBill);
+
+  /* ------------------------------------------------------- dashboard shortcuts */
+
+  // The web dashboard's Shortcuts, each going where the web's link goes.
+  $("an-shortcuts").addEventListener("click", function (event) {
+    var button = event.target.closest("[data-shortcut]");
+    if (!button) return;
+    var where = button.dataset.shortcut;
+    if (where === "today") {
+      $("f-range").value = "today";
+      $("f-custom").hidden = true;
+      showPane("history");
+    } else if (where === "new-invoice") {
+      $("page-new-invoice").click();
+    } else if (where === "reports") {
+      showPane("reports");
+      var gst = document.querySelector('[data-report="gst"]');
+      if (gst) gst.click();
+    } else if (where === "customers") {
+      showPane("customers");
+    }
+  });
 
   function clearTransaction() {
     if (locked) return; // a saved invoice is cleared with New Transaction, not Esc
@@ -3912,11 +4086,21 @@
       status("Nothing to clear.");
       return;
     }
-    if (rows.length && !window.confirm("Clear this transaction? " + rows.length + " item(s) will be discarded.")) {
+    if (!rows.length) {
+      newTransaction();
+      status("Transaction cleared.");
       return;
     }
-    newTransaction();
-    status("Transaction cleared.");
+    askConfirm({
+      title: "Clear this bill?",
+      message: plural(rows.length, "line") + " will be discarded. Nothing has been saved.",
+      ok: "Clear the bill",
+      tone: "danger",
+    }).then(function (yes) {
+      if (!yes) return;
+      newTransaction();
+      status("Transaction cleared.");
+    });
   }
 
   document.addEventListener("keydown", function (event) {
@@ -4122,10 +4306,12 @@
               (owed > 0 ? rupees(owed) : owed < 0 ? "−" + rupees(-owed) : "—") + "</td>" +
               '<td class="cell-actions">' +
               rowActions([
-                { icon: "hero-eye", label: "Open " + c.name, data: 'data-customer="' + index + '"' },
+                { icon: "hero-pencil-square", label: "Edit customer " + c.name,
+                  data: 'data-edit-customer="' + index + '"' },
                 { icon: "hero-banknotes", label: "Record a payment from " + c.name,
                   data: 'data-pay="' + index + '"' },
-              ]) +
+              ].concat(isOwner() ? [{ icon: "hero-trash", danger: true,
+                  label: "Delete customer " + c.name, data: 'data-delete-customer="' + index + '"' }] : [])) +
               "</td></tr>"
             );
           })
@@ -4154,6 +4340,16 @@
   });
 
   $("customers-body").addEventListener("click", function (event) {
+    var editor = event.target.closest("[data-edit-customer]");
+    if (editor) return showCustomerForm(customerRows[Number(editor.dataset.editCustomer)].customer);
+    var remover = event.target.closest("[data-delete-customer]");
+    if (remover) {
+      var gone = customerRows[Number(remover.dataset.deleteCustomer)].customer;
+      return deleteRecord("customers", gone.id, gone.name, "customers-msg", function () {
+        status(gone.name + " deleted.");
+        loadCustomers();
+      });
+    }
     var opener = event.target.closest("[data-customer]");
     var payer = event.target.closest("[data-pay]");
     var picked = opener
@@ -4174,6 +4370,7 @@
       .then(function (ledger) {
         openLedger = ledger;
         $("customers-list-card").hidden = true;
+        $("customer-form-card").hidden = true;
         $("ledger-card").hidden = false;
         renderLedger(ledger);
         closePaymentForm();
@@ -4188,6 +4385,7 @@
   function closeLedger() {
     openLedger = null;
     $("ledger-card").hidden = true;
+    $("customer-form-card").hidden = true;
     $("customers-list-card").hidden = false;
     if (currentPane === "customers") setView(null);
     loadCustomers();
@@ -4282,10 +4480,123 @@
 
   $("lg-back").addEventListener("click", closeLedger);
 
-  $("lg-delete").addEventListener("click", function () {
-    if (!openLedger) return;
-    var buyer = openLedger.customer;
-    deleteRecord("customers", buyer.id, buyer.name, "lg-msg", closeLedger);
+  $("lg-edit").addEventListener("click", function () {
+    if (openLedger) showCustomerForm(openLedger.customer, true);
+  });
+
+  /* ----------------------------------------------------------- customer form */
+
+  /** The customer the form is editing, or null for a new one. */
+  var formCustomer = null;
+  /** Whether Cancel goes back to the customer's page rather than the list. */
+  var formFromLedger = false;
+
+  function fillStateOptions(select) {
+    if (select.options.length) return;
+    select.innerHTML = '<option value="">Choose a state</option>' +
+      Object.keys(GST_STATES)
+        .sort(function (a, b) { return GST_STATES[a][0] < GST_STATES[b][0] ? -1 : 1; })
+        .map(function (code) {
+          return '<option value="' + code + '">' + escapeHtml(GST_STATES[code][0]) + "</option>";
+        }).join("");
+  }
+
+  /** The web's form, new or edit. `fromLedger`: Cancel returns to the customer's page. */
+  function showCustomerForm(existing, fromLedger) {
+    formCustomer = existing || null;
+    formFromLedger = !!fromLedger;
+    $("customers-list-card").hidden = true;
+    $("ledger-card").hidden = true;
+    $("customer-form-card").hidden = false;
+    fillStateOptions($("cf-pos"));
+    setView("customer-form", {
+      title: existing ? existing.name : "New customer",
+      subtitle: existing ? "Customer · " + existing.mobile : "Added to this till's customers",
+      icon: "hero-users",
+    });
+    $("cf-name").value = existing ? existing.name : "";
+    $("cf-mobile").value = existing ? existing.mobile : "";
+    $("cf-gstin").value = existing && existing.gstin ? existing.gstin : "";
+    $("cf-pos").value = existing ? canonicalState(existing.place_of_supply) : "";
+    $("cf-save").textContent = existing ? "Save changes" : "Add customer";
+    setMsg("cf-msg", "", false);
+    renderCustomerTax();
+    $("cf-name").focus();
+  }
+
+  function closeCustomerForm() {
+    $("customer-form-card").hidden = true;
+    if (formFromLedger && openLedger) {
+      $("ledger-card").hidden = false;
+      showLedger(openLedger.customer.id);
+    } else {
+      closeLedger();
+    }
+  }
+
+  /** The web's "How they are taxed", from the place of supply against the home state. */
+  function renderCustomerTax() {
+    var pos = $("cf-pos").value;
+    var home = (company && company.home_state) || "TN";
+    $("cf-tax").textContent = !pos
+      ? "Choose a place of supply, or type a GSTIN, to see which GST applies."
+      : sameState(pos, home)
+        ? "Intra-state: " + GST_STATES[pos][0] + " is this shop's state, so CGST + SGST applies."
+        : "Inter-state: billed from " + (GST_STATES[home] ? GST_STATES[home][0] : home) +
+          " to " + GST_STATES[pos][0] + ", so IGST applies.";
+  }
+
+  // A GSTIN names its state in its first two digits, so typing one picks it, as on the web.
+  $("cf-gstin").addEventListener("input", function () {
+    var digits = $("cf-gstin").value.trim().slice(0, 2);
+    var match = Object.keys(GST_STATES).filter(function (code) {
+      return GST_STATES[code][1] === digits;
+    })[0];
+    if (match) {
+      $("cf-pos").value = match;
+      renderCustomerTax();
+    }
+  });
+  $("cf-pos").addEventListener("change", renderCustomerTax);
+
+  function saveCustomerForm(event) {
+    if (event) event.preventDefault();
+    var payload = {
+      name: $("cf-name").value.trim(),
+      mobile: $("cf-mobile").value.replace(/\s+/g, ""),
+      gstin: $("cf-gstin").value.trim().toUpperCase() || null,
+      place_of_supply: $("cf-pos").value,
+      price_list_id: formCustomer ? formCustomer.price_list_id : null,
+      credit_limit: formCustomer ? formCustomer.credit_limit : null,
+    };
+    if (!payload.name) return setMsg("cf-msg", "Enter a name.", true);
+    if (!payload.mobile) return setMsg("cf-msg", "Enter a mobile number.", true);
+    if (!payload.place_of_supply) return setMsg("cf-msg", "Choose a place of supply.", true);
+    var command = formCustomer ? "update_customer" : "create_customer";
+    if (!invoke) return bridgeMissing(command);
+    var button = $("cf-save");
+    busy(button, "Saving…");
+    var args = formCustomer ? { id: formCustomer.id, payload: payload } : { payload: payload };
+    invoke(command, args)
+      .then(function (saved) {
+        idle(button);
+        status((formCustomer ? "Saved " : "Added ") + saved.name + ".");
+        $("customer-form-card").hidden = true;
+        // To the customer's page, as the web goes to the record after a save.
+        formFromLedger = false;
+        showLedger(saved.id);
+      })
+      .catch(function (err) {
+        idle(button);
+        setMsg("cf-msg", errText(err), true);
+      });
+  }
+
+  $("customer-form").addEventListener("submit", saveCustomerForm);
+  $("cf-cancel").addEventListener("click", closeCustomerForm);
+  $("cf-back").addEventListener("click", closeCustomerForm);
+  $("cu-new").addEventListener("click", function () {
+    showCustomerForm(null);
   });
 
   $("lg-limit-save").addEventListener("click", function () {
@@ -4371,7 +4682,7 @@
 
     var invoiceId = $("pm-invoice").value ? Number($("pm-invoice").value) : null;
     var button = $("pm-save");
-    button.disabled = true;
+    busy(button, "Recording…");
     setMsg("pm-msg", "Recording…", false);
 
     invoke("record_payment", {
@@ -4385,7 +4696,7 @@
       },
     })
       .then(function (recorded) {
-        button.disabled = false;
+        idle(button);
         closePaymentForm();
 
         // A payment bigger than the bill it was aimed at becomes two rows. Saying so is
@@ -4406,7 +4717,7 @@
         return showLedger(openLedger.customer.id);
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("pm-msg", errText(err), true);
       });
   }
@@ -4516,10 +4827,14 @@
     if (rename) {
       var target = priceLists[Number(rename.dataset.rename)];
       if (!target) return;
-      var next = window.prompt("Rename this price list:", target.name);
-      if (next == null || !next.trim() || next.trim() === target.name) return;
-      invoke("rename_price_list", { id: target.id, name: next.trim() })
+      askConfirm({ title: "Rename price list", message: "A new name for " + target.name + ".",
+                   ok: "Rename", value: target.name })
+        .then(function (next) {
+          if (next == null || !next.trim() || next.trim() === target.name) return null;
+          return invoke("rename_price_list", { id: target.id, name: next.trim() });
+        })
         .then(function (list) {
+          if (!list) return;
           setMsg("pl-msg", "Renamed to " + list.name + ".", false);
           return reloadPriceLists();
         })
@@ -4577,21 +4892,25 @@
       );
     }
 
-    if (!window.confirm(
-      "Remove the seeded sample customers and stock items?\n\n" +
-      "Anything already billed is kept, along with every invoice and credit note. " +
-      "This cannot be undone."
-    )) {
-      return;
-    }
+    askConfirm({
+      title: "Clear demo data?",
+      message: "Removes the seeded sample customers and stock items. Anything already " +
+        "billed is kept, along with every invoice and credit note. This cannot be undone.",
+      ok: "Clear demo data",
+      tone: "danger",
+    }).then(function (yes) {
+      if (yes) runClearDemo();
+    });
+  }
 
+  function runClearDemo() {
     var button = $("demo-clear");
-    button.disabled = true;
+    busy(button, "Clearing…");
     setMsg("demo-msg", "Clearing…", false);
 
     invoke("clear_demo_data")
       .then(function (result) {
-        button.disabled = false;
+        idle(button);
         var kept = result.items_kept + result.customers_kept;
         setMsg(
           "demo-msg",
@@ -4603,7 +4922,7 @@
         status("Demo data cleared.");
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("demo-msg", errText(err), true);
       });
   }
@@ -4773,6 +5092,12 @@
                              label: "Adjust the stock of " + item.item_code,
                              data: 'data-adjust="' + index + '"' });
             }
+            // Delete, as the web's row: owner-only here, and refused by core for an item
+            // that has been sold, with the reason shown above the list.
+            if (isOwner()) {
+              actions.push({ icon: "hero-trash", danger: true, label: "Delete item " + item.item_code,
+                             data: 'data-delete-item="' + index + '"' });
+            }
             return (
               '<tr data-row="' + index + '">' +
               '<td class="sno-cell cell-id"></td>' +
@@ -4856,7 +5181,8 @@
     // this particular item CAN go — it cannot once it has been sold — is core's answer,
     // given by name when the button is pressed.
     formItem = existing || null;
-    $("it-delete").hidden = !(existing && isOwner());
+    // The web's labels: adding is "Add item", editing is "Save changes".
+    $("it-save").textContent = existing ? "Save changes" : "Add item";
     showStockFields(tracked);
     // The code is the key core matches on, so changing it while editing would quietly
     // create a second item rather than rename this one.
@@ -4999,14 +5325,18 @@
     if (!isOwner()) {
       return setMsg(msgId, "Only an owner can delete records.", true);
     }
-    if (!window.confirm(
-      "Delete " + describe + "?\n\n" +
-      "It is removed from every till and from the back office, not just this screen. " +
-      "This cannot be undone."
-    )) {
-      return;
-    }
+    askConfirm({
+      title: "Delete " + describe + "?",
+      message: "It is removed from every till and from the back office, not just this " +
+        "screen. Anything already billed cannot be deleted. This cannot be undone.",
+      ok: "Delete",
+      tone: "danger",
+    }).then(function (yes) {
+      if (yes) runDelete(table, id, describe, msgId, onDone);
+    });
+  }
 
+  function runDelete(table, id, describe, msgId, onDone) {
     setMsg(msgId, "Deleting…", false);
     invoke("delete_record", { table: table, id: id, reason: null })
       .then(function () {
@@ -5062,7 +5392,7 @@
     }
 
     var button = $("it-save");
-    button.disabled = true;
+    busy(button, "Saving…");
     setMsg("it-msg", "Saving…", false);
 
     invoke("save_item", {
@@ -5097,13 +5427,13 @@
         });
       })
       .then(function (saved) {
-        button.disabled = false;
+        idle(button);
         showItemForm(false);
         loadCatalogue();
         status("Saved " + saved.item_code + " and its prices.");
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("it-msg", errText(err), true);
       });
   }
@@ -5200,7 +5530,7 @@
     if (!reason) return setMsg("adj-msg", "Say why the count is being corrected.", true);
 
     var button = $("adj-ok");
-    button.disabled = true;
+    busy(button, "Saving…");
     setMsg("adj-msg", "Saving…", false);
 
     invoke("adjust_stock", {
@@ -5209,7 +5539,7 @@
       reason: reason,
     })
       .then(function (movement) {
-        button.disabled = false;
+        idle(button);
         showAdjust(false);
         showItemForm(false);
         loadCatalogue();
@@ -5219,7 +5549,7 @@
         );
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("adj-msg", errText(err), true);
       });
   });
@@ -5239,14 +5569,7 @@
   $("it-tax").addEventListener("change", updatePricePreview);
   $("item-form").addEventListener("submit", saveItem);
 
-  $("it-delete").addEventListener("click", function () {
-    if (!formItem) return;
-    var gone = formItem;
-    deleteRecord("items", gone.id, gone.item_code, "it-msg", function () {
-      showItemForm(false);
-      loadCatalogue();
-    });
-  });
+
 
   // Scanning into the box fills it in rather than saving the item: the barcode is one
   // field of several, and the Enter a scanner sends would otherwise submit a half-filled
@@ -5264,6 +5587,14 @@
     loadCatalogue();
   });
   $("catalogue-body").addEventListener("click", function (event) {
+    var remover = event.target.closest("[data-delete-item]");
+    if (remover) {
+      var gone = catalogue[Number(remover.dataset.deleteItem)];
+      return deleteRecord("items", gone.id, gone.item_code, "catalogue-msg", function () {
+        status(gone.item_code + " deleted.");
+        loadCatalogue();
+      });
+    }
     var button = event.target.closest("[data-edit]");
     if (button) return showItemForm(true, catalogue[Number(button.dataset.edit)]);
     var adjust = event.target.closest("[data-adjust]");
@@ -5527,7 +5858,7 @@
     }
 
     var button = $("pu-save");
-    button.disabled = true;
+    busy(button, "Saving…");
     setMsg("pu-msg", "Saving…", false);
 
     invoke("record_purchase", {
@@ -5545,7 +5876,7 @@
       },
     })
       .then(function (detail) {
-        button.disabled = false;
+        idle(button);
         showPurchaseForm(false);
         loadCatalogue();
         status(
@@ -5554,7 +5885,7 @@
         );
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("pu-msg", errText(err), true);
       });
   });
@@ -5932,7 +6263,7 @@
              : "top_items";
 
     var button = $("rp-export");
-    button.disabled = true;
+    busy(button, "Writing…");
     setMsg("rp-msg", "Writing…", false);
 
     invoke("export_report", {
@@ -5941,14 +6272,14 @@
       sort: openReport === "items" ? $("rp-sort").value : null,
     })
       .then(function (written) {
-        button.disabled = false;
+        idle(button);
         // The full path, because there is no file picker: the operator has to be able to
         // find it to attach it to an email.
         setMsg("rp-msg", "Saved " + written.file_name + " to " + written.path, false);
         status("Exported " + written.file_name + ".");
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("rp-msg", errText(err), true);
       });
   });
@@ -6097,7 +6428,14 @@
         var cards =
           UI.card("Payment modes", "How the period's invoices were settled.",
                   UI.donutChart(modes, UI.compact(s.net_total), "net")) +
-          UI.card("Output GST", "Tax charged on invoices, less tax reversed by credit notes.",
+          // The split is what the invoices charged. Credit notes reverse tax as one figure,
+          // not per component, so the net is said beside it rather than implied by bars
+          // that do not show it.
+          UI.card("Output GST",
+                  s.credited_tax > 0
+                    ? "Tax charged on invoices. Credit notes reversed " + rupees(s.credited_tax) +
+                      ", leaving " + rupees(s.net_tax) + "."
+                    : "Tax charged on invoices in this period.",
                   UI.stackBar([
                     { label: "CGST", value: s.cgst, display: rupees(s.cgst) },
                     { label: "SGST / UTGST", value: s.sgst, display: rupees(s.sgst) },
@@ -6405,19 +6743,19 @@
     if (!invoke) return bridgeMissing("set_sync_endpoint");
 
     var button = $("endpoint-save");
-    button.disabled = true;
+    busy(button, "Saving…");
     setMsg("endpoint-msg", "Saving…", false);
 
     invoke("set_sync_endpoint", { endpoint: $("sync-endpoint").value })
       .then(function (saved) {
-        button.disabled = false;
+        idle(button);
         setMsg("endpoint-msg", saved ? "Saved." : "Cleared.", false);
         status(saved ? "Back office address saved." : "Back office address cleared.");
         setTimeout(refreshSync, 1200);
         setTimeout(refreshSync, 3000);
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("endpoint-msg", errText(err), true);
       });
   }
@@ -6463,19 +6801,19 @@
     if (!invoke) return bridgeMissing("set_node_id");
 
     var button = $("node-save");
-    button.disabled = true;
+    busy(button, "Saving…");
     setMsg("node-msg", "Saving…", false);
 
     invoke("set_node_id", { id: $("node-id").value })
       .then(function (saved) {
-        button.disabled = false;
+        idle(button);
         renderNode(saved);
         setMsg("node-msg", "Saved. This till is now " + saved + ".", false);
         status("This till is now called " + saved + ".");
         refreshSync();
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("node-msg", errText(err), true);
       });
   }
@@ -6518,26 +6856,30 @@
     // Changing a series does not renumber anything — it closes the old one and starts a
     // new count at 0001. That is legal and it is also the kind of thing somebody should
     // mean, so it is said plainly before it happens rather than explained afterwards.
+    var changing = false;
     if (current && current !== "—") {
       var preview = wanted ? "RI-" + wanted.toUpperCase() + "-" : "RI-";
-      if (current.indexOf(preview) !== 0) {
-        var ok = window.confirm(
-          "Change this till's invoice series?\n\n" +
-          "Invoices already issued keep their numbers — nothing is renumbered. " +
-          "The new series starts again at 0001, and the old one is closed.\n\n" +
-          "Do this before the till starts billing, not in the middle of a year, " +
-          "unless you mean to run two series."
-        );
-        if (!ok) return;
-      }
+      changing = current.indexOf(preview) !== 0;
     }
+    if (!changing) return runSaveSeries(button, wanted);
+    askConfirm({
+      title: "Change this till's invoice series?",
+      message: "Invoices already issued keep their numbers — nothing is renumbered. The new " +
+        "series starts again at 0001, and the old one is closed. Do this before the till " +
+        "starts billing, not in the middle of a year, unless you mean to run two series.",
+      ok: "Change series",
+    }).then(function (yes) {
+      if (yes) runSaveSeries(button, wanted);
+    });
+  }
 
-    button.disabled = true;
+  function runSaveSeries(button, wanted) {
+    busy(button, "Saving…");
     setMsg("series-msg", "Saving…", false);
 
     invoke("set_series_tag", { tag: wanted })
       .then(function (view) {
-        button.disabled = false;
+        idle(button);
         renderSeries(view);
         setMsg(
           "series-msg",
@@ -6547,7 +6889,7 @@
         status(view.tag ? "Invoice series set to " + view.tag + "." : "Invoice series cleared.");
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("series-msg", errText(err), true);
       });
   }
@@ -6558,12 +6900,12 @@
 
     var box = $("sync-token");
     var button = $("token-save");
-    button.disabled = true;
+    busy(button, "Saving…");
     setMsg("token-msg", "Saving…", false);
 
     invoke("set_sync_token", { token: box.value })
       .then(function (view) {
-        button.disabled = false;
+        idle(button);
         // Cleared straight away. The value is stored; leaving it on screen only leaves a
         // credential sitting in a text box for whoever walks past the counter next.
         box.value = "";
@@ -6576,7 +6918,7 @@
         setTimeout(refreshSync, 3500);
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("token-msg", errText(err), true);
       });
   }
@@ -6587,12 +6929,12 @@
 
     var box = $("sync-signing-secret");
     var button = $("signing-save");
-    button.disabled = true;
+    busy(button, "Saving…");
     setMsg("signing-msg", "Saving…", false);
 
     invoke("set_sync_signing_secret", { secret: box.value })
       .then(function (view) {
-        button.disabled = false;
+        idle(button);
         // Cleared straight away, like the token: a secret left in a text box is a secret
         // anyone at the counter can read.
         box.value = "";
@@ -6605,7 +6947,7 @@
         setTimeout(refreshSync, 1500);
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("signing-msg", errText(err), true);
       });
   }
@@ -6654,7 +6996,7 @@
     COMPANY_FIELDS.forEach(function (key) {
       var el = $("co-" + key);
       // Do not fight somebody mid-edit.
-      if (!busy) el.value = key === "state" ? (p.state || (view.profile ? "" : view.home_state)) : p[key] || "";
+      if (!busy) el.value = key === "state" ? canonicalState(p.state || (view.profile ? "" : view.home_state)) : p[key] || "";
     });
     var editable = isOwner() && !view.managed_by_office;
     Array.prototype.forEach.call(form.querySelectorAll("input, select, textarea"), function (el) {
@@ -6678,11 +7020,11 @@
     profile.legal_name = profile.legal_name || "";
     profile.state = profile.state || "";
     var button = $("company-save");
-    button.disabled = true;
+    busy(button, "Saving…");
     setMsg("company-msg", "Saving…", false);
     invoke("save_company_profile", { profile: profile })
       .then(function (view) {
-        button.disabled = false;
+        idle(button);
         company = view;
         if (document.activeElement) document.activeElement.blur();
         renderCompany();
@@ -6690,7 +7032,7 @@
         status("Company profile saved.");
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("company-msg", errText(err), true);
       });
   }
@@ -6895,7 +7237,7 @@
     }
 
     var button = $("credit-save");
-    button.disabled = true;
+    busy(button, "Issuing…");
     setMsg("credit-msg", "Issuing…", false);
 
     invoke("create_credit_note", {
@@ -6906,14 +7248,14 @@
       },
     })
       .then(function (note) {
-        button.disabled = false;
+        idle(button);
         closeCreditForm();
         loadCreditHistory(openDetail.invoice.id);
         // The invoice itself has not changed, so only the credits need redrawing.
         status("Issued " + note.credit_note_no + " for " + rupees(note.grand_total) + ".");
       })
       .catch(function (err) {
-        button.disabled = false;
+        idle(button);
         setMsg("credit-msg", errText(err), true);
       });
   }

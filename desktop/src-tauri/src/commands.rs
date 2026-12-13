@@ -1665,6 +1665,20 @@ pub fn create_customer(
     state.db().create_customer(&NewCustomer::from(payload)).map_err(|e| e.to_string())
 }
 
+/// Corrects a customer's name, mobile, GSTIN and place of supply — the web's customer
+/// form. Any signed-in user, as on the web, where whoever bills keeps the book of buyers
+/// right; the price list and credit limit, which change what a buyer pays and may owe,
+/// keep their own owner-only commands.
+#[tauri::command]
+pub fn update_customer(
+    id: i64,
+    payload: NewCustomerPayload,
+    state: State<'_, AppState>,
+) -> Result<Customer, String> {
+    require_session(&state)?;
+    state.db().update_customer(id, &NewCustomer::from(payload)).map_err(|e| e.to_string())
+}
+
 /// Prices the rows currently on screen against a place of supply, without touching the
 /// database. Pure and cheap, so the summary panel can re-quote on every edit; it exists
 /// so the live totals and the saved invoice come from one implementation.

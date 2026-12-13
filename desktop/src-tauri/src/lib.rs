@@ -46,6 +46,7 @@ pub fn run() {
             commands::create_user,
             commands::search_customer,
             commands::create_customer,
+            commands::update_customer,
             commands::search_item,
             commands::scan_item,
             commands::scan_threshold_ms,

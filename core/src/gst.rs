@@ -19,9 +19,17 @@ pub fn round_money(amount: f64) -> f64 {
 }
 
 /// True when the sale is intra-state and therefore CGST + SGST rather than IGST.
-/// Comparison is case- and whitespace-insensitive so "tn", "TN " and "TN" agree.
+///
+/// Compared by GST state code, so the abbreviations in common use for one state (OD and
+/// OR, TS and TG, UK and UT, CG and CT, DN and DD) agree: an office that writes the
+/// seller as `OR` and a till that stored the buyer as `OD` are still in one state. Text
+/// that is not a known abbreviation falls back to a case- and space-insensitive match,
+/// so "tn", "TN " and "TN" agree as they always have.
 pub fn is_intra_state(home_state: &str, place_of_supply: &str) -> bool {
-    home_state.trim().eq_ignore_ascii_case(place_of_supply.trim())
+    match (state_gst_code(home_state), state_gst_code(place_of_supply)) {
+        (Some(a), Some(b)) => a == b,
+        _ => home_state.trim().eq_ignore_ascii_case(place_of_supply.trim()),
+    }
 }
 
 /// The three GST buckets. Exactly one of (cgst, sgst) or igst is ever non-zero.
@@ -369,12 +377,33 @@ pub fn normalise_hsn_sac(code: Option<&str>) -> Result<Option<String>> {
     Ok(Some(code))
 }
 
-/// Checks a GSTIN's shape and that it belongs to `state`.
+/// The check character a GSTIN's first fourteen characters call for.
+///
+/// GSTN's mod-36 checksum, as the back office computes it (`Gst.Gstin.check_character`):
+/// each character's value in `0-9A-Z`, doubled at odd positions, its two base-36 digits
+/// summed. A single mistyped character, the commonest way a GSTIN goes wrong, fails it.
+pub fn gstin_check_character(gstin: &str) -> Option<char> {
+    const ALPHABET: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let head = gstin.as_bytes().get(..14)?;
+    let sum: u32 = head
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let value = ALPHABET.iter().position(|a| a == c).unwrap_or(0) as u32;
+            let product = value * if i % 2 == 0 { 1 } else { 2 };
+            product / 36 + product % 36
+        })
+        .sum();
+    Some(ALPHABET[((36 - sum % 36) % 36) as usize] as char)
+}
+
+/// Checks a GSTIN as the back office does: its shape, its check character, and that it
+/// belongs to `state`.
 ///
 /// Fifteen characters: the two-digit state code, the ten-character PAN, an entity
-/// number, `Z`, and a check character. The first two digits have to be the seller's own
-/// state, because a GSTIN is issued per state and one from elsewhere on a bill is wrong
-/// in a way the buyer's input-tax claim will find.
+/// number (1-9 or A-Z), `Z`, and the check character. The first two digits have to be
+/// the seller's own state, because a GSTIN is issued per state and one from elsewhere on
+/// a bill is wrong in a way the buyer's input-tax claim will find.
 pub fn validate_gstin(gstin: &str, state: &str) -> Result<()> {
     let g = gstin.as_bytes();
     let pan_ok = g.len() == 15
@@ -383,11 +412,16 @@ pub fn validate_gstin(gstin: &str, state: &str) -> Result<()> {
         && g[11].is_ascii_uppercase();
     let shape_ok = pan_ok
         && g[0..2].iter().all(u8::is_ascii_digit)
-        && g[12].is_ascii_alphanumeric()
+        && (g[12].is_ascii_uppercase() || (b'1'..=b'9').contains(&g[12]))
         && g[13] == b'Z'
-        && g[14].is_ascii_alphanumeric();
+        && (g[14].is_ascii_uppercase() || g[14].is_ascii_digit());
     if !shape_ok {
         return Err(CoreError::Invalid(format!("{gstin} is not a valid GSTIN")));
+    }
+    if gstin_check_character(gstin) != Some(g[14] as char) {
+        return Err(CoreError::Invalid(format!(
+            "{gstin} is not a valid GSTIN (check digit does not match)"
+        )));
     }
     match state_gst_code(state) {
         Some(code) if code.as_bytes() == &g[0..2] => Ok(()),
@@ -783,14 +817,37 @@ mod tests {
 
     #[test]
     fn a_gstin_must_belong_to_the_sellers_state() {
-        assert!(validate_gstin("33AABCU9603R1ZM", "TN").is_ok());
-        assert!(validate_gstin("33AABCU9603R1ZM", " tn ").is_ok());
+        assert!(validate_gstin("33AABCU9603R1ZU", "TN").is_ok());
+        assert!(validate_gstin("33AABCU9603R1ZU", " tn ").is_ok());
         assert!(validate_gstin("29AACCN5678K1ZS", "KA").is_ok());
         assert!(validate_gstin("29AACCN5678K1ZS", "TN").is_err());
         assert!(validate_gstin("33AABCU9603R1Z", "TN").is_err());
         assert!(validate_gstin("33aabcu9603r1zm", "TN").is_err());
-        assert_eq!(pan_from_gstin("33AABCU9603R1ZM").as_deref(), Some("AABCU9603R"));
+        assert_eq!(pan_from_gstin("33AABCU9603R1ZU").as_deref(), Some("AABCU9603R"));
         assert_eq!(state_gst_code("od"), Some("21"));
         assert_eq!(state_gst_code("XX"), None);
+    }
+
+    #[test]
+    fn a_gstin_s_check_character_is_checked_as_the_office_checks_it() {
+        // Valid ones, check characters from the office's own algorithm.
+        for g in ["33AABCU9603R1ZU", "29AACCN5678K1ZS", "33AAGCK9021P1Z7"] {
+            assert_eq!(gstin_check_character(g), g.chars().last(), "{g}");
+        }
+        // One character mistyped: the check fails.
+        let err = validate_gstin("33AABCU9603R1ZM", "TN").unwrap_err().to_string();
+        assert!(err.contains("check digit"), "{err}");
+        let err = validate_gstin("33AABCU9608R1ZU", "TN").unwrap_err().to_string();
+        assert!(err.contains("check digit"), "{err}");
+        // The entity number is never 0.
+        assert!(validate_gstin("33AABCU9603R0ZU", "TN").is_err());
+    }
+
+    #[test]
+    fn one_state_under_two_abbreviations_is_still_one_state() {
+        assert!(is_intra_state("OR", "OD"));
+        assert!(is_intra_state("TG", "ts"));
+        assert!(is_intra_state("UT", "UK"));
+        assert!(!is_intra_state("OD", "WB"));
     }
 }

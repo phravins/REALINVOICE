@@ -75,7 +75,7 @@ fn office_profile(ms: i64, name: &str, state: Option<&str>) -> RemoteRow {
             "trade_name": null,
             "address": "4 Anna Salai, Chennai",
             "state": state,
-            "gstin": "33AABCU9603R1ZM",
+            "gstin": "33AABCU9603R1ZU",
             "pan": "AABCU9603R",
             "phone": null,
             "email": null,
@@ -271,6 +271,14 @@ fn a_profile_the_office_would_refuse_is_refused_here() {
             "not a valid IFSC",
         ),
         (CompanyProfile { email: Some("accounts".into()), ..karnataka_seller() }, "not an email"),
+        (
+            CompanyProfile { pan: Some("AACCN5678L".into()), ..karnataka_seller() },
+            "does not match the PAN",
+        ),
+        (
+            CompanyProfile { gstin: Some("29AACCN5678K1ZT".into()), ..karnataka_seller() },
+            "check digit",
+        ),
     ];
     for (profile, expected) in cases {
         let err = db.save_company_profile(&profile).unwrap_err().to_string();
@@ -299,7 +307,7 @@ fn the_office_s_profile_arrives_and_a_stale_copy_does_not_undo_it() {
     assert_eq!(out.decision, Decision::Accept);
     let p = db.company_profile().unwrap().unwrap();
     assert_eq!(p.legal_name, "Chola Traders");
-    assert_eq!(p.gstin.as_deref(), Some("33AABCU9603R1ZM"));
+    assert_eq!(p.gstin.as_deref(), Some("33AABCU9603R1ZU"));
     assert_eq!(p.invoice_terms.as_deref(), Some("Payment within 30 days."));
     assert_eq!(db.home_state(), "TN");
 
@@ -333,4 +341,61 @@ fn a_profile_without_a_name_is_reported_not_stored() {
     row.payload["legal_name"] = serde_json::Value::Null;
     assert!(db.apply_remote(&row).is_err());
     assert_eq!(db.company_profile().unwrap(), None);
+}
+
+/* ================================================================ customer edits */
+
+#[test]
+fn a_customer_s_details_can_be_corrected_and_the_office_hears_of_it() {
+    let mut db = Db::open_in_memory().unwrap();
+    let c = customer(&mut db, "TN", "9000000010");
+    db.set_credit_limit(c.id, Some(5_000.0)).unwrap();
+
+    let fixed = db
+        .update_customer(
+            c.id,
+            &NewCustomer {
+                name: "  Kaveri Infotech Pvt Ltd ".into(),
+                gstin: Some("29aaccn5678k1zs".into()),
+                place_of_supply: "ka".into(),
+                mobile: "9000000011".into(),
+                price_list_id: None,
+                credit_limit: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(fixed.name, "Kaveri Infotech Pvt Ltd");
+    assert_eq!(fixed.gstin.as_deref(), Some("29AACCN5678K1ZS"));
+    assert_eq!(fixed.place_of_supply, "KA");
+    assert_eq!(fixed.mobile, "9000000011");
+    assert_eq!(fixed.credit_limit, Some(5_000.0), "the limit is not this form's to change");
+    assert_eq!(db.search_customer("9000000011").unwrap().unwrap().id, c.id);
+
+    let queued = db.pending_sync_rows_for("customers").unwrap();
+    let last = queued.last().unwrap();
+    assert_eq!(last.op, "update");
+    let payload: serde_json::Value = serde_json::from_str(&last.payload_json).unwrap();
+    assert_eq!(payload["name"], "Kaveri Infotech Pvt Ltd");
+}
+
+#[test]
+fn a_customer_cannot_take_another_s_mobile() {
+    let mut db = Db::open_in_memory().unwrap();
+    let a = customer(&mut db, "TN", "9000000020");
+    customer(&mut db, "TN", "9000000021");
+    let err = db
+        .update_customer(
+            a.id,
+            &NewCustomer {
+                name: "A".into(),
+                gstin: None,
+                place_of_supply: "TN".into(),
+                mobile: "9000000021".into(),
+                price_list_id: None,
+                credit_limit: None,
+            },
+        )
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("already registered"), "{err}");
 }

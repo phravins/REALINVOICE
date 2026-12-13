@@ -28,6 +28,7 @@ If a change fails that, it is a parity bug, and the fix goes in the desktop.
 | **Status words** | `Paid`, `Part-paid`, `Unpaid`, `Cancelled` for invoices; `Draft`, `Sent`, `Converted`, `Expired`, `Rejected` for quotations. One `.tag` colour per word, the same on both. |
 | **Invoice document** | The web's invoice document (`invoice.css`): what the till shows and prints is what the back office shows. |
 | **Permissions** | Owner-only is owner-only on both. |
+| **Buttons** | The web's, in place and in behaviour. Each page's own header action (*New invoice* on Invoices, *New customer* on Customers, *New item* on Items; none on the dashboard, which has the web's Shortcuts). A record opens from its name; the row offers verbs, with Delete as a red trash icon. A save button says *Saving…* and is disabled while it works (`phx-disable-with`); a form's primary reads *Add …* when new and *Save changes* when editing, with a ghost *Cancel* beside it. The bill's save waits until there is a line. Every confirmation is the web's confirm box (`#app-confirm`), red and starting on Cancel for anything destructive — never the browser's `confirm()` or `prompt()`. |
 
 ## What may differ, and only this
 
@@ -59,6 +60,7 @@ screen it has no data behind, and its own screens are drawn with the web's parts
 | 4 | Dashboard (period switcher, stat cards, sparklines, daily chart, breakdown cards), the web's invoice document on screen and on paper, and Reports & exports | done |
 | 5 | Settings as the web's settings shell — the sidebar becomes the settings menu, with Sync and Users & roles inside it — plus the sign-in page, dialogs and toasts | done |
 | 6 | The seller and the codes: Settings › Company, HSN/SAC on items (form and list) and on every invoice line, and the invoice document's supplier, bank, UPI and terms, with the tax summary by HSN/SAC and rate | done |
+| 7 | Buttons as the web's: per-page header actions, the dashboard Shortcuts, the customer form (new and edit), Delete as a row action, busy labels, the bill's Cancel, and the web's confirm box in place of the browser's | done |
 
 No screen still uses daisyUI's components: only its radius utilities are compiled, and
 its theme variables point at the web's tokens.

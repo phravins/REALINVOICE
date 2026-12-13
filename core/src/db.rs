@@ -174,7 +174,11 @@ impl Db {
         if let Some(g) = &gstin {
             gst::validate_gstin(g, &state)?;
         }
-        let pan = upper(&new.pan).or_else(|| gstin.as_deref().and_then(gst::pan_from_gstin));
+        // A GSTIN carries its holder's PAN inside it, so the two cannot disagree: a PAN
+        // left blank is read from the GSTIN, and a different one is refused, as the back
+        // office refuses it.
+        let embedded = gstin.as_deref().and_then(gst::pan_from_gstin);
+        let pan = upper(&new.pan).or_else(|| embedded.clone());
         if let Some(p) = &pan {
             let b = p.as_bytes();
             let ok = b.len() == 10
@@ -183,6 +187,13 @@ impl Db {
                 && b[9].is_ascii_uppercase();
             if !ok {
                 return Err(CoreError::Invalid(format!("{p} is not a valid PAN")));
+            }
+        }
+        if let (Some(p), Some(e)) = (&pan, &embedded) {
+            if p != e {
+                return Err(CoreError::Invalid(format!(
+                    "PAN {p} does not match the PAN inside the GSTIN ({e})"
+                )));
             }
         }
         let ifsc = upper(&new.ifsc);
@@ -767,6 +778,53 @@ impl Db {
             credit_limit: new.credit_limit,
         };
         enqueue(&tx, "customers", customer.id, SyncOp::Insert, &customer)?;
+        tx.commit()?;
+        Ok(customer)
+    }
+
+    /// Corrects a customer's own details: name, mobile, GSTIN, place of supply.
+    ///
+    /// The web's customer form, on the till. The price list and the credit limit are left
+    /// as they are: each has its own owner-only control, and a details form that could
+    /// quietly move a wholesale buyer to retail prices would be a pricing change nobody
+    /// meant. The mobile is the natural key two tills recognise one person by, so it may
+    /// change, but not to a number another customer already has.
+    ///
+    /// Issued bills are not touched. An invoice froze its place of supply and tax split
+    /// when it was saved; a corrected GSTIN applies from the next bill.
+    pub fn update_customer(&mut self, id: i64, new: &NewCustomer) -> Result<Customer> {
+        let current =
+            self.get_customer(id)?.ok_or_else(|| CoreError::NotFound(format!("customer {id}")))?;
+        let name = new.name.trim().to_string();
+        let mobile = new.mobile.trim().to_string();
+        if name.is_empty() {
+            return Err(CoreError::Invalid("customer name is required".into()));
+        }
+        if mobile.is_empty() {
+            return Err(CoreError::Invalid("customer mobile is required".into()));
+        }
+        let place_of_supply = new.place_of_supply.trim().to_uppercase();
+        if place_of_supply.is_empty() {
+            return Err(CoreError::Invalid("place_of_supply is required".into()));
+        }
+        if let Some(other) = self.search_customer(&mobile)? {
+            if other.id != id {
+                return Err(CoreError::Invalid(format!(
+                    "mobile {mobile} is already registered to {}",
+                    other.name
+                )));
+            }
+        }
+        let gstin = new.gstin.as_ref().map(|g| g.trim().to_uppercase()).filter(|g| !g.is_empty());
+
+        let tx = self.conn.transaction()?;
+        tx.execute(
+            "UPDATE customers SET name = ?1, gstin = ?2, place_of_supply = ?3, mobile = ?4
+              WHERE id = ?5",
+            params![name, gstin, place_of_supply, mobile, id],
+        )?;
+        let customer = Customer { name, gstin, place_of_supply, mobile, ..current };
+        enqueue(&tx, "customers", id, SyncOp::Update, &customer)?;
         tx.commit()?;
         Ok(customer)
     }
