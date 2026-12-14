@@ -3657,3 +3657,48 @@ fn invoices_from_before_the_ledger_are_treated_as_paid() {
     // pretending a payment was taken that nobody recorded.
     assert!(db.payments_for_invoice(1).unwrap().is_empty());
 }
+
+#[test]
+fn a_person_changes_their_own_password_only_with_the_current_one() {
+    let mut db = Db::open_in_memory().unwrap();
+    owner(&mut db);
+
+    // Too short, or unchanged: refused before any attempt is spent.
+    assert!(db.change_password("priya", "counter-top-2026", "short").is_err());
+    assert!(db.change_password("priya", "counter-top-2026", "counter-top-2026").is_err());
+    assert_eq!(db.recent_failed_logins("priya").unwrap(), 0);
+
+    // The wrong current password changes nothing, and counts as a failed sign-in.
+    assert_eq!(
+        db.change_password("priya", "a wrong guess", "brand-new-2027").unwrap(),
+        LoginOutcome::Invalid
+    );
+    assert_eq!(db.recent_failed_logins("priya").unwrap(), 1);
+    assert!(matches!(db.attempt_login("priya", "counter-top-2026").unwrap(), LoginOutcome::Ok(_)));
+
+    // The right one changes it: the old password stops working, the new one signs in.
+    assert!(matches!(
+        db.change_password("priya", "counter-top-2026", "brand-new-2027").unwrap(),
+        LoginOutcome::Ok(_)
+    ));
+    assert_eq!(db.attempt_login("priya", "counter-top-2026").unwrap(), LoginOutcome::Invalid);
+    assert!(matches!(db.attempt_login("priya", "brand-new-2027").unwrap(), LoginOutcome::Ok(_)));
+}
+
+#[test]
+fn guessing_through_change_password_locks_the_account_like_the_sign_in_screen() {
+    let mut db = Db::open_in_memory().unwrap();
+    owner(&mut db);
+    for _ in 0..realinvoice_core::MAX_FAILED_LOGINS {
+        db.change_password("priya", "guess", "brand-new-2027").unwrap();
+    }
+    assert!(matches!(
+        db.change_password("priya", "counter-top-2026", "brand-new-2027").unwrap(),
+        LoginOutcome::LockedOut(_)
+    ));
+    // Locked out, so even the right password changed nothing.
+    assert!(matches!(
+        db.attempt_login("priya", "brand-new-2027").unwrap(),
+        LoginOutcome::LockedOut(_)
+    ));
+}

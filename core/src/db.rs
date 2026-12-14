@@ -697,6 +697,37 @@ impl Db {
         Ok(())
     }
 
+    /// Changes a signed-in user's own password, once they have proved the current one.
+    ///
+    /// The current password is checked through [`Db::attempt_login`], so a wrong guess
+    /// here counts against the same limit as one at the sign-in screen: an unattended,
+    /// signed-in till cannot be used to try passwords faster than the door allows. The new
+    /// one is checked for length before anything is attempted, so a short new password
+    /// costs no attempt.
+    pub fn change_password(
+        &mut self,
+        username: &str,
+        current: &str,
+        new_password: &str,
+    ) -> Result<LoginOutcome> {
+        if new_password.len() < auth::MIN_PASSWORD_LEN {
+            return Err(CoreError::Invalid(format!(
+                "the new password must be at least {} characters",
+                auth::MIN_PASSWORD_LEN
+            )));
+        }
+        if new_password == current {
+            return Err(CoreError::Invalid(
+                "the new password is the same as the current one".into(),
+            ));
+        }
+        let outcome = self.attempt_login(username, current)?;
+        if let LoginOutcome::Ok(user) = &outcome {
+            self.set_password(user.id, new_password)?;
+        }
+        Ok(outcome)
+    }
+
     // ---------------------------------------------------------------- customers
 
     /// Looks a customer up by exact mobile number. The counter's fastest path: the

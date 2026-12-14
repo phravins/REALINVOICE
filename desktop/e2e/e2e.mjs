@@ -185,6 +185,20 @@ await step('09-series', async () => {
   check('cancel keeps the series', !(await dialogOpen()) && (await text('#series-msg')) === '');
 });
 
+await step('10-password', async () => {
+  await d.click('#settings-tabs [data-settings="account"]'); await pause(400);
+  check('account page names the person', (await text('#account-rows')).includes('owner'));
+  await d.type('#pw-current', 'not-my-password'); await d.type('#pw-new', 'counter-2027!'); await d.type('#pw-new2', 'counter-2027!');
+  await d.click('#pw-save');
+  check('a wrong current password is refused', await d.wait(() => /current password is wrong/.test(document.getElementById('pw-msg').textContent)), await text('#pw-msg'));
+  await d.type('#pw-current', 'counter-2026!'); await d.click('#pw-save');
+  check('the password is changed', await d.wait(() => /^Password changed/.test(document.getElementById('pw-msg').textContent)), await text('#pw-msg'));
+  await d.click('#pw-signout');
+  check('log out returns to sign-in', await d.wait(() => !document.getElementById('login-screen').hidden));
+  await d.type('#login-user', 'owner'); await d.type('#login-pass', 'counter-2027!'); await d.click('#login-submit');
+  check('the new password signs in', await d.wait(() => !document.getElementById('shell').hidden));
+});
+
 const errs = await d.js(() => window.__errs || []);
 check('no script errors', errs.length === 0, JSON.stringify(errs));
 console.log(out.join('\n'));

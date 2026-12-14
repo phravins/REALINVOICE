@@ -159,6 +159,39 @@ pub fn login(
     }
 }
 
+/// Changes the signed-in person's own password, as the web's Account & security does.
+///
+/// The username is the session's, never the caller's: nobody changes another account's
+/// password from here. A wrong current password counts as a failed sign-in.
+#[tauri::command]
+pub fn change_password(
+    current: String,
+    new_password: String,
+    state: State<'_, AppState>,
+) -> Result<(), LoginError> {
+    let session = require_session(&state).map_err(|message| LoginError {
+        kind: "error".to_string(),
+        message,
+        retry_after_seconds: None,
+        attempts_remaining: None,
+    })?;
+    let username = session.user.username;
+    let outcome =
+        state.db().change_password(&username, &current, &new_password).map_err(LoginError::from)?;
+    match outcome {
+        LoginOutcome::Ok(_) => Ok(()),
+        LoginOutcome::Invalid => {
+            let mut err =
+                LoginError::invalid(state.db().recent_failed_logins(&username).unwrap_or(0));
+            err.message = err
+                .message
+                .replace("Incorrect username or password", "The current password is wrong");
+            Err(err)
+        }
+        LoginOutcome::LockedOut(lockout) => Err(LoginError::locked_out(&lockout)),
+    }
+}
+
 /// Signs out, clearing the in-memory session. Every other command starts failing again.
 #[tauri::command]
 pub fn logout(state: State<'_, AppState>) {

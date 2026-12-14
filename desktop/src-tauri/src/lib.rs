@@ -39,6 +39,7 @@ pub fn run() {
             commands::create_first_user,
             commands::login,
             commands::logout,
+            commands::change_password,
             commands::get_theme,
             commands::set_theme,
             commands::node_status,

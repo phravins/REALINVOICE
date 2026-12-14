@@ -132,6 +132,9 @@
           <button type="button" class="nav-item" data-settings="profile" title="Profile">
             <span class="nav-icon hero-user-circle" aria-hidden="true"></span><span class="truncate">Profile</span>
           </button>
+          <button type="button" class="nav-item" data-settings="account" title="Account &amp; security">
+            <span class="nav-icon hero-key" aria-hidden="true"></span><span class="truncate">Account &amp; security</span>
+          </button>
           <button type="button" class="nav-item" data-settings="appearance" title="Appearance">
             <span class="nav-icon hero-swatch" aria-hidden="true"></span><span class="truncate">Appearance</span>
           </button>
@@ -946,7 +949,8 @@
                   </div>
                   <div class="field">
                     <label for="it-uom" class="field-label">Unit</label>
-                    <input id="it-uom" type="text" maxlength="8" placeholder="NOS" class="input w-full" />
+                    <!-- The web's unit list; an item's own unit outside it is added when it opens. -->
+                    <select id="it-uom" class="select w-full"></select>
                   </div>
                   <div class="field sm:col-span-2">
                     <label for="it-hsn" class="field-label">HSN / SAC code</label>
@@ -1262,6 +1266,50 @@
               <p class="mt-6 text-xs text-ink-3" id="profile-note">Accounts are added and managed under Users &amp; roles.</p>
               <p class="hidden" data-section-summary="settings-account"></p>
             </section>
+          </div>
+
+          <!-- The web's Settings › Account & security: the account signed in, how signing in
+               is guarded, and changing its password. -->
+          <div data-settings-page="account" hidden>
+            <div class="max-w-3xl space-y-10">
+              <section>
+                <div class="mb-3">
+                  <h2 class="section-title mb-0">Account</h2>
+                  <p class="mt-0.5 text-ink-2">The account you are signed in with on this till. Accounts are added by the owner, under Users &amp; roles.</p>
+                </div>
+                <dl class="fields tnum sm:grid-cols-[12rem_minmax(0,1fr)]" id="account-rows"></dl>
+              </section>
+              <section>
+                <div class="mb-3">
+                  <h2 class="section-title mb-0">Signing in</h2>
+                  <p class="mt-0.5 text-ink-2" id="account-policy"></p>
+                </div>
+                <dl class="fields sm:grid-cols-[12rem_minmax(0,1fr)]">
+                  <dt>Password</dt>
+                  <dd><span class="inline-flex items-center gap-1.5"><span class="hero-check-circle size-4 text-ink-3" aria-hidden="true"></span> Enabled</span></dd>
+                </dl>
+                <form id="pw-form" class="mt-6 grid max-w-md gap-5" autocomplete="off" novalidate>
+                  <div class="field mb-0">
+                    <label for="pw-current" class="field-label">Current password</label>
+                    <input id="pw-current" type="password" autocomplete="current-password" required class="input w-full" />
+                  </div>
+                  <div class="field mb-0">
+                    <label for="pw-new" class="field-label">New password</label>
+                    <input id="pw-new" type="password" autocomplete="new-password" required class="input w-full" />
+                    <p class="field-hint">At least 8 characters.</p>
+                  </div>
+                  <div class="field mb-0">
+                    <label for="pw-new2" class="field-label">Confirm new password</label>
+                    <input id="pw-new2" type="password" autocomplete="new-password" required class="input w-full" />
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button type="submit" id="pw-save" class="btn btn-primary btn-sm">Change password</button>
+                    <button type="button" id="pw-signout" class="btn btn-ghost btn-sm">Log out</button>
+                    <span class="text-xs text-ink-2" id="pw-msg" aria-live="polite"></span>
+                  </div>
+                </form>
+              </section>
+            </div>
           </div>
 
           <div data-settings-page="appearance" hidden>

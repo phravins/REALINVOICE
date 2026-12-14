@@ -827,6 +827,7 @@
 
   var SETTINGS_PAGES = {
     profile: { icon: "hero-user-circle", subtitle: "Your account on this till" },
+    account: { icon: "hero-key", subtitle: "How you sign in, and your password" },
     appearance: { icon: "hero-swatch", subtitle: "How this till looks" },
     company: { icon: "hero-building-office-2", subtitle: "Who is selling, as every invoice prints it" },
     numbering: { icon: "hero-hashtag", subtitle: "This till's invoice series" },
@@ -1060,6 +1061,7 @@
     });
     if (key === "numbering") refreshSeries();
     if (key === "company") { renderCompany(); refreshCompany(); }
+    if (key === "account") renderAccount();
     if (currentPane === "settings") {
       lightNav("settings");
       setPageTitle("settings");
@@ -4337,6 +4339,57 @@
       });
   }
 
+  /** What each role may do, in the words the Users page uses. */
+  var ROLE_WORDS = {
+    owner: "Everything, including settings, users, price lists and stock corrections.",
+    cashier: "Bills, quotations, customers and payments.",
+  };
+
+  /** The web's Account & security, for the person signed in. */
+  function renderAccount() {
+    if (!user) return;
+    rowList($("account-rows"), [
+      ["Name", user.display_name],
+      ["Username", user.username],
+      ["Role", roleLabel(user.role) + " — " + (ROLE_WORDS[user.role] || "")],
+      ["Account created", user.created_at ? shortDate(user.created_at.slice(0, 10)) : ""],
+    ]);
+    $("account-policy").textContent =
+      "Five failed attempts on a username pause its sign-ins for a minute. A wrong current " +
+      "password below counts as one.";
+    ["pw-current", "pw-new", "pw-new2"].forEach(function (id) { $(id).value = ""; });
+    setMsg("pw-msg", "", false);
+  }
+
+  $("pw-form").addEventListener("submit", function (event) {
+    event.preventDefault();
+    if (!invoke) return bridgeMissing("change_password");
+    var current = $("pw-current").value;
+    var next = $("pw-new").value;
+    if (!current) return setMsg("pw-msg", "Enter your current password.", true);
+    if (next.length < 8) return setMsg("pw-msg", "The new password must be at least 8 characters.", true);
+    if (next !== $("pw-new2").value) return setMsg("pw-msg", "The new passwords do not match.", true);
+    if (next === current) return setMsg("pw-msg", "The new password is the same as the current one.", true);
+
+    var button = $("pw-save");
+    busy(button, "Changing…");
+    setMsg("pw-msg", "", false);
+    invoke("change_password", { current: current, newPassword: next })
+      .then(function () {
+        ["pw-current", "pw-new", "pw-new2"].forEach(function (id) { $(id).value = ""; });
+        setMsg("pw-msg", "Password changed. Use the new one next time you sign in.", false);
+        UI.toast("Password changed.", "success");
+      })
+      .catch(function (err) {
+        $("pw-current").value = "";
+        $("pw-current").focus();
+        setMsg("pw-msg", err && err.message ? err.message : errText(err), true);
+      })
+      .then(function () { idle(button); });
+  });
+
+  $("pw-signout").addEventListener("click", signOut);
+
   /* ---------------------------------------------------------------- customers */
 
   /** The rows the Customers list is showing, and whose ledger is open. */
@@ -5219,6 +5272,23 @@
       });
   }
 
+  /** The web's units, in its order. */
+  var UNITS = ["Nos", "Pcs", "Box", "Set", "Pack", "Kg", "g", "Ltr", "Mtr", "Sqft", "Hrs", "Day", "Mon", "Yr"];
+
+  /**
+   * Fills the Unit select with the web's units, keeping an item's own unit when it is not
+   * one of them — a till's older items may say BAG or NOS, and editing one must not
+   * quietly change what its invoices print.
+   */
+  function fillUnits(current) {
+    var units = UNITS.slice();
+    if (current && units.indexOf(current) === -1) units.push(current);
+    $("it-uom").innerHTML = units
+      .map(function (u) { return '<option value="' + escapeHtml(u) + '">' + escapeHtml(u) + "</option>"; })
+      .join("");
+    $("it-uom").value = current || "Nos";
+  }
+
   function showItemForm(on, existing) {
     $("item-view").hidden = !on;
     $("catalogue-list").hidden = on || !$("purchase-view").hidden;
@@ -5236,7 +5306,7 @@
     $("it-code").value = existing ? existing.item_code : "";
     $("it-desc").value = existing ? existing.description : "";
     $("it-tax").value = existing ? String(existing.tax_rate) : "18";
-    $("it-uom").value = existing ? existing.uom : "";
+    fillUnits(existing ? existing.uom : "Nos");
     // Blank is a real answer here, not a missing one: services and loose goods have no
     // barcode, and saving blank leaves the column null rather than storing an empty
     // string that a second blank item would then collide with.
