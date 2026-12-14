@@ -628,3 +628,56 @@ fn top_items_carry_the_item_masters_hsn() {
     let row = top.iter().find(|r| r.item_id == cement.id).unwrap();
     assert_eq!(row.hsn_sac, cement.hsn_sac.filter(|c| !c.trim().is_empty()));
 }
+
+/* --------------------------------------------------------------- receivables */
+
+#[test]
+fn receivables_age_what_is_still_owed_as_the_web_does() {
+    let mut db = seeded_db();
+    let t = build_test_day(&mut db);
+    let cement = item(&db, "CEM-OPC-53").id;
+
+    // Forty-five days on, the part-paid account sale is 31–60 days late; a new account
+    // sale that day is not yet due. Cash sales and the credited bill owe nothing.
+    let as_of = "2026-11-05";
+    let fresh = bill(&mut db, as_of, "credit", vec![line(cement, 1.0)], (DiscountType::None, 0.0));
+    let report = db.receivables(as_of).unwrap();
+
+    let owed_old = t.on_account.grand_total - 5_000.0;
+    assert_eq!(report.open.len(), 2, "{:?}", report.open);
+    assert_eq!(report.open[0].invoice_id, t.on_account.id, "oldest due first");
+    assert_eq!(report.open[0].days_overdue, 45);
+    assert_eq!(report.open[0].bucket, realinvoice_core::AgeingBucket::D60);
+    assert!((report.open[0].outstanding - owed_old).abs() < 0.01);
+    assert_eq!(report.open[1].invoice_id, fresh.id);
+    assert_eq!(report.open[1].bucket, realinvoice_core::AgeingBucket::Current);
+
+    assert!((report.ageing.d60 - owed_old).abs() < 0.01);
+    assert!((report.ageing.current - fresh.grand_total).abs() < 0.01);
+    assert!((report.ageing.total - owed_old - fresh.grand_total).abs() < 0.01);
+    assert_eq!(report.by_customer.len(), 1);
+    assert_eq!(report.by_customer[0].open_count, 2);
+    assert!((report.by_customer[0].ageing.total - report.ageing.total).abs() < 0.01);
+
+    // A bill raised after the report's date is not yet owed as of it.
+    assert_eq!(db.receivables(DAY).unwrap().open.len(), 1);
+    assert!(db.receivables("not a date").is_err());
+}
+
+#[test]
+fn ageing_buckets_follow_the_webs_boundaries() {
+    use realinvoice_core::AgeingBucket::*;
+    let cases = [
+        (0, Current),
+        (1, D30),
+        (30, D30),
+        (31, D60),
+        (60, D60),
+        (61, D90),
+        (90, D90),
+        (91, Over90),
+    ];
+    for (days, bucket) in cases {
+        assert_eq!(realinvoice_core::AgeingBucket::for_days(days), bucket, "{days} days");
+    }
+}

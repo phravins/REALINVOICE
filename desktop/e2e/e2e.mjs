@@ -159,6 +159,11 @@ await step('07b-dashboard', async () => {
   check('top customers names the buyer', (await text('#top-customers')).includes('Vaanavil Systems Pvt Ltd'));
   check('top items shows the HSN', (await text('#top-items')).includes('HSN 7214'), await text('#top-items'));
   check('the live line says when', /^Live · updated \d\d:\d\d:\d\d$/.test(await text('#an-updated')), await text('#an-updated'));
+  await d.click('#q-pending');
+  check('money pending opens Receivables', await d.wait(() => document.querySelector('[data-report="receivables"]').dataset.active === 'true' && !!document.getElementById('ageing-total')));
+  check('a cash sale leaves nothing outstanding', (await text('#ageing-total')) === '₹0.00' && (await text('#rp-body')).includes('Nothing outstanding.'), await text('#ageing-total'));
+  await nav('analytics');
+  await d.wait(() => !!document.querySelector('#top-customers [data-dash-customer]'), 6000);
   await d.click('#top-customers [data-dash-customer]');
   check('a top customer opens their page', await d.wait(() => document.getElementById('page-title').textContent.trim() === 'Vaanavil Systems Pvt Ltd'));
 });

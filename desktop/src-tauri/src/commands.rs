@@ -15,8 +15,8 @@ use realinvoice_core::{
     NewCreditNote, NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment,
     NewPurchase, NewPurchaseLine, NewQuotation, NewStockAdjustment, NewUser, PaymentMix,
     PriceChange, PriceList, PricedItem, Purchase, PurchaseDetail, Quotation, QuotationDetail,
-    QuotationFilter, QuotationSummary, QuoteStatus, RecordedPayment, ResolvedRate, Role,
-    SalesRegister, SalesSummary, StockLedgerEntry, StockMovement, StockWarning, SyncStatus,
+    QuotationFilter, QuotationSummary, QuoteStatus, Receivables, RecordedPayment, ResolvedRate,
+    Role, SalesRegister, SalesSummary, StockLedgerEntry, StockMovement, StockWarning, SyncStatus,
     TopItem, TopItemSort, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
 };
 use serde::{Deserialize, Serialize};
@@ -1395,6 +1395,14 @@ pub fn analytics(
             None => None,
         },
     })
+}
+
+/// The web's Receivables report as of today: who owes, aged by how late it is.
+#[tauri::command]
+pub fn receivables(state: State<'_, AppState>) -> Result<Receivables, String> {
+    require_session(&state)?;
+    let today = chrono::Local::now().date_naive().to_string();
+    state.db().receivables(&today).map_err(|e| e.to_string())
 }
 
 /// Saves the transaction. Core does the work in one transaction: allocate the next

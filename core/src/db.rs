@@ -4896,6 +4896,55 @@ impl Db {
         })
     }
 
+    /// Who has to pay, as of `as_of` (`YYYY-MM-DD`): every invoice still owing, aged by
+    /// how far past due it is, oldest due first — the web's Receivables report.
+    ///
+    /// `amount_due` already has payments and credit notes off it, and is zero on a
+    /// cancelled invoice, so an invoice is open exactly when it is above zero.
+    pub fn receivables(&self, as_of: &str) -> Result<Receivables> {
+        let as_of_date = NaiveDate::parse_from_str(as_of, "%Y-%m-%d")
+            .map_err(|_| CoreError::Invalid(format!("not a date: {as_of}")))?;
+        let mut stmt = self.conn.prepare(
+            "SELECT v.id, v.invoice_no, v.customer_id, c.name, v.date, v.amount_due
+               FROM invoices v
+               JOIN customers c ON c.id = v.customer_id
+              WHERE v.amount_due > 0.005
+                AND v.cancelled_at IS NULL
+                AND v.date <= ?1
+              ORDER BY v.date, v.id",
+        )?;
+        let rows = stmt.query_map([as_of], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, f64>(5)?,
+            ))
+        })?;
+        let mut open = Vec::new();
+        for row in rows {
+            let (invoice_id, invoice_no, customer_id, customer_name, date, owed) = row?;
+            let due = date.get(..10).unwrap_or(&date).to_string();
+            let days = NaiveDate::parse_from_str(&due, "%Y-%m-%d")
+                .map(|d| (as_of_date - d).num_days().max(0))
+                .unwrap_or(0);
+            open.push(OpenReceivable {
+                invoice_id,
+                invoice_no,
+                customer_id,
+                customer_name,
+                date,
+                due,
+                outstanding: gst::round_money(owed),
+                days_overdue: days,
+                bucket: AgeingBucket::for_days(days),
+            });
+        }
+        Ok(Receivables::from_open(as_of.to_string(), open))
+    }
+
     /// How customers paid, biggest share first.
     pub fn payment_mix(&self, range: &DateRange) -> Result<Vec<PaymentMix>> {
         let (from, to) = (range.from.clone(), range.to.clone());

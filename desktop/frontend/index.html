@@ -848,12 +848,13 @@
            is net of credit notes and computed by core — nothing is added up here. -->
       <section class="pane" id="pane-reports" role="tabpanel">
         <nav class="flex gap-1 border-b border-line" id="report-tabs" role="tablist" aria-label="Report">
-          <button type="button" class="report-tab" data-report="register" data-active="true" aria-selected="true">Sales register</button>
+          <button type="button" class="report-tab" data-report="receivables" data-active="true" aria-selected="true">Receivables</button>
+          <button type="button" class="report-tab" data-report="register" data-active="false" aria-selected="false">Sales register</button>
           <button type="button" class="report-tab" data-report="gst" data-active="false" aria-selected="false">GST summary</button>
           <button type="button" class="report-tab" data-report="items" data-active="false" aria-selected="false">Top items</button>
         </nav>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2" id="rp-controls">
           <select id="rp-range" class="select input-sm w-auto" aria-label="Period">
             <option value="today" selected>Today</option>
             <option value="week">This week</option>

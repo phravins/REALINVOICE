@@ -898,6 +898,133 @@ pub struct DashboardFigures {
     pub top_customers: Vec<NetShare>,
 }
 
+/// How far past its due date an amount owed is: the web's ageing buckets, shared by
+/// its receivables and payables.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgeingBucket {
+    /// Not yet due.
+    #[default]
+    Current,
+    /// 1–30 days overdue.
+    D30,
+    /// 31–60 days.
+    D60,
+    /// 61–90 days.
+    D90,
+    /// Over 90 days.
+    Over90,
+}
+
+impl AgeingBucket {
+    /// The bucket for an amount `days` past due (0 when not yet due).
+    pub fn for_days(days: i64) -> Self {
+        match days {
+            d if d <= 0 => AgeingBucket::Current,
+            1..=30 => AgeingBucket::D30,
+            31..=60 => AgeingBucket::D60,
+            61..=90 => AgeingBucket::D90,
+            _ => AgeingBucket::Over90,
+        }
+    }
+}
+
+/// Amounts owed, summed per ageing bucket, and their total.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ageing {
+    pub current: f64,
+    pub d30: f64,
+    pub d60: f64,
+    pub d90: f64,
+    pub over90: f64,
+    pub total: f64,
+}
+
+impl Ageing {
+    fn add(&mut self, bucket: AgeingBucket, amount: f64) {
+        let slot = match bucket {
+            AgeingBucket::Current => &mut self.current,
+            AgeingBucket::D30 => &mut self.d30,
+            AgeingBucket::D60 => &mut self.d60,
+            AgeingBucket::D90 => &mut self.d90,
+            AgeingBucket::Over90 => &mut self.over90,
+        };
+        *slot = crate::gst::round_money(*slot + amount);
+        self.total = crate::gst::round_money(self.total + amount);
+    }
+}
+
+/// One invoice a customer still owes on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenReceivable {
+    pub invoice_id: i64,
+    pub invoice_no: String,
+    pub customer_id: i64,
+    pub customer_name: String,
+    pub date: String,
+    /// When it fell due. A till keeps no credit terms, so a bill is due the day it is
+    /// raised — the web's rule for a customer with no credit days.
+    pub due: String,
+    pub outstanding: f64,
+    pub days_overdue: i64,
+    pub bucket: AgeingBucket,
+}
+
+/// One customer's open invoices, aged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomerAgeing {
+    pub customer_id: i64,
+    pub customer_name: String,
+    pub open_count: i64,
+    pub ageing: Ageing,
+}
+
+/// The web's Receivables report: who has to pay, aged by how late it is.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Receivables {
+    pub as_of: String,
+    pub ageing: Ageing,
+    /// Largest total first.
+    pub by_customer: Vec<CustomerAgeing>,
+    /// Oldest due first.
+    pub open: Vec<OpenReceivable>,
+}
+
+impl Receivables {
+    /// Builds the report from open items, adding each into its bucket.
+    pub fn from_open(as_of: String, open: Vec<OpenReceivable>) -> Self {
+        let mut ageing = Ageing::default();
+        let mut by_customer: Vec<CustomerAgeing> = Vec::new();
+        for row in &open {
+            ageing.add(row.bucket, row.outstanding);
+            match by_customer.iter_mut().find(|c| c.customer_id == row.customer_id) {
+                Some(c) => {
+                    c.open_count += 1;
+                    c.ageing.add(row.bucket, row.outstanding);
+                }
+                None => {
+                    let mut a = Ageing::default();
+                    a.add(row.bucket, row.outstanding);
+                    by_customer.push(CustomerAgeing {
+                        customer_id: row.customer_id,
+                        customer_name: row.customer_name.clone(),
+                        open_count: 1,
+                        ageing: a,
+                    });
+                }
+            }
+        }
+        by_customer.sort_by(|a, b| {
+            b.ageing
+                .total
+                .partial_cmp(&a.ageing.total)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.customer_name.cmp(&b.customer_name))
+        });
+        Receivables { as_of, ageing, by_customer, open }
+    }
+}
+
 /// What a sign-in attempt came to.
 ///
 /// A locked-out attempt is deliberately its own answer rather than an error: the screen

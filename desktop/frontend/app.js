@@ -663,8 +663,9 @@
     // whose icon it moves to the far side of the label.
     var cls = (extra || "").replace(/\btext-right\b/, "num");
     return (
-      '<th class="' + cls + '"><span class="th"><span class="' + iconClass +
-      '" aria-hidden="true"></span>' + escapeHtml(label) + "</span></th>"
+      '<th class="' + cls + '"><span class="th">' +
+      (iconClass ? '<span class="' + iconClass + '" aria-hidden="true"></span>' : "") +
+      escapeHtml(label) + "</span></th>"
     );
   }
 
@@ -858,7 +859,7 @@
     analytics:  { title: "Dashboard", icon: "hero-squares-2x2",
                   subtitle: "How this till is doing" },
     reports:    { title: "Reports & exports", icon: "hero-chart-bar",
-                  subtitle: "Registers and summaries for your accountant" },
+                  subtitle: "Money pending, and registers for your accountant" },
     sync:       { title: "Settings", icon: "hero-arrow-path",
                   subtitle: "Sync: this till's connection to the back office" },
     settings:   { title: "Settings", icon: "hero-cog-6-tooth",
@@ -4139,9 +4140,10 @@
     } else if (where === "customers") {
       showPane("customers");
     } else if (where === "owing") {
-      // Money pending: who owes, as the web's receivables list.
-      $("cu-owing").checked = true;
-      showPane("customers");
+      // Money pending opens Receivables, where the web's card goes.
+      showPane("reports");
+      var aged = document.querySelector('[data-report="receivables"]');
+      if (aged) aged.click();
     } else if (where === "register") {
       // Money received: the register says what came in, and against what.
       showPane("reports");
@@ -5970,7 +5972,8 @@
   /* -------------------------------------------------------------------- reports */
 
   /** Which of the three reports is showing. */
-  var openReport = "register";
+  // Receivables first, as the web opens Reports on it.
+  var openReport = "receivables";
 
   /**
    * The period the reports are for.
@@ -6001,9 +6004,10 @@
 
   /** One figure on the glance card. */
   /** The web's report figure card: a label over a figure. */
-  function figureCard(label, value, tone) {
+  function figureCard(label, value, tone, id) {
     return '<div class="card p-3"><p class="text-xs text-ink-3">' + escapeHtml(label) +
-      '</p><p class="text-base font-semibold tnum' + (tone ? " " + tone : "") + '">' + value + "</p></div>";
+      '</p><p class="text-base font-semibold tnum' + (tone ? " " + tone : "") + '"' +
+      (id ? ' id="' + id + '"' : "") + ">" + value + "</p></div>";
   }
 
   /** A report section: the web's titled block. */
@@ -6034,6 +6038,74 @@
    * its row two ragged lines tall, and a column of those reads as one grey block.
    */
   var TR = '<tr class="[&>td]:whitespace-nowrap">';
+
+  /** The web's ageing buckets, in its order and words. */
+  var AGEING = [
+    ["current", "Not yet due"],
+    ["d30", "1–30 days"],
+    ["d60", "31–60 days"],
+    ["d90", "61–90 days"],
+    ["over90", "Over 90 days"],
+  ];
+
+  /**
+   * The web's Receivables: money pending aged into buckets, then by customer, then each
+   * open invoice oldest due first. Every sum is core's.
+   */
+  function renderReceivables(report) {
+    var ageing = report.ageing;
+    var cards = '<div class="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">' +
+      figureCard("Money pending", rupees(ageing.total), "", "ageing-total") +
+      AGEING.map(function (b) {
+        var late = (b[0] === "d90" || b[0] === "over90") && ageing[b[0]] > 0;
+        return figureCard(b[1], rupees(ageing[b[0]]), late ? "text-destructive" : "");
+      }).join("") +
+      "</div>";
+
+    var groups = report.by_customer.length
+      ? '<div class="dt-wrap"><table class="dt" id="receivables-groups"><thead>' + TH +
+        '<th class="sno-col cell-id"><span class="th">S.No</span></th>' +
+        colHead("hero-user", "Customer", "") +
+        AGEING.map(function (b) { return colHead(null, b[1], "text-right"); }).join("") +
+        colHead("hero-currency-rupee", "Total", "text-right") +
+        "</tr></thead><tbody>" +
+        report.by_customer.map(function (g) {
+          return TR + '<td class="sno-cell cell-id"></td>' +
+            '<td><button type="button" class="hover:underline" data-rv-customer="' + g.customer_id + '">' +
+            escapeHtml(g.customer_name) + "</button>" +
+            '<span class="ml-1 text-xs text-ink-3">' + g.open_count + " open</span></td>" +
+            AGEING.map(function (b) { return '<td class="num">' + rupees(g.ageing[b[0]]) + "</td>"; }).join("") +
+            '<td class="num font-medium">' + rupees(g.ageing.total) + "</td></tr>";
+        }).join("") +
+        "</tbody></table></div>"
+      : '<p class="text-sm text-ink-3">Nothing outstanding.</p>';
+
+    var open = report.open.length
+      ? reportSection("Open documents, oldest due first", null,
+          '<div class="dt-wrap"><table class="dt" id="receivables-items"><thead>' + TH +
+          '<th class="sno-col cell-id"><span class="th">S.No</span></th>' +
+          colHead("hero-hashtag", "Document", "") +
+          colHead("hero-user", "Customer", "") +
+          colHead("hero-calendar", "Due", "") +
+          colHead(null, "Overdue", "text-right") +
+          colHead("hero-currency-rupee", "Outstanding", "text-right") +
+          "</tr></thead><tbody>" +
+          report.open.map(function (r) {
+            return TR + '<td class="sno-cell cell-id"></td>' +
+              '<td><button type="button" class="font-medium hover:underline" data-rv-invoice="' +
+              r.invoice_id + '">' + escapeHtml(r.invoice_no) + "</button></td>" +
+              '<td class="max-w-56 truncate" title="' + escapeHtml(r.customer_name) + '">' +
+              escapeHtml(r.customer_name) + "</td>" +
+              '<td class="tnum text-ink-2">' + escapeHtml(shortDate(r.due)) + "</td>" +
+              '<td class="num' + (r.days_overdue > 0 ? "" : " text-ink-4") + '">' +
+              (r.days_overdue > 0 ? r.days_overdue + " days" : "—") + "</td>" +
+              '<td class="num">' + rupees(r.outstanding) + "</td></tr>";
+          }).join("") +
+          "</tbody></table></div>")
+      : "";
+
+    return '<div class="space-y-3">' + cards + reportSection("By customer", null, groups) + open + "</div>";
+  }
 
   function renderRegister(register) {
     var totals = register.totals;
@@ -6285,13 +6357,19 @@
     if (!invoke || !user) return;
 
     var custom = $("rp-range").value === "custom";
-    $("rp-custom").hidden = !custom;
+    var aged = openReport === "receivables";
+    // Receivables are as of today, not a period, and the web offers no export of them.
+    $("rp-range").hidden = aged;
+    $("rp-custom").hidden = aged || !custom;
+    $("rp-export").hidden = aged;
     $("rp-sort").hidden = openReport !== "items";
     setMsg("rp-msg", "", false);
 
     var range = reportRange();
     var call;
-    if (openReport === "register") {
+    if (aged) {
+      call = invoke("receivables").then(renderReceivables);
+    } else if (openReport === "register") {
       call = invoke("sales_register", { range: range }).then(renderRegister);
     } else if (openReport === "gst") {
       call = invoke("gst_summary", { range: range }).then(renderGst);
@@ -6325,6 +6403,19 @@
       );
       loadReport();
     });
+  });
+
+  // A receivable opens what it names, as the web's links do.
+  $("rp-body").addEventListener("click", function (event) {
+    var inv = event.target.closest("[data-rv-invoice]");
+    var cust = event.target.closest("[data-rv-customer]");
+    if (inv) {
+      showPane("history");
+      openInvoice(Number(inv.dataset.rvInvoice));
+    } else if (cust) {
+      showPane("customers");
+      showLedger(Number(cust.dataset.rvCustomer));
+    }
   });
 
   $("rp-range").addEventListener("change", loadReport);

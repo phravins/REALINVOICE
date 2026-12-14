@@ -96,6 +96,7 @@ pub fn run() {
             commands::set_credit_limit,
             commands::check_credit_limit,
             commands::analytics,
+            commands::receivables,
             commands::sync_status,
             commands::sync_now,
             commands::set_sync_endpoint,
