@@ -97,6 +97,51 @@ var UI = (function () {
     );
   }
 
+  /**
+   * The web's owner-summary card: a question, its figure, and a hint, opening where the
+   * figure comes from. `{id, icon, label, value, hint, link: {attr, value}, tone}` with
+   * `tone` "primary" or "attention" as the web marks them.
+   */
+  function question(q) {
+    var tone = q.tone === "primary" ? " border-brand/40 bg-brand-soft"
+      : q.tone === "attention" ? " border-warn/50" : "";
+    var tag = q.link ? "button" : "div";
+    return (
+      "<" + tag + ' id="' + esc(q.id) + '" class="stat block w-full text-left transition-colors' +
+      (q.link ? " hover:bg-subtle" : "") + tone + '"' +
+      (q.link ? ' type="button" ' + esc(q.link.attr) + '="' + esc(q.link.value) + '"' : "") + ">" +
+      '<p class="stat-label">' + (q.icon ? '<span class="' + esc(q.icon) + '" aria-hidden="true"></span>' : "") +
+      esc(q.label) + "</p>" +
+      '<p class="stat-value text-base">' + esc(q.value) + "</p>" +
+      (q.hint ? '<p class="text-xs text-ink-3">' + esc(q.hint) + "</p>" : "") +
+      "</" + tag + ">"
+    );
+  }
+
+  /**
+   * The web's KPI card: label with its trend tag against the previous period, the figure,
+   * a hint, and a sparkline. `delta` is `{dir, text}` or null.
+   */
+  function kpi(k) {
+    var d = k.delta;
+    var tag = d
+      ? '<span class="tag ' + (d.dir === "up" ? "tag-green" : d.dir === "down" ? "tag-red" : "tag-gray") +
+        '" title="Against the previous period of the same length">' +
+        (d.dir === "up" ? '<span class="hero-arrow-up-right size-3" aria-hidden="true"></span>'
+          : d.dir === "down" ? '<span class="hero-arrow-down-right size-3" aria-hidden="true"></span>' : "") +
+        esc(d.text) + "</span>"
+      : "";
+    return (
+      '<div id="' + esc(k.id) + '" class="stat flex flex-col">' +
+      '<div class="flex items-start justify-between gap-2"><p class="stat-label">' + esc(k.label) + "</p>" +
+      tag + "</div>" +
+      '<p class="stat-value">' + esc(k.value) + "</p>" +
+      (k.hint ? '<p class="mt-0.5 text-xs text-ink-3">' + esc(k.hint) + "</p>" : "") +
+      (k.spark || "") +
+      "</div>"
+    );
+  }
+
   /** A dashboard card: `.card` with the web's two-line head. */
   function card(title, sub, body, id) {
     return (
@@ -111,14 +156,16 @@ var UI = (function () {
 
   /**
    * The web's daily revenue chart: y-axis labels, dashed gridlines, one bar a day, and
-   * the day's figures in a tooltip on hover. `days` is `[{label, date, value, sub}]`.
+   * the day's figures in a tooltip on hover. `days` is `[{label, date, value, display, sub}]`,
+   * with `gross`/`grossDisplay`/`creditedDisplay` for a day that had credit notes: as on
+   * the web, a pale column behind the bar shows what was billed before them.
    */
   function barChart(days) {
     if (!days.length) return "";
     // A signed scale: a day whose credit notes outweigh its invoices nets negative, and
     // that is true and worth seeing, so it is drawn below a zero line rather than clamped
     // to nothing. With no negative day the chart is exactly the all-positive one.
-    var peak = days.reduce(function (acc, d) { return Math.max(acc, d.value); }, 0);
+    var peak = days.reduce(function (acc, d) { return Math.max(acc, d.value, d.gross || 0); }, 0);
     var trough = days.reduce(function (acc, d) { return Math.min(acc, d.value); }, 0);
     var top = peak > 0 || trough >= 0 ? niceMax(peak) : 0;
     var bottom = trough < 0 ? -niceMax(-trough) : 0;
@@ -151,8 +198,14 @@ var UI = (function () {
           ? "bottom: " + (zero - h).toFixed(1) + "%; height: " + h.toFixed(1) + "%"
           : "bottom: " + zero.toFixed(1) + "%; height: " + h.toFixed(1) + "%";
         var side = i < days.length / 2 ? "left-0" : "right-0";
+        var credited = d.gross != null && d.gross > d.value;
+        var pale = credited && d.gross > 0
+          ? '<div class="chart-gross absolute inset-x-0 mx-auto w-full max-w-7 rounded-t-[4px] bg-chart-1/20" ' +
+            'style="bottom: ' + zero.toFixed(1) + "%; height: " + (d.gross / range * 100).toFixed(1) + '%"></div>'
+          : "";
         return (
           '<div class="chart-mark group relative flex h-full min-w-0 flex-1 items-end justify-center">' +
+          pale +
           '<div class="absolute inset-x-0 mx-auto w-full max-w-7 ' +
           (below ? "rounded-b-[4px] bg-destructive/60" : "rounded-t-[4px] bg-chart-1") +
           '" style="' + place + '"></div>' +
@@ -161,6 +214,10 @@ var UI = (function () {
           "group-hover:block " + side + '">' +
           '<p class="font-medium">' + esc(d.date) + "</p>" +
           '<p class="tnum">Net ' + esc(d.display) + "</p>" +
+          (credited
+            ? '<p class="text-ink-2 tnum">Billed ' + esc(d.grossDisplay) + " · credited " +
+              esc(d.creditedDisplay) + "</p>"
+            : "") +
           '<p class="text-ink-2">' + esc(d.sub) + "</p></div></div>"
         );
       })
@@ -222,16 +279,22 @@ var UI = (function () {
   }
 
   /** The web's ranked list with a bar under each row (top customers, revenue by desk). */
-  function barList(rows) {
+  function barList(rows, empty) {
+    if (!rows.length && empty) return '<ul class="space-y-3"><li class="text-sm text-ink-3">' + esc(empty) + "</li></ul>";
     var peak = rows.reduce(function (acc, r) { return Math.max(acc, r.value); }, 0);
     return (
       '<ul class="space-y-3">' +
       rows
         .map(function (r) {
-          var w = peak > 0 ? (r.value / peak) * 100 : 0;
+          var w = peak > 0 ? (Math.max(r.value, 0) / peak) * 100 : 0;
+          // `link` is `{attr, value}`: the row's name opens what it names, as the web's does.
+          var name = r.link
+            ? '<button type="button" class="hover:underline" ' + esc(r.link.attr) + '="' +
+              esc(r.link.value) + '">' + esc(r.label) + "</button>"
+            : esc(r.label);
           return (
             '<li class="space-y-1"><div class="flex items-baseline justify-between gap-3 text-sm">' +
-            '<span class="min-w-0 truncate">' + esc(r.label) +
+            '<span class="min-w-0 truncate">' + name +
             (r.sub ? '<span class="ml-1.5 text-xs text-ink-3">' + esc(r.sub) + "</span>" : "") +
             "</span>" +
             '<span class="shrink-0 font-medium tnum">' + esc(r.display) + "</span></div>" +
@@ -387,6 +450,8 @@ var UI = (function () {
     barChart: barChart,
     donutChart: donutChart,
     statCard: statCard,
+    question: question,
+    kpi: kpi,
     sparkline: sparkline,
     card: card,
     barList: barList,

@@ -1125,16 +1125,15 @@
               <button type="button" class="seg-item whitespace-nowrap is-on" data-range="30d" aria-current="page">30 days</button>
               <button type="button" class="seg-item whitespace-nowrap" data-range="90d">90 days</button>
               <button type="button" class="seg-item whitespace-nowrap" data-range="fy">This FY</button>
-              <button type="button" class="seg-item whitespace-nowrap" data-range="all">All time</button>
             </nav>
             <p class="flex items-center gap-2 text-xs text-ink-3" id="an-live">
               <span class="live-dot size-2 rounded-full bg-chart-3" aria-hidden="true"></span>
-              <span id="an-updated">This till</span>
+              <span id="an-updated">Live</span>
             </p>
           </div>
 
-          <!-- Today, whatever the period: what the counter took and what it is owed. -->
-          <section aria-label="Today at this till">
+          <!-- The web's owner summary: the period's questions, and what is owed today. -->
+          <section id="owner-summary" aria-label="Your business at a glance">
             <div class="stats grid-cols-2 xl:grid-cols-4" id="an-glance"></div>
           </section>
 

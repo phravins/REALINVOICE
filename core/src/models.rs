@@ -836,6 +836,9 @@ pub struct TopItem {
     pub stock_quantity: Option<f64>,
     #[serde(default)]
     pub low_stock: bool,
+    /// The item master's HSN/SAC code, shown beside it as the web's dashboard does.
+    #[serde(default)]
+    pub hsn_sac: Option<String>,
 }
 
 /// How a top-sellers list is ranked.
@@ -858,6 +861,41 @@ pub struct PaymentMix {
     pub invoice_count: i64,
     /// Net of credit notes against invoices taken that way.
     pub grand_total: f64,
+}
+
+/// One slice of the period's billing, net of the credit notes against it: a customer on
+/// the dashboard's Top customers, or B2B/B2C on its registration donut.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetShare {
+    pub label: String,
+    /// The customer, for a Top customers row; `None` for a registration slice.
+    #[serde(default)]
+    pub customer_id: Option<i64>,
+    pub gross: f64,
+    pub credited: f64,
+    pub net: f64,
+    pub invoice_count: i64,
+}
+
+/// The dashboard's owner questions and breakdowns that the sales summary does not answer.
+///
+/// The web's dashboard asks these of its own ledger; these are the same questions asked
+/// of the till's, with the same definitions:
+///
+/// * `received` — money that arrived in the period: counter sales and receipts alike,
+///   which on a till are both rows in `payments`.
+/// * `pending` — what customers owe today, whatever the period.
+/// * `cgst`/`sgst`/`igst` — output tax charged less tax reversed by credit notes, per
+///   component, so the Output GST bar shows the net rather than the gross.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DashboardFigures {
+    pub received: f64,
+    pub pending: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub registration: Vec<NetShare>,
+    pub top_customers: Vec<NetShare>,
 }
 
 /// What a sign-in attempt came to.

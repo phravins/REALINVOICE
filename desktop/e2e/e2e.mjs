@@ -148,6 +148,21 @@ await step('07-cancel-bill', async () => {
   check('the saved invoice is listed', rows >= 1, String(rows));
 });
 
+await step('07b-dashboard', async () => {
+  await nav('analytics');
+  check('dashboard drawn from the real database', await d.wait(() => !!document.getElementById('q-billed'), 6000));
+  const billed = await text('#q-billed .stat-value');
+  check('money billed is the saved bill', /^₹[1-9]/.test(billed || ''), billed);
+  check('net revenue agrees with money billed', (await text('#kpi-revenue .stat-value')) === billed);
+  check('money pending answers', /^₹/.test((await text('#q-pending .stat-value')) || ''));
+  check('the registered buyer is all B2B', (await text('#registration-chart')).includes('100%'), await text('#registration-chart'));
+  check('top customers names the buyer', (await text('#top-customers')).includes('Vaanavil Systems Pvt Ltd'));
+  check('top items shows the HSN', (await text('#top-items')).includes('HSN 7214'), await text('#top-items'));
+  check('the live line says when', /^Live · updated \d\d:\d\d:\d\d$/.test(await text('#an-updated')), await text('#an-updated'));
+  await d.click('#top-customers [data-dash-customer]');
+  check('a top customer opens their page', await d.wait(() => document.getElementById('page-title').textContent.trim() === 'Vaanavil Systems Pvt Ltd'));
+});
+
 await step('08-rename', async () => {
   await nav('settings'); await d.click('#settings-tabs [data-settings="pricelists"]'); await pause(500);
   await d.click('#pl-rows button[data-rename]'); await pause(400);

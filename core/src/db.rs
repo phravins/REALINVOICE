@@ -4734,7 +4734,8 @@ impl Db {
                     CASE WHEN i.is_stock_tracked = 1 AND i.custom = 0
                           AND i.low_stock_threshold IS NOT NULL
                           AND COALESCE(i.stock_quantity, 0) <= i.low_stock_threshold
-                         THEN 1 ELSE 0 END
+                         THEN 1 ELSE 0 END,
+                    NULLIF(TRIM(i.hsn_sac), '')
                FROM items i
                LEFT JOIN (SELECT l.item_id,
                                  SUM(l.qty) AS qty,
@@ -4768,9 +4769,131 @@ impl Db {
                 credited_revenue: gst::round_money(row.get(6)?),
                 stock_quantity: row.get(7)?,
                 low_stock: row.get::<_, i64>(8)? != 0,
+                hsn_sac: row.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The dashboard's figures beyond [`Db::sales_summary`]; see [`DashboardFigures`].
+    ///
+    /// `limit` caps Top customers. Every slice is net of the credit notes issued in the
+    /// range against invoices in that slice, as the web's dashboard counts them: a return
+    /// in October comes off October, whichever month the invoice was raised in.
+    pub fn dashboard_figures(&self, range: &DateRange, limit: i64) -> Result<DashboardFigures> {
+        let (from, to) = (range.from.clone(), range.to.clone());
+
+        let received: f64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM payments
+              WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)",
+            params![from, to],
+            |row| row.get(0),
+        )?;
+
+        // Today's position, not the period's: each customer's balance as the Customers
+        // list works it out, and only the ones that owe. A customer holding credit with
+        // the shop does not cancel out one who owes it.
+        let pending: f64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(owed), 0) FROM (
+                SELECT COALESCE((SELECT SUM(i.amount_due) FROM invoices i
+                                  WHERE i.customer_id = c.id), 0)
+                     - COALESCE((SELECT SUM(p.amount) FROM payments p
+                                  WHERE p.customer_id = c.id
+                                    AND p.invoice_id IS NULL), 0) AS owed
+                  FROM customers c)
+              WHERE owed > 0.005",
+            [],
+            |row| row.get(0),
+        )?;
+
+        let (cgst, sgst, igst): (f64, f64, f64) = self.conn.query_row(
+            "SELECT COALESCE((SELECT SUM(cgst) FROM invoices
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)
+                                 AND cancelled_at IS NULL), 0)
+                  - COALESCE((SELECT SUM(cgst) FROM credit_notes
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)), 0),
+                    COALESCE((SELECT SUM(sgst) FROM invoices
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)
+                                 AND cancelled_at IS NULL), 0)
+                  - COALESCE((SELECT SUM(sgst) FROM credit_notes
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)), 0),
+                    COALESCE((SELECT SUM(igst) FROM invoices
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)
+                                 AND cancelled_at IS NULL), 0)
+                  - COALESCE((SELECT SUM(igst) FROM credit_notes
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)), 0)",
+            params![from, to],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+
+        // One query, grouped two ways: by customer for Top customers, and by whether the
+        // customer has a GSTIN for B2B/B2C. Billed and credited are gathered separately and
+        // joined on the key, so a slice with only credits in the range still appears.
+        // Grouped two ways: by customer for Top customers, and by whether the customer has
+        // a GSTIN for B2B/B2C. Billed and credited are gathered separately and joined on the
+        // key, so a slice with only credits in the range still appears, netting negative.
+        let net_shares = |key: &str, label: &str, by_customer: bool, cap: i64| {
+            let sql = format!(
+                "WITH billed AS (
+                     SELECT {key} AS k, COUNT(*) AS n, SUM(v.grand_total) AS gross
+                       FROM invoices v JOIN customers c ON c.id = v.customer_id
+                      WHERE (?1 IS NULL OR v.date >= ?1) AND (?2 IS NULL OR v.date <= ?2)
+                        AND v.cancelled_at IS NULL
+                      GROUP BY k),
+                   credited AS (
+                     SELECT {key} AS k, SUM(cn.grand_total) AS amount
+                       FROM credit_notes cn
+                       JOIN invoices v ON v.id = cn.original_invoice_id
+                       JOIN customers c ON c.id = v.customer_id
+                      WHERE (?1 IS NULL OR cn.date >= ?1) AND (?2 IS NULL OR cn.date <= ?2)
+                      GROUP BY k),
+                   keys AS (SELECT k FROM billed UNION SELECT k FROM credited)
+                 SELECT keys.k, {label}, COALESCE(b.gross, 0), COALESCE(r.amount, 0),
+                        COALESCE(b.n, 0)
+                   FROM keys
+                   LEFT JOIN billed b ON b.k = keys.k
+                   LEFT JOIN credited r ON r.k = keys.k
+                  ORDER BY COALESCE(b.gross, 0) - COALESCE(r.amount, 0) DESC, keys.k
+                  LIMIT ?3"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params![from, to, cap], |row| {
+                let gross: f64 = row.get(2)?;
+                let credited: f64 = row.get(3)?;
+                Ok(NetShare {
+                    customer_id: if by_customer { Some(row.get(0)?) } else { None },
+                    label: row.get(1)?,
+                    gross: gst::round_money(gross),
+                    credited: gst::round_money(credited),
+                    net: gst::round_money(gross - credited),
+                    invoice_count: row.get(4)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(CoreError::from)
+        };
+
+        let registration = net_shares(
+            "CASE WHEN TRIM(COALESCE(c.gstin, '')) <> '' THEN 1 ELSE 0 END",
+            "CASE keys.k WHEN 1 THEN 'B2B · registered' ELSE 'B2C · unregistered' END",
+            false,
+            -1,
+        )?;
+        let top_customers = net_shares(
+            "v.customer_id",
+            "COALESCE((SELECT c2.name FROM customers c2 WHERE c2.id = keys.k), 'Counter sale')",
+            true,
+            limit,
+        )?;
+
+        Ok(DashboardFigures {
+            received: gst::round_money(received),
+            pending: gst::round_money(pending),
+            cgst: gst::round_money(cgst),
+            sgst: gst::round_money(sgst),
+            igst: gst::round_money(igst),
+            registration,
+            top_customers,
+        })
     }
 
     /// How customers paid, biggest share first.

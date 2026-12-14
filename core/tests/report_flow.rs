@@ -560,3 +560,71 @@ fn an_empty_period_exports_a_file_rather_than_nothing() {
     assert!(csv.contains("Net Sales,0.00"));
     assert!(csv.contains("Invoice No,Date,Customer"), "the headers are still there");
 }
+
+/* ----------------------------------------------------------------- dashboard */
+
+#[test]
+fn the_dashboard_splits_net_billing_by_customer_and_registration_as_the_web_does() {
+    let mut db = seeded_db();
+    let t = build_test_day(&mut db);
+
+    // A cash sale to a buyer with no GSTIN: the B2C side.
+    let walk_in = customer(&db, "9000000000");
+    assert!(walk_in.gstin.as_deref().unwrap_or("").is_empty(), "the walk-in has no GSTIN");
+    let cement = item(&db, "CEM-OPC-53").id;
+    let b2c = db
+        .create_invoice(&NewInvoice {
+            customer_id: walk_in.id,
+            date: Some(DAY.into()),
+            payment_type: "cash".into(),
+            created_by_user_id: None,
+            lines: vec![line(cement, 1.0)],
+            invoice_discount_type: DiscountType::None,
+            invoice_discount_value: 0.0,
+        })
+        .unwrap();
+
+    let figures = db.dashboard_figures(&day(), 5).unwrap();
+    let registered =
+        t.full.grand_total + t.discounted.grand_total + t.on_account.grand_total - t.credited;
+
+    // B2B is the registered buyer's three bills less the credit note against one of them.
+    let b2b = figures.registration.iter().find(|r| r.label.starts_with("B2B")).unwrap();
+    assert!((b2b.net - registered).abs() < 0.01, "B2B {} against {registered}", b2b.net);
+    assert!((b2b.credited - t.credited).abs() < 0.01);
+    assert_eq!(b2b.invoice_count, 3);
+    let b2c_row = figures.registration.iter().find(|r| r.label.starts_with("B2C")).unwrap();
+    assert!((b2c_row.net - b2c.grand_total).abs() < 0.01);
+
+    // Top customers: biggest net first, each carrying who it is.
+    assert_eq!(figures.top_customers[0].customer_id, Some(t.full.customer_id));
+    assert!((figures.top_customers[0].net - registered).abs() < 0.01);
+    assert_eq!(figures.top_customers[1].customer_id, Some(walk_in.id));
+    assert_eq!(db.dashboard_figures(&day(), 1).unwrap().top_customers.len(), 1);
+
+    // Output tax per component is net of the credit note, and adds up to the summary's.
+    let summary = db.sales_summary(&day()).unwrap();
+    assert!((figures.cgst + figures.sgst + figures.igst - summary.net_tax).abs() < 0.01);
+
+    // Received is the register's money in; pending is what customers owe now.
+    let register = db.sales_register(&day()).unwrap();
+    assert!((figures.received - register.totals.collected).abs() < 0.01);
+    let owed: f64 = db
+        .list_customers(&Default::default())
+        .unwrap()
+        .iter()
+        .map(|c| c.outstanding.max(0.0))
+        .sum();
+    assert!((figures.pending - owed).abs() < 0.01, "pending {} against {owed}", figures.pending);
+    assert!(figures.pending > 0.0, "the account sale is still part owed");
+}
+
+#[test]
+fn top_items_carry_the_item_masters_hsn() {
+    let mut db = seeded_db();
+    build_test_day(&mut db);
+    let top = db.top_items(&day(), 5).unwrap();
+    let cement = item(&db, "CEM-OPC-53");
+    let row = top.iter().find(|r| r.item_id == cement.id).unwrap();
+    assert_eq!(row.hsn_sac, cement.hsn_sac.filter(|c| !c.trim().is_empty()));
+}

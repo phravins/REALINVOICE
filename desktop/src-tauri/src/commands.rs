@@ -9,15 +9,15 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use realinvoice_core::{
     auth, gst, sync, CompanyProfile, ConvertQuotation, CreditCheck, CreditNote, CreditNoteDetail,
     CreditableLine, Customer, CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal,
-    DateRange, DemoDataCleared, DiscountType, DiscountedTotals, GlanceToday, GstSummary, Invoice,
-    InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet, InvoiceSummary, Item, ItemFilter,
-    ItemPrice, ItemPriceRow, LinePriceChoice, Lockout, LoginOutcome, NewCreditNote,
-    NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment, NewPurchase,
-    NewPurchaseLine, NewQuotation, NewStockAdjustment, NewUser, PaymentMix, PriceChange, PriceList,
-    PricedItem, Purchase, PurchaseDetail, Quotation, QuotationDetail, QuotationFilter,
-    QuotationSummary, QuoteStatus, RecordedPayment, ResolvedRate, Role, SalesRegister,
-    SalesSummary, StockLedgerEntry, StockMovement, StockWarning, SyncStatus, TopItem, TopItemSort,
-    User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
+    DashboardFigures, DateRange, DemoDataCleared, DiscountType, DiscountedTotals, GlanceToday,
+    GstSummary, Invoice, InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet, InvoiceSummary,
+    Item, ItemFilter, ItemPrice, ItemPriceRow, LinePriceChoice, Lockout, LoginOutcome,
+    NewCreditNote, NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment,
+    NewPurchase, NewPurchaseLine, NewQuotation, NewStockAdjustment, NewUser, PaymentMix,
+    PriceChange, PriceList, PricedItem, Purchase, PurchaseDetail, Quotation, QuotationDetail,
+    QuotationFilter, QuotationSummary, QuoteStatus, RecordedPayment, ResolvedRate, Role,
+    SalesRegister, SalesSummary, StockLedgerEntry, StockMovement, StockWarning, SyncStatus,
+    TopItem, TopItemSort, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -1362,19 +1362,38 @@ pub struct AnalyticsReport {
     pub daily: Vec<DailyTotal>,
     pub top_items: Vec<TopItem>,
     pub payments: Vec<PaymentMix>,
+    /// The owner questions, net GST per component, B2B/B2C and Top customers.
+    pub figures: DashboardFigures,
+    /// The period of the same length just before, for the trend tags; `None` when the
+    /// caller asked for none.
+    pub previous: Option<SalesSummary>,
 }
 
 /// The figures behind the Analytics pane. Every one of them is added up by core; nothing
 /// here computes money, and neither does the JavaScript that displays it.
 #[tauri::command]
-pub fn analytics(range: DateRange, state: State<'_, AppState>) -> Result<AnalyticsReport, String> {
+///
+/// `series` widens the chart only (the web draws at least a fortnight, so a single day is
+/// seen against the days before it); `previous` is the period the trend tags compare with.
+pub fn analytics(
+    range: DateRange,
+    series: Option<DateRange>,
+    previous: Option<DateRange>,
+    state: State<'_, AppState>,
+) -> Result<AnalyticsReport, String> {
     require_session(&state)?;
     let db = state.db();
+    let err = |e: realinvoice_core::CoreError| e.to_string();
     Ok(AnalyticsReport {
-        summary: db.sales_summary(&range).map_err(|e| e.to_string())?,
-        daily: db.daily_totals(&range).map_err(|e| e.to_string())?,
-        top_items: db.top_items(&range, 8).map_err(|e| e.to_string())?,
-        payments: db.payment_mix(&range).map_err(|e| e.to_string())?,
+        summary: db.sales_summary(&range).map_err(err)?,
+        daily: db.daily_totals(series.as_ref().unwrap_or(&range)).map_err(err)?,
+        top_items: db.top_items(&range, 5).map_err(err)?,
+        payments: db.payment_mix(&range).map_err(err)?,
+        figures: db.dashboard_figures(&range, 5).map_err(err)?,
+        previous: match previous {
+            Some(p) => Some(db.sales_summary(&p).map_err(err)?),
+            None => None,
+        },
     })
 }
 

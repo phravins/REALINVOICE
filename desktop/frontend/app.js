@@ -4112,7 +4112,14 @@
   /* ------------------------------------------------------- dashboard shortcuts */
 
   // The web dashboard's Shortcuts, each going where the web's link goes.
-  $("an-shortcuts").addEventListener("click", function (event) {
+  $("pane-analytics").addEventListener("click", function (event) {
+    var row = event.target.closest("[data-dash-customer]");
+    if (row) {
+      // A Top customers name opens that customer, as the web's link does.
+      showPane("customers");
+      showLedger(Number(row.dataset.dashCustomer));
+      return;
+    }
     var button = event.target.closest("[data-shortcut]");
     if (!button) return;
     var where = button.dataset.shortcut;
@@ -4131,6 +4138,15 @@
       if (gst) gst.click();
     } else if (where === "customers") {
       showPane("customers");
+    } else if (where === "owing") {
+      // Money pending: who owes, as the web's receivables list.
+      $("cu-owing").checked = true;
+      showPane("customers");
+    } else if (where === "register") {
+      // Money received: the register says what came in, and against what.
+      showPane("reports");
+      var register = document.querySelector('[data-report="register"]');
+      if (register) register.click();
     }
   });
 
@@ -6362,7 +6378,6 @@
       case "today": return { from: iso(now), to: iso(now) };
       case "7d": return { from: back(6), to: iso(now) };
       case "90d": return { from: back(89), to: iso(now) };
-      case "all": return { from: null, to: null };
       case "fy": {
         // The Indian financial year, April to March: the span the invoice series uses.
         var startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
@@ -6377,8 +6392,10 @@
     var from = range.from || (days.length ? days[0].date : null);
     var to = range.to || iso(new Date());
     var fyStart = Number(to.slice(0, 4)) - (Number(to.slice(5, 7)) < 4 ? 1 : 0);
-    return (from ? shortDate(from) + " – " : "") + shortDate(to) +
-      " · FY " + fyStart + "-" + String(fyStart + 1).slice(2);
+    // The web's period label: a single day is "Trading on" it.
+    var period = from === to ? "Trading on " + shortDate(to)
+      : (from ? shortDate(from) + " – " : "") + shortDate(to);
+    return period + " · FY " + fyStart + "-" + String(fyStart + 1).slice(2);
   }
 
   /** Every day in the range, with the days nothing was billed filled in as zero. */
@@ -6411,35 +6428,19 @@
     if (!invoke || !user) return;
     var range = analyticsRange();
 
-    // Today at the counter, whatever the period: the web's owner summary, from the
-    // figures a till actually has.
-    invoke("glance_today")
-      .then(function (g) {
-        $("an-glance").innerHTML =
-          UI.statCard("hero-document-text", "Billed today", rupees(g.net_sales),
-                      plural(g.invoice_count, "invoice") + ", net of credit notes") +
-          UI.statCard("hero-arrow-down-left", "Received today", rupees(g.collected),
-                      "cash, UPI and card, with payments taken") +
-          UI.statCard("hero-clock", "Put on account today", rupees(g.outstanding_created),
-                      "credit sales still owed") +
-          UI.statCard("hero-exclamation-triangle", "Low on stock", String(g.low_stock_count),
-                      g.low_stock_count ? "items at or below their alert level" : "nothing to reorder");
-      })
-      .catch(function (err) {
-        status("glance_today failed: " + errText(err));
-      });
-
-    invoke("analytics", { range: range })
+    var series = seriesRange(range);
+    invoke("analytics", { range: range, series: series, previous: previousRange(range) })
       .then(function (report) {
         var s = report.summary;
-        var days = everyDay(range, report.daily);
-        var empty = s.invoice_count === 0;
+        var f = report.figures;
+        var days = everyDay(series, report.daily);
+        var empty = s.invoice_count === 0 && s.credit_note_count === 0;
 
         $("page-subtitle").textContent = rangeCaption(range, report.daily);
-        $("an-updated").textContent = "This till · updated " +
-          new Date().toTimeString().slice(0, 5);
+        // The web's live line: when these figures were read.
+        $("an-updated").textContent = "Live · updated " + new Date().toTimeString().slice(0, 8);
         $("an-empty").hidden = !empty;
-        ["an-stats", "an-chart", "an-cards"].forEach(function (id) {
+        ["an-glance", "an-stats", "an-chart", "an-cards"].forEach(function (id) {
           $(id).hidden = empty;
         });
         if (empty) {
@@ -6447,73 +6448,116 @@
           return;
         }
 
+        // The web's owner summary, the questions a till can answer: what was billed, what
+        // came in, what is owed, and the tax on it. A till keeps no purchase bills, so the
+        // web's vendor and input-credit questions have nothing here to answer them.
+        $("an-glance").innerHTML =
+          UI.question({ id: "q-billed", icon: "hero-document-text", label: "Money billed",
+                        value: rupees(s.net_total), hint: "net sales after credit notes" }) +
+          UI.question({ id: "q-received", icon: "hero-arrow-down-left", label: "Money received",
+                        value: rupees(f.received), hint: "counter sales + customer receipts",
+                        link: { attr: "data-shortcut", value: "register" } }) +
+          UI.question({ id: "q-pending", icon: "hero-clock", label: "Money pending",
+                        value: rupees(f.pending), hint: "customers owe you, today",
+                        link: { attr: "data-shortcut", value: "owing" },
+                        tone: f.pending > 0 ? "attention" : null }) +
+          UI.question({ id: "q-gst-sales", icon: "hero-receipt-percent", label: "GST on sales",
+                        value: rupees(s.net_tax), hint: "output tax, after credit notes" });
+
+        var prev = report.previous;
         var nets = days.map(function (d) { return d.net_total; });
         var counts = days.map(function (d) { return d.invoice_count; });
-        var inter = s.igst > 0;
-        var intra = s.cgst > 0 || s.sgst > 0;
+        var intraTax = f.cgst + f.sgst;
 
         $("an-stats").innerHTML =
-          UI.statCard(null, "Net revenue", rupees(s.net_total),
-                      "across " + plural(s.invoice_count, "invoice"), UI.sparkline(nets)) +
-          UI.statCard(null, "Invoices", String(s.invoice_count),
-                      "avg ticket " + rupees(s.invoice_count ? s.grand_total / s.invoice_count : 0),
-                      UI.sparkline(counts)) +
-          UI.statCard(null, "GST collected (net)", rupees(s.net_tax),
-                      inter && intra ? "CGST + SGST and IGST"
-                        : inter ? "all inter-state (IGST)" : "all intra-state (CGST + SGST)") +
-          UI.statCard(null, "Credits issued", rupees(s.credited_total),
-                      plural(s.credit_note_count, "credit note") + " · " +
-                      (s.grand_total > 0 ? ((s.credited_total / s.grand_total) * 100).toFixed(1) : "0.0") +
-                      "% of billing");
+          UI.kpi({ id: "kpi-revenue", label: "Net revenue", value: rupees(s.net_total),
+                   delta: prev && trend(s.net_total, prev.net_total),
+                   hint: s.credited_total > 0
+                     ? rupees(s.grand_total) + " billed less " + rupees(s.credited_total) + " credited"
+                     : "across " + plural(s.invoice_count, "invoice"),
+                   spark: UI.sparkline(nets) }) +
+          UI.kpi({ id: "kpi-invoices", label: "Invoices", value: String(s.invoice_count),
+                   delta: prev && trend(s.invoice_count, prev.invoice_count),
+                   hint: "avg ticket " + (s.invoice_count ? rupees(s.net_total / s.invoice_count) : "—"),
+                   spark: UI.sparkline(counts) }) +
+          UI.kpi({ id: "kpi-gst", label: "GST collected (net)", value: rupees(s.net_tax),
+                   hint: f.igst > 0
+                     ? UI.compact(intraTax) + " intra · " + UI.compact(f.igst) + " inter-state"
+                     : "all intra-state (CGST + SGST)" }) +
+          UI.kpi({ id: "kpi-credits", label: "Credits issued", value: rupees(s.credited_total),
+                   hint: plural(s.credit_note_count, "credit note") + " · " +
+                     (s.grand_total > 0
+                       ? trimZero(((s.credited_total / s.grand_total) * 100).toFixed(1)) + "%"
+                       : "0%") + " of billing" });
 
         $("an-chart").innerHTML = UI.card(
           "Daily net revenue",
-          rangeCaption(range, report.daily) + " · hover a day for its figures",
+          shortDate(days[0].date) + " – " + shortDate(days[days.length - 1].date) +
+            " · hover a day for its figures; the pale column is what was billed before credits",
           UI.barChart(days.map(function (d) {
             return {
               label: dayLabel(d.date),
               date: shortDate(d.date),
               value: d.net_total,
               display: rupees(d.net_total),
+              gross: d.grand_total,
+              grossDisplay: rupees(d.grand_total),
+              creditedDisplay: rupees(d.credited_total),
               sub: plural(d.invoice_count, "invoice"),
             };
-          }))
+          })),
+          "revenue-chart"
         );
 
-        // Slices are net of credits; a mode fully refunded has nothing to draw.
+        // Slices are net of credits; one fully refunded has nothing to draw.
         var modes = report.payments
           .filter(function (p) { return p.grand_total > 0; })
           .map(function (p) {
             return { label: titleCase(p.payment_type), value: p.grand_total, display: rupees(p.grand_total) };
           });
-        var cards =
-          UI.card("Payment modes", "How the period's invoices were settled.",
-                  UI.donutChart(modes, UI.compact(s.net_total), "net")) +
-          // The split is what the invoices charged. Credit notes reverse tax as one figure,
-          // not per component, so the net is said beside it rather than implied by bars
-          // that do not show it.
-          UI.card("Output GST",
-                  s.credited_tax > 0
-                    ? "Tax charged on invoices. Credit notes reversed " + rupees(s.credited_tax) +
-                      ", leaving " + rupees(s.net_tax) + "."
-                    : "Tax charged on invoices in this period.",
+        var registration = f.registration
+          .filter(function (r) { return r.net > 0; })
+          .map(function (r) { return { label: r.label, value: r.net, display: rupees(r.net) }; });
+        var b2bShare = (function () {
+          var total = registration.reduce(function (acc, r) { return acc + r.value; }, 0);
+          var b2b = registration.filter(function (r) { return r.label.indexOf("B2B") === 0; })[0];
+          return b2b && total > 0 ? Math.round((b2b.value / total) * 100) + "%" : "0%";
+        })();
+        var nothing = '<p class="text-sm text-ink-3">Nothing billed in this period.</p>';
+
+        $("an-cards").innerHTML =
+          UI.card("Payment modes", "Credits come off the mode of the invoice they correct.",
+                  UI.donutChart(modes, UI.compact(s.net_total), "net") || nothing, "payment-chart") +
+          UI.card("Output GST", "Tax charged on invoices, less tax reversed by credit notes.",
                   UI.stackBar([
-                    { label: "CGST", value: s.cgst, display: rupees(s.cgst) },
-                    { label: "SGST / UTGST", value: s.sgst, display: rupees(s.sgst) },
-                    { label: "IGST", value: s.igst, display: rupees(s.igst) },
-                  ])) +
-          UI.card("Top items", "By revenue in this period, net of credits.",
-                  report.top_items.length
-                    ? UI.barList(report.top_items.map(function (row) {
-                        return {
-                          label: row.description,
-                          sub: countOf(row.qty - (row.credited_qty || 0)) + " sold",
-                          value: row.revenue - (row.credited_revenue || 0),
-                          display: rupees(row.revenue - (row.credited_revenue || 0)),
-                        };
-                      }))
-                    : '<p class="text-ink-3">Nothing sold in this period.</p>');
-        $("an-cards").innerHTML = cards;
+                    { label: "CGST", value: Math.max(f.cgst, 0), display: rupees(f.cgst) },
+                    { label: "SGST / UTGST", value: Math.max(f.sgst, 0), display: rupees(f.sgst) },
+                    { label: "IGST", value: Math.max(f.igst, 0), display: rupees(f.igst) },
+                  ]), "gst-chart") +
+          UI.card("B2B vs B2C",
+                  "Registered (GSTIN) against unregistered buyers — how GSTR-1 splits your sales.",
+                  UI.donutChart(registration, b2bShare, "B2B") || nothing, "registration-chart") +
+          UI.card("Top customers", "By net billing in this period.",
+                  UI.barList(f.top_customers.map(function (row) {
+                    return {
+                      label: row.label,
+                      sub: plural(row.invoice_count, "invoice"),
+                      value: row.net,
+                      display: rupees(row.net),
+                      link: row.customer_id != null
+                        ? { attr: "data-dash-customer", value: String(row.customer_id) }
+                        : null,
+                    };
+                  }), "Nothing billed in this period."), "top-customers") +
+          UI.card("Top items", "By taxable value (before GST), after credit-note lines.",
+                  UI.barList(report.top_items.map(function (row) {
+                    return {
+                      label: row.description || row.item_code,
+                      sub: row.hsn_sac ? "HSN " + row.hsn_sac : "",
+                      value: row.revenue,
+                      display: rupees(row.revenue),
+                    };
+                  }), "Nothing sold in this period."), "top-items");
 
         status(
           plural(s.invoice_count, "invoice") + " · " + rupees(s.grand_total) + " billed" +
@@ -6525,6 +6569,46 @@
       .catch(function (err) {
         status("analytics failed: " + errText(err));
       });
+  }
+
+  /** "12.5" stays, "12.0" is "12": the web prints a rate the way Decimal does. */
+  function trimZero(text) {
+    return text.replace(/\.0$/, "");
+  }
+
+  /**
+   * The web's trend tag against the previous period of the same length:
+   * `{dir: "up"|"down"|"flat", text: "12.5%"}`, or null when there was nothing before to
+   * compare with — a percentage of nothing means nothing.
+   */
+  function trend(current, previous) {
+    if (!previous) return null;
+    var change = Math.round(((current - previous) / Math.abs(previous)) * 1000) / 10;
+    return {
+      dir: change > 0 ? "up" : change < 0 ? "down" : "flat",
+      text: trimZero(Math.abs(change).toFixed(1)) + "%",
+    };
+  }
+
+  /** The period of the same length just before `range`, as the web compares against. */
+  function previousRange(range) {
+    var from = new Date(range.from + "T00:00:00");
+    var to = new Date(range.to + "T00:00:00");
+    var days = Math.round((to - from) / 864e5) + 1;
+    var prevTo = new Date(from);
+    prevTo.setDate(from.getDate() - 1);
+    var prevFrom = new Date(from);
+    prevFrom.setDate(from.getDate() - days);
+    return { from: iso(prevFrom), to: iso(prevTo) };
+  }
+
+  /** The chart's span: the period, but never under a fortnight, as on the web. */
+  function seriesRange(range) {
+    var to = new Date(range.to + "T00:00:00");
+    var floor = new Date(to);
+    floor.setDate(to.getDate() - 13);
+    var from = new Date(range.from + "T00:00:00");
+    return { from: iso(from < floor ? from : floor), to: range.to };
   }
 
   $("an-range").addEventListener("click", function (event) {
