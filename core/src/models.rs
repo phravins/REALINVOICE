@@ -413,7 +413,7 @@ pub struct CustomerSummary {
 /// What the Customers list is filtered and ordered by.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CustomerFilter {
-    /// Substring matched against name or mobile.
+    /// Substring matched against name, GSTIN or mobile, as the web searches.
     #[serde(default)]
     pub text: Option<String>,
     /// Only customers who owe something.

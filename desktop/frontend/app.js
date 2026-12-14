@@ -2802,6 +2802,12 @@
     })[0] || null;
   }
 
+  /** "TN" -> "Tamil Nadu": a state's name, as the web lists a place of supply. */
+  function stateLabel(code) {
+    var known = GST_STATES[canonicalState(code)];
+    return known ? known[0] : code || "—";
+  }
+
   /** "TN" -> "Tamil Nadu (33)", as the web prints a place of supply. */
   function stateName(code) {
     var known = GST_STATES[canonicalState(code)];
@@ -4344,6 +4350,8 @@
               escapeHtml(c.name) + "</button></td>" +
               '<td class="whitespace-nowrap">' +
               (c.gstin ? escapeHtml(c.gstin) : '<span class="text-ink-4">—</span>') + "</td>" +
+              // The state's name, as the web lists it.
+              '<td class="whitespace-nowrap">' + escapeHtml(stateLabel(c.place_of_supply)) + "</td>" +
               '<td class="whitespace-nowrap tnum">' + escapeHtml(c.mobile) + "</td>" +
               '<td class="num text-ink-2">' + row.invoice_count + "</td>" +
               '<td class="whitespace-nowrap tnum text-ink-2">' +
@@ -4475,7 +4483,7 @@
       // Line breaks kept, as the address was typed.
       ["Billing address", buyer.address ? escapeHtml(buyer.address).replace(/\n/g, "<br>") : "", true],
       ["GSTIN", buyer.gstin || ""],
-      ["Place of supply", buyer.place_of_supply],
+      ["Place of supply", stateLabel(buyer.place_of_supply)],
       ["Mobile", buyer.mobile],
       ["Credit limit", buyer.credit_limit != null ? rupees(buyer.credit_limit) : "No limit"],
     ]);

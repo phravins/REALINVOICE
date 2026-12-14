@@ -2839,6 +2839,7 @@ impl Db {
                FROM customers c
               WHERE (?1 = ''
                      OR c.name LIKE ?2 COLLATE NOCASE
+                     OR c.gstin LIKE ?2 COLLATE NOCASE
                      OR c.mobile LIKE ?2)
                 AND (?3 = 0 OR outstanding > 0)
               ORDER BY {order}
