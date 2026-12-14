@@ -2017,7 +2017,10 @@ impl Db {
                     i.invoice_discount_amount, i.amount_paid, i.amount_due,
                     i.payment_status, i.cancelled_at, i.cancel_reason, c.name, c.mobile,
                     (SELECT COUNT(*) FROM invoice_lines l WHERE l.invoice_id = i.id),
-                    u.display_name
+                    u.display_name,
+                    COALESCE((SELECT SUM(n.grand_total) FROM credit_notes n
+                               WHERE n.original_invoice_id = i.id), 0),
+                    (SELECT COUNT(*) FROM credit_notes n WHERE n.original_invoice_id = i.id)
                FROM invoices i
                JOIN customers c ON c.id = i.customer_id
                LEFT JOIN users u ON u.id = i.created_by_user_id
@@ -2026,15 +2029,23 @@ impl Db {
                 AND (:pattern IS NULL
                      OR c.name LIKE :pattern COLLATE NOCASE
                      OR i.invoice_no LIKE :pattern COLLATE NOCASE)
+                AND (:credited IS NULL
+                     OR (:credited = 'credited' AND EXISTS
+                          (SELECT 1 FROM credit_notes n WHERE n.original_invoice_id = i.id))
+                     OR (:credited = 'uncredited' AND NOT EXISTS
+                          (SELECT 1 FROM credit_notes n WHERE n.original_invoice_id = i.id)))
               ORDER BY i.date DESC, i.id DESC
               LIMIT :limit",
         )?;
+        let credited =
+            filter.credited.as_deref().filter(|c| matches!(*c, "credited" | "uncredited"));
 
         let rows = stmt.query_map(
             rusqlite::named_params! {
                 ":from": filter.from.as_deref(),
                 ":to": filter.to.as_deref(),
                 ":pattern": pattern.as_deref(),
+                ":credited": credited,
                 ":limit": limit,
             },
             |row| {
@@ -2044,6 +2055,8 @@ impl Db {
                     customer_mobile: row.get(24)?,
                     line_count: row.get(25)?,
                     created_by: row.get(26)?,
+                    credited_total: gst::round_money(row.get(27)?),
+                    credit_note_count: row.get(28)?,
                 })
             },
         )?;

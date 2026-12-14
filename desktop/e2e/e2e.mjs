@@ -124,6 +124,15 @@ await step('06-bill', async () => {
   check('Bill to prints the address and the GSTIN state', doc && doc.includes('8 Residency Road, Bengaluru 560025') && doc.includes('GSTIN: 29AACCN5678K1ZS') && doc.includes('State: Karnataka (29)'));
   check('inter-state bill prints IGST', doc && doc.includes('IGST'));
   await d.shot(path.join(SHOTS, '06b-document.png'));
+  // Download PDF: the same bill, saved by the WebView into the Downloads folder.
+  await d.click('#print-pdf');
+  const saved = await d.wait(() => /^Saved .+ as .+\.pdf\.$/.test(document.getElementById('status-line').textContent), 30000);
+  const said = await text('#status-line');
+  const pdfPath = saved ? said.replace(/^Saved \S+ as /, '').replace(/\.$/, '') : '';
+  const pdf = pdfPath && fs.existsSync(pdfPath) ? fs.readFileSync(pdfPath) : null;
+  check('Download PDF writes a PDF', !!pdf && pdf.subarray(0, 5).toString() === '%PDF-' && pdf.length > 2000, said);
+  check('the PDF is named after the invoice', /RI-2026-0001\.pdf$/.test(pdfPath), pdfPath);
+  check('the preview stays open after saving from it', await visible('#print-overlay'));
   await d.click('#print-close'); await pause(300);
 });
 

@@ -668,17 +668,18 @@
               <input id="f-text" type="text" class="input w-full input-sm" aria-label="Search"
                      placeholder="Invoice number or customer" />
             </label>
-            <select id="f-range" class="select input-sm w-auto" aria-label="Range">
-              <option value="today" selected>Today</option>
-              <option value="week">This week</option>
-              <option value="month">This month</option>
-              <option value="all">All time</option>
-              <option value="custom">Custom range</option>
-            </select>
-            <span class="flex items-center gap-1.5 text-ink-3" id="f-custom" hidden>
+            <span class="flex items-center gap-1.5 text-ink-3">
               <input id="f-from" type="date" class="input input-sm w-36" aria-label="From" /> to
               <input id="f-to" type="date" class="input input-sm w-36" aria-label="To" />
             </span>
+            <select id="f-credited" class="select input-sm w-auto" aria-label="Credits">
+              <option value="">Any credits</option>
+              <option value="credited">Corrected</option>
+              <option value="uncredited">Not corrected</option>
+            </select>
+            <button type="button" id="f-clear" class="btn btn-ghost btn-sm" hidden>
+              <span class="hero-x-mark size-4" aria-hidden="true"></span> Clear
+            </button>
           </form>
 
           <div class="viewbar justify-between text-ink-2">
@@ -694,8 +695,9 @@
                   <th><span class="th"><span class="hero-hashtag" aria-hidden="true"></span>Invoice No</span></th>
                   <th><span class="th"><span class="hero-calendar" aria-hidden="true"></span>Date</span></th>
                   <th><span class="th"><span class="hero-user" aria-hidden="true"></span>Customer</span></th>
-                  <th><span class="th"><span class="hero-credit-card" aria-hidden="true"></span>Payment</span></th>
+                  <th class="hidden 2xl:table-cell"><span class="th"><span class="hero-credit-card" aria-hidden="true"></span>Payment</span></th>
                   <th><span class="th"><span class="hero-check-circle" aria-hidden="true"></span>Status</span></th>
+                  <th class="num"><span class="th"><span class="hero-receipt-refund" aria-hidden="true"></span>Credits</span></th>
                   <th class="num"><span class="th"><span class="hero-currency-rupee" aria-hidden="true"></span>Grand Total</span></th>
                   <th class="cell-actions"><span class="sr-only">Actions</span></th>
                 </tr>
@@ -706,8 +708,8 @@
 
           <div class="empty" id="history-empty" hidden>
             <span class="empty-icon"><span class="hero-document-text" aria-hidden="true"></span></span>
-            <p class="empty-title">No invoices in this range</p>
-            <p class="text-ink-2">Try a wider date range, or clear the search.</p>
+            <p class="empty-title">No invoices match</p>
+            <p class="text-ink-2">Clear the filters to see every invoice.</p>
           </div>
         </div>
 
@@ -727,8 +729,12 @@
                 <button id="d-credit" type="button" class="btn btn-sm" hidden>
                   <span class="hero-receipt-refund size-4" aria-hidden="true"></span> Issue credit note
                 </button>
-                <button id="d-reprint" type="button" class="btn btn-primary btn-sm">
+                <button id="d-reprint" type="button" class="btn btn-sm">
                   <span class="hero-printer size-4" aria-hidden="true"></span> Print / preview
+                </button>
+                <!-- The web's Download PDF: the same bill, saved to the Downloads folder. -->
+                <button id="d-download" type="button" class="btn btn-primary btn-sm">
+                  <span class="hero-arrow-down-tray size-4" aria-hidden="true"></span> Download PDF
                 </button>
               </div>
             </div>
@@ -1941,20 +1947,6 @@
          pointer-events-none so it never swallows a click meant for the bill underneath. -->
     <div class="toasts" id="toast-host"></div>
 
-    <!-- The printable document. Rendered from a saved invoice by renderPrintable(),
-         whether that comes from Print & Lock or from Reprint. -->
-    <div class="print-overlay" id="print-overlay" hidden>
-      <div class="print-bar">
-        <span class="hero-printer size-4 text-ink-3" aria-hidden="true"></span>
-        <span class="font-medium text-ink" id="print-label"></span>
-        <button id="print-now" type="button" class="btn btn-primary btn-sm">
-          <span class="hero-printer size-4" aria-hidden="true"></span> Print
-        </button>
-        <button id="print-close" type="button" class="btn btn-ghost btn-sm">Close</button>
-      </div>
-      <div class="sheet" id="print-sheet"></div>
-    </div>
-
       <!-- The counter runs on the keyboard. These stay visible on the bill rather than
            living in a help screen nobody opens mid-sale; showPane() hides them elsewhere,
            where none of the keys does anything. The web has no equivalent: it has no till. -->
@@ -1969,6 +1961,24 @@
         <span id="status-line">Ready.</span>
       </footer>
     </div>
+    </div>
+
+    <!-- The printable document. Rendered from a saved invoice by renderPrintable(),
+         whether that comes from Print & Lock or from Reprint. Outside #shell on purpose:
+         printing hides the shell, and anything inside it would print as a blank page. -->
+    <div class="print-overlay" id="print-overlay" hidden>
+      <div class="print-bar">
+        <span class="hero-printer size-4 text-ink-3" aria-hidden="true"></span>
+        <span class="font-medium text-ink" id="print-label"></span>
+        <button id="print-pdf" type="button" class="btn btn-sm">
+          <span class="hero-arrow-down-tray size-4" aria-hidden="true"></span> Download PDF
+        </button>
+        <button id="print-now" type="button" class="btn btn-primary btn-sm">
+          <span class="hero-printer size-4" aria-hidden="true"></span> Print
+        </button>
+        <button id="print-close" type="button" class="btn btn-ghost btn-sm">Close</button>
+      </div>
+      <div class="sheet" id="print-sheet"></div>
     </div>
 
     <script src="ui.js"></script>

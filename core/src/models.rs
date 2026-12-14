@@ -567,6 +567,12 @@ pub struct InvoiceSummary {
     pub line_count: i64,
     /// Display name of whoever billed it, when it was attributed.
     pub created_by: Option<String>,
+    /// What credit notes against it have taken back, tax included, and how many there
+    /// are: the web's Credits column. Zero and none for an invoice never corrected.
+    #[serde(default)]
+    pub credited_total: f64,
+    #[serde(default)]
+    pub credit_note_count: i64,
 }
 
 /// A saved invoice with everything needed to display or reprint it, with no further
@@ -607,6 +613,10 @@ pub struct InvoiceFilter {
     /// Substring matched against customer name or invoice number.
     #[serde(default)]
     pub text: Option<String>,
+    /// The web's "Any credits" filter: `"credited"` keeps invoices a credit note has
+    /// corrected, `"uncredited"` the rest. Anything else, or none, keeps both.
+    #[serde(default)]
+    pub credited: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
 }

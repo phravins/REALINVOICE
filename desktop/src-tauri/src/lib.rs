@@ -6,6 +6,7 @@
 //! screen is stage 2.
 
 pub mod commands;
+pub mod pdf;
 pub mod state;
 
 use tauri::Manager;
@@ -111,6 +112,7 @@ pub fn run() {
             commands::list_todays_invoices,
             commands::list_invoices,
             commands::invoice_detail,
+            commands::save_invoice_pdf,
             commands::creditable_lines,
             commands::create_credit_note,
             commands::credit_history,

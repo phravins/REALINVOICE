@@ -2532,42 +2532,27 @@
     return date.getFullYear() + "-" + pad(date.getMonth() + 1) + "-" + pad(date.getDate());
   }
 
-  /**
-   * Turns the range control into `from`/`to` bounds. Weeks start Monday — the working
-   * week a shop reconciles against, not the calendar's Sunday.
-   */
-  function rangeBounds() {
-    var choice = $("f-range").value;
-    var now = new Date();
-
-    if (choice === "all") return { from: null, to: null };
-    if (choice === "custom") {
-      return { from: $("f-from").value || null, to: $("f-to").value || null };
-    }
-    if (choice === "today") return { from: iso(now), to: iso(now) };
-
-    if (choice === "week") {
-      var monday = new Date(now);
-      var weekday = (now.getDay() + 6) % 7; // Monday = 0
-      monday.setDate(now.getDate() - weekday);
-      return { from: iso(monday), to: iso(now) };
-    }
-
-    var first = new Date(now.getFullYear(), now.getMonth(), 1);
-    return { from: iso(first), to: iso(now) };
+  /** The web's filters: a date span (either end may be open), text, and credits. */
+  function historyFilter() {
+    return {
+      from: $("f-from").value || null,
+      to: $("f-to").value || null,
+      text: $("f-text").value.trim() || null,
+      credited: $("f-credited").value || null,
+      limit: null,
+    };
   }
 
   function loadHistory() {
     var body = $("history-body");
-    var bounds = rangeBounds();
-    var text = $("f-text").value.trim();
+    var filter = historyFilter();
+    // The web's Clear appears once anything narrows the list.
+    $("f-clear").hidden = !(filter.from || filter.to || filter.text || filter.credited);
 
     if (!invoke) return bridgeMissing("list_invoices");
 
     status("Loading invoices…");
-    invoke("list_invoices", {
-      filter: { from: bounds.from, to: bounds.to, text: text || null, limit: null },
-    })
+    invoke("list_invoices", { filter: filter })
       .then(function (list) {
         historyRows = list;
         setPageCount(list.length, "history");
@@ -2588,41 +2573,41 @@
               (time ? ' title="' + escapeHtml(stamp(inv)) + '"' : "") + ">" +
               escapeHtml(shortDate(inv.date)) + "</td>" +
               '<td class="max-w-64 truncate">' + escapeHtml(row.customer_name) + "</td>" +
-              '<td class="text-ink-2">' + escapeHtml(titleCase(inv.payment_type)) + "</td>" +
+              '<td class="hidden text-ink-2 2xl:table-cell">' + escapeHtml(titleCase(inv.payment_type)) + "</td>" +
               "<td>" + invoiceStatusTag(inv) + "</td>" +
-              '<td class="num font-medium">' + rupees(inv.grand_total) +
-              (inv.amount_due > 0 && !inv.cancelled_at
-                ? '<span class="block text-xs font-normal text-ink-3">' +
-                  rupees(inv.amount_due) + " due</span>"
-                : "") +
-              "</td>" +
+              // The web's Credits: what credit notes took back, and how many there were.
+              '<td class="num">' + (row.credit_note_count > 0
+                ? '<span class="neg">−' + rupees(row.credited_total) +
+                  '<span class="ml-1 text-xs text-ink-3">(' + row.credit_note_count + ")</span></span>"
+                : '<span class="text-ink-4">—</span>') + "</td>" +
+              // Net of credits, with what was billed struck through beneath, as the web.
+              '<td class="num font-medium">' + (row.credit_note_count > 0
+                ? rupees(gstRound(inv.grand_total - row.credited_total)) +
+                  '<span class="block text-xs font-normal text-ink-3 line-through">' +
+                  rupees(inv.grand_total) + "</span>"
+                : rupees(inv.grand_total)) + "</td>" +
               '<td class="cell-actions">' +
               rowActions([
                 { icon: "hero-printer", label: "Print invoice " + inv.invoice_no,
                   data: 'data-print="' + index + '"' },
+                { icon: "hero-arrow-down-tray", label: "Download invoice " + inv.invoice_no + " as PDF",
+                  data: 'data-download="' + index + '"' },
               ]) +
               "</td></tr>"
             );
           })
           .join("");
 
-        var sum = list.reduce(function (acc, row) {
-          return acc + (row.invoice.cancelled_at ? 0 : row.invoice.grand_total);
-        }, 0);
+        // The web's count line: what was billed, what credit notes took back, and the
+        // net. A cancelled bill counts towards nothing, here as everywhere else.
+        var live = list.filter(function (row) { return !row.invoice.cancelled_at; });
+        var billed = gstRound(live.reduce(function (acc, row) { return acc + row.invoice.grand_total; }, 0));
+        var credited = gstRound(live.reduce(function (acc, row) { return acc + (row.credited_total || 0); }, 0));
 
-        // A half-filled date box reads as empty, which silently drops that bound. Say so
-        // rather than letting the list look narrower than it is.
-        var open = [];
-        if ($("f-range").value === "custom") {
-          if (!bounds.from) open.push("no From date");
-          if (!bounds.to) open.push("no To date");
-        }
-        var caveat = open.length ? " · open-ended (" + open.join(", ") + ")" : "";
-
-        $("history-count").textContent = plural(list.length, "invoice") + caveat;
-        $("history-total").innerHTML = list.length
-          ? 'Billed <strong class="font-semibold text-ink">' + rupees(sum) + "</strong>"
-          : "";
+        $("history-count").textContent = plural(list.length, "invoice");
+        $("history-total").innerHTML =
+          (credited > 0 ? "Billed " + rupees(billed) + " less " + rupees(credited) + " credited · " : "") +
+          'Net <strong class="font-semibold text-ink">' + rupees(gstRound(billed - credited)) + "</strong>";
         status(list.length + " invoice(s) in range.");
       })
       .catch(function (err) {
@@ -2655,7 +2640,8 @@
         // The record titles the page, as on the web's invoice page.
         setView("invoice", {
           title: invoice.invoice_no,
-          subtitle: shortDate(invoice.date) + " · " + buyer.name + " · " + titleCase(invoice.sync_status),
+          // As the web's invoice page: the date and the desk that raised it.
+          subtitle: shortDate(invoice.date) + " · " + (tillNode || "this till"),
           icon: "hero-document-text",
         });
         $("invoice-document").innerHTML = invoiceDocumentHtml(detail);
@@ -2730,10 +2716,13 @@
     status("Invoice history.");
   }
 
-  $("f-range").addEventListener("change", function () {
-    var custom = $("f-range").value === "custom";
-    $("f-custom").hidden = !custom;
-    if (!custom) loadHistory();
+  $("f-credited").addEventListener("change", loadHistory);
+  $("f-clear").addEventListener("click", function () {
+    $("f-text").value = "";
+    $("f-from").value = "";
+    $("f-to").value = "";
+    $("f-credited").value = "";
+    loadHistory();
   });
 
   // The web filters on change, with a 300ms pause on the search box; Enter is a form
@@ -2749,6 +2738,11 @@
   $("history-body").addEventListener("click", function (event) {
     var opener = event.target.closest("[data-open]");
     if (opener) return openInvoice(historyRows[Number(opener.dataset.open)].invoice.id);
+    var saver = event.target.closest("[data-download]");
+    if (saver) {
+      return invoke("invoice_detail", { invoiceId: historyRows[Number(saver.dataset.download)].invoice.id })
+        .then(function (detail) { if (detail) downloadPdf(detail, saver); });
+    }
     var printer = event.target.closest("[data-print]");
     if (printer) {
       openInvoice(historyRows[Number(printer.dataset.print)].invoice.id, function (detail) {
@@ -3056,7 +3050,38 @@
     );
   }
 
+  /** The invoice the print sheet holds, for its Download PDF. */
+  var printableDetail = null;
+
+  /**
+   * The web's Download PDF: the invoice saved as a PDF in the Downloads folder.
+   *
+   * The PDF is the print sheet printed by the app's own WebView, so the sheet is filled
+   * and shown first — as Print / preview shows it — and put away again afterwards if it
+   * was not already open.
+   */
+  function downloadPdf(detail, button) {
+    if (!invoke) return bridgeMissing("save_invoice_pdf");
+    var wasOpen = !$("print-overlay").hidden && printableDetail === detail;
+    renderPrintable(detail, detail.invoice.invoice_no);
+    busy(button, "Saving…");
+    return invoke("save_invoice_pdf", { invoiceNo: detail.invoice.invoice_no })
+      .then(function (path) {
+        idle(button);
+        if (!wasOpen) $("print-overlay").hidden = true;
+        UI.toast("Saved " + path, "success");
+        status("Saved " + detail.invoice.invoice_no + " as " + path + ".");
+        return path;
+      })
+      .catch(function (err) {
+        idle(button);
+        UI.toast("Could not save the PDF: " + errText(err), "error");
+        status("save_invoice_pdf failed: " + errText(err));
+      });
+  }
+
   function renderPrintable(detail, label) {
+    printableDetail = detail;
     // The same document as on screen, as the web prints the same document it shows.
     $("print-sheet").innerHTML =
       '<article class="invoice-document" aria-label="Tax invoice ' +
@@ -3079,6 +3104,14 @@
     } catch (err) {
       status("Printing unavailable here: " + errText(err));
     }
+  });
+
+  $("d-download").addEventListener("click", function () {
+    if (openDetail) downloadPdf(openDetail, $("d-download"));
+  });
+
+  $("print-pdf").addEventListener("click", function () {
+    if (printableDetail) downloadPdf(printableDetail, $("print-pdf"));
   });
 
   // Reprint: the same layout, from the saved invoice already on screen.
@@ -4078,8 +4111,11 @@
     if (!button) return;
     var where = button.dataset.shortcut;
     if (where === "today") {
-      $("f-range").value = "today";
-      $("f-custom").hidden = true;
+      // The web's link sets both ends of the date filter to today.
+      var today = iso(new Date());
+      $("f-from").value = today;
+      $("f-to").value = today;
+      $("f-credited").value = "";
       showPane("history");
     } else if (where === "new-invoice") {
       $("page-new-invoice").click();

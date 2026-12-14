@@ -1620,6 +1620,34 @@ pub fn invoice_detail(
     state.db().get_invoice_detail(invoice_id).map_err(|e| e.to_string())
 }
 
+/// Saves the invoice in the print sheet as a PDF in the Downloads folder, as the web's
+/// "Download PDF" does, and returns where it went.
+///
+/// The screen puts the invoice in the print sheet first; the PDF is that sheet printed by
+/// the app's own WebView (see `pdf.rs`), so it is the bill as it prints. A file of the
+/// same name — the same invoice saved before — is replaced.
+#[tauri::command]
+pub async fn save_invoice_pdf(
+    invoice_no: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    use tauri::Manager;
+    require_session(&state)?;
+    // The system's Downloads folder; where the desktop never named one (a Linux session
+    // without XDG user folders), the conventional ~/Downloads, created if need be.
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))
+        .map_err(|e| format!("no Downloads folder to save into: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(crate::pdf::file_name_for(&invoice_no));
+    crate::pdf::print_to_pdf(&window, &path).await?;
+    Ok(path.display().to_string())
+}
+
 /// Today's invoices, newest first. An empty list on a quiet morning — not an error.
 #[tauri::command]
 pub fn list_todays_invoices(state: State<'_, AppState>) -> Result<Vec<Invoice>, String> {

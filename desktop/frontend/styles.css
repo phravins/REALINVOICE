@@ -30,7 +30,7 @@
   color: var(--color-ink-2);
 }
 
-.print-bar #print-now { margin-left: auto; }
+.print-bar #print-pdf { margin-left: auto; }
 
 /* A document, not a responsive layout: it keeps its page width and the overlay pans,
    rather than reflowing into something that is not what comes out of the printer. */
