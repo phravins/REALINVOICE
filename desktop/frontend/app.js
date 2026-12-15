@@ -6544,6 +6544,15 @@
       title =
         "The back office has paused syncing for this till. It keeps billing, and " +
         "everything waiting goes as soon as somebody turns it back on there.";
+    } else if (view.office_busy) {
+      // A 429: this till asked more often than its share this minute and was told how
+      // long to wait. Like a pause, nothing is wrong and nothing needs doing.
+      tone = "warn";
+      text = "Back office busy — retrying";
+      title =
+        "The back office asked this till to wait a moment. It tries again in " +
+        view.retry_in_seconds +
+        " s, and nothing waiting is lost.";
     } else if (view.configured && !view.token_set) {
       tone = "idle";
       text = "Not registered";
@@ -6632,6 +6641,8 @@
       state = "Sync disabled — invalid token";
     } else if (view.paused_by_office) {
       state = "Paused by the back office";
+    } else if (view.office_busy) {
+      state = "Back office busy — trying again in " + view.retry_in_seconds + " s";
     } else if (!view.configured) {
       state = "Not linked — no address set";
     } else if (!view.token_set) {
@@ -6688,6 +6699,13 @@
     }
     if (view.last_error) {
       rows.push(["Last problem", view.last_error]);
+    }
+    if (view.office_busy) {
+      rows.push([
+        "Busy",
+        "The back office asked this till to wait before sending again. Billing is " +
+          "unaffected, and everything waiting goes when the wait is over.",
+      ]);
     }
     if (view.paused_by_office) {
       rows.push([
