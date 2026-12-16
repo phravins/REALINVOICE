@@ -15,8 +15,13 @@
 //! not glued to the sequence, because `RI-A` is the series and `0001` is its first
 //! document.
 //!
-//! The same rule caps the number at **sixteen characters**, which is where
-//! `MAX_SERIES_TAG` comes from: `RI-XXX-2026-0001` is exactly sixteen.
+//! The same rule (and Rule 53, for credit notes) caps the number at **sixteen
+//! characters**. `MAX_SERIES_TAG` keeps the first ten thousand inside it:
+//! `RI-XXX-2026-9999` is exactly sixteen. Past 9,999 the sequence grows a digit, so how
+//! many documents a series can number in a year depends on its tag
+//! ([`series_capacity`]): 9,999 with three characters, 99,999 with two, 9,99,999 with
+//! one, and 9,99,99,999 with none. A series that is full refuses the next number rather
+//! than print a seventeenth character; a shorter tag starts a new series.
 //!
 //! An empty tag produces the old format byte for byte, and that is the whole of the
 //! compatibility story. Numbers already issued are on printed invoices and in filed
@@ -93,6 +98,48 @@ pub const CREDIT_NOTE_PREFIX: &str = "CN";
 /// could be mistaken for an invoice number is a number somebody will eventually pay
 /// against — or file a return on.
 pub const QUOTE_PREFIX: &str = "Q";
+
+/// The most characters GST allows a tax invoice or credit note number: Rule 46(b) and
+/// Rule 53, "not exceeding sixteen characters".
+pub const MAX_TAX_DOCUMENT_NO: usize = 16;
+
+/// Whether a series numbers tax documents, and so is held to sixteen characters. A
+/// quotation is an offer, not a tax document, and is not.
+fn is_tax_document(prefix: &str) -> bool {
+    prefix == INVOICE_PREFIX || prefix == CREDIT_NOTE_PREFIX
+}
+
+/// The most documents `prefix`'s series can number in one financial year with `tag`, and
+/// stay within sixteen characters. Everything but the sequence is fixed (`RI-`, the tag
+/// and its hyphen, `2026-`), so what is left is how many digits the sequence may grow to.
+pub fn series_capacity(prefix: &str, tag: &str) -> u32 {
+    if !is_tax_document(prefix) {
+        return u32::MAX;
+    }
+    let tag_part = if tag.is_empty() { 0 } else { tag.chars().count() + 1 };
+    let fixed = prefix.chars().count() + 1 + tag_part + "2026-".len();
+    let digits = MAX_TAX_DOCUMENT_NO.saturating_sub(fixed).min(9) as u32;
+    10u32.pow(digits).saturating_sub(1)
+}
+
+/// `n` with Indian digit grouping: 9,999 / 99,999 / 9,99,999. How the shop reads numbers.
+fn grouped(n: u32) -> String {
+    let digits = n.to_string();
+    if digits.len() <= 3 {
+        return digits;
+    }
+    let (head, last3) = digits.split_at(digits.len() - 3);
+    let mut pairs: Vec<&str> = Vec::new();
+    let mut rest = head;
+    while rest.len() > 2 {
+        let (front, pair) = rest.split_at(rest.len() - 2);
+        pairs.push(pair);
+        rest = front;
+    }
+    pairs.push(rest);
+    pairs.reverse();
+    format!("{},{last3}", pairs.join(","))
+}
 
 /// Formats a sequence number for a financial year, in `tag`'s series.
 pub fn format_invoice_no(tag: &str, fy: i32, sequence: u32) -> String {
@@ -188,6 +235,22 @@ pub fn next_document_no(
     let next = last
         .checked_add(1)
         .ok_or_else(|| CoreError::Invalid(format!("{prefix} sequence exhausted for FY {fy}")))?;
+
+    // Refused rather than printed: a seventeen-character invoice number is wrong on paper
+    // and in the return, and nothing can renumber it afterwards. A full series is
+    // closed, not broken, and the way on is a new one.
+    let capacity = series_capacity(prefix, tag);
+    if next > capacity {
+        let series = format_document_no(prefix, tag, fy, 0);
+        let series = series.trim_end_matches("-0000");
+        return Err(CoreError::Invalid(format!(
+            "the {series} series has used all {} numbers it has this financial year \u{2014} \
+             one more would be longer than the sixteen characters GST allows. Give this till \
+             a shorter series tag in Settings \u{203a} Sync: that starts a new series, which \
+             GST permits, and billing carries on.",
+            grouped(capacity)
+        )));
+    }
     Ok(format_document_no(prefix, tag, fy, next))
 }
 
@@ -301,17 +364,61 @@ mod tests {
     #[test]
     fn the_longest_number_a_tag_can_produce_is_the_sixteen_gst_allows() {
         // Rule 46(b) caps the serial number at sixteen characters. This is the boundary
-        // the tag length exists to hold, so it is asserted rather than trusted.
+        // `MAX_SERIES_TAG` was chosen against.
         let longest = format_invoice_no("XYZ", 2026, 9999);
         assert_eq!(longest, "RI-XYZ-2026-9999");
         assert_eq!(longest.chars().count(), 16);
         assert_eq!(format_credit_note_no("XYZ", 2026, 9999).chars().count(), 16);
+    }
 
-        // Past 9999 the sequence grows a digit and the number grows with it. That is a
-        // shop issuing ten thousand invoices in one year from one node, which is beyond
-        // what this format can carry compliantly — flagged here so the next person finds
-        // it as a known edge rather than as a surprise at filing time.
-        assert_eq!(format_invoice_no("XYZ", 2026, 10_000).chars().count(), 17);
+    #[test]
+    fn how_many_a_series_holds_depends_on_its_tag() {
+        assert_eq!(series_capacity(INVOICE_PREFIX, "XYZ"), 9_999);
+        assert_eq!(series_capacity(INVOICE_PREFIX, "XY"), 99_999);
+        assert_eq!(series_capacity(INVOICE_PREFIX, "X"), 999_999);
+        assert_eq!(series_capacity(INVOICE_PREFIX, ""), 99_999_999);
+        assert_eq!(series_capacity(CREDIT_NOTE_PREFIX, "XYZ"), 9_999);
+        // An offer is not a tax document.
+        assert_eq!(series_capacity(QUOTE_PREFIX, "XYZ"), u32::MAX);
+
+        // And each capacity is exactly the last number that fits.
+        for tag in ["XYZ", "XY", "X", ""] {
+            let last = format_invoice_no(tag, 2026, series_capacity(INVOICE_PREFIX, tag));
+            assert_eq!(last.chars().count(), MAX_TAX_DOCUMENT_NO, "{last}");
+        }
+    }
+
+    #[test]
+    fn past_9999_the_sequence_grows_a_digit_while_it_still_fits() {
+        assert_eq!(next_invoice_no("", 2026, Some("RI-2026-9999")).unwrap(), "RI-2026-10000");
+        assert_eq!(
+            next_invoice_no("XY", 2026, Some("RI-XY-2026-9999")).unwrap(),
+            "RI-XY-2026-10000"
+        );
+        assert_eq!(
+            next_quote_no("XYZ", 2026, Some("Q-XYZ-2026-9999")).unwrap(),
+            "Q-XYZ-2026-10000"
+        );
+    }
+
+    #[test]
+    fn a_full_series_refuses_the_next_number_and_says_what_to_do() {
+        let err = next_invoice_no("XYZ", 2026, Some("RI-XYZ-2026-9999")).unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains("RI-XYZ-2026"), "{message}");
+        assert!(message.contains("9,999"), "{message}");
+        assert!(message.contains("shorter series tag"), "{message}");
+        assert!(next_credit_note_no("XYZ", 2026, Some("CN-XYZ-2026-9999")).is_err());
+        assert!(next_invoice_no("XY", 2026, Some("RI-XY-2026-99999")).is_err());
+    }
+
+    #[test]
+    fn capacities_read_the_way_the_shop_writes_them() {
+        assert_eq!(grouped(999), "999");
+        assert_eq!(grouped(9_999), "9,999");
+        assert_eq!(grouped(99_999), "99,999");
+        assert_eq!(grouped(999_999), "9,99,999");
+        assert_eq!(grouped(99_999_999), "9,99,99,999");
     }
 
     #[test]

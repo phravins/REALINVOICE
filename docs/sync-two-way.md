@@ -481,9 +481,6 @@ deletion: the merged-away row goes, unless its bills point at it.
 
 ## Still to do
 
-- **Ten thousand invoices in one year from one tagged node** would produce a
-  seventeen-character number, one past what Rule 46(b) allows. Asserted as a known edge in
-  `numbering.rs` rather than handled.
 - **Retention.** `deletes` and `sync_applied` grow without bound. Both are small per row,
   but neither is ever pruned.
 - **No end-to-end test in CI.** Each end is tested against the other's described shape,

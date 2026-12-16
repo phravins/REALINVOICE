@@ -6870,6 +6870,9 @@
     if (document.activeElement !== box) box.value = view.tag || "";
     box.maxLength = view.max_length;
     $("series-sample").textContent = view.sample;
+    // How many this series can number before the sixteen-character limit closes it.
+    $("series-capacity").textContent =
+      "up to " + Number(view.capacity).toLocaleString("en-IN");
   }
 
   function refreshSeries() {

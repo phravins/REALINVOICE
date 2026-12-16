@@ -785,6 +785,9 @@ pub struct SeriesTagView {
     /// see the shape before they commit to it.
     pub sample: String,
     pub max_length: usize,
+    /// How many invoices this series can number in a financial year before the next one
+    /// would pass the sixteen characters GST allows. A shorter tag holds more.
+    pub capacity: u32,
 }
 
 impl SeriesTagView {
@@ -794,6 +797,10 @@ impl SeriesTagView {
             tag: tag.to_string(),
             sample: realinvoice_core::format_invoice_no(tag, fy, 1),
             max_length: realinvoice_core::MAX_SERIES_TAG,
+            capacity: realinvoice_core::numbering::series_capacity(
+                realinvoice_core::numbering::INVOICE_PREFIX,
+                tag,
+            ),
         }
     }
 }

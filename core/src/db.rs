@@ -5602,17 +5602,31 @@ fn round_qty(qty: f64) -> f64 {
 const INTER_STATE_PLACEHOLDER: &str = "__INTER_STATE__";
 
 /// Highest credit note number issued in a financial year, or `None` for a fresh year.
-/// Lexical MAX works for the same reason it does for invoices: fixed prefix, zero-padded.
+/// Numeric order, for the reason [`HIGHEST_IN_SERIES`] gives.
 fn highest_credit_note_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
     let pattern = crate::numbering::series_like(crate::numbering::CREDIT_NOTE_PREFIX, tag, fy);
-    Ok(conn
-        .query_row(
-            "SELECT MAX(credit_note_no) FROM credit_notes WHERE credit_note_no LIKE ?1",
-            [pattern],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten())
+    highest_in_series(conn, "credit_notes", "credit_note_no", &pattern)
+}
+
+/// The highest number in one series, in NUMERIC order: longest first, then by text.
+///
+/// Not `MAX(no)`. Text order puts `RI-2026-9999` after `RI-2026-10000`, so from the
+/// ten-thousandth document of a year the text maximum hands back a number already issued,
+/// and the UNIQUE column refuses every document after it. Within one series everything
+/// before the sequence is fixed by the pattern and the sequence is zero-padded to at least
+/// four digits, so a longer number is a larger one and equal lengths compare as text.
+const HIGHEST_IN_SERIES: &str = "SELECT {column} FROM {table} WHERE {column} LIKE ?1
+      ORDER BY length({column}) DESC, {column} DESC LIMIT 1";
+
+fn highest_in_series(
+    conn: &Connection,
+    table: &str,
+    column: &str,
+    pattern: &str,
+) -> Result<Option<String>> {
+    // Table and column are this file's constants, never input.
+    let sql = HIGHEST_IN_SERIES.replace("{table}", table).replace("{column}", column);
+    Ok(conn.query_row(&sql, [pattern], |row| row.get::<_, String>(0)).optional()?)
 }
 
 fn credit_note_from_row(row: &Row<'_>) -> rusqlite::Result<CreditNote> {
@@ -5634,16 +5648,12 @@ fn credit_note_from_row(row: &Row<'_>) -> rusqlite::Result<CreditNote> {
 }
 
 /// Highest invoice number issued in a financial year, or `None` for a fresh year.
-/// Lexical MAX works because the numbers are fixed-prefix and zero-padded. Takes a
-/// connection rather than `&self` so it can be called from inside the transaction that
-/// will insert the number it hands back.
+/// Numeric order, for the reason [`HIGHEST_IN_SERIES`] gives. Takes a connection rather
+/// than `&self` so it can be called from inside the transaction that will insert the
+/// number it hands back.
 fn highest_invoice_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
     let pattern = crate::numbering::series_like(crate::numbering::INVOICE_PREFIX, tag, fy);
-    Ok(conn.query_row(
-        "SELECT MAX(invoice_no) FROM invoices WHERE invoice_no LIKE ?1",
-        [pattern],
-        |row| row.get::<_, Option<String>>(0),
-    )?)
+    highest_in_series(conn, "invoices", "invoice_no", &pattern)
 }
 
 /// Inserts one invoice line and queues it. Shared by `create_invoice` and `add_line_item`.
@@ -6232,16 +6242,10 @@ fn parse_date(raw: Option<&str>) -> Result<Option<NaiveDate>> {
     }
 }
 
+/// Numeric order, for the reason [`HIGHEST_IN_SERIES`] gives.
 fn highest_quote_no(conn: &Connection, tag: &str, fy: i32) -> Result<Option<String>> {
     let pattern = crate::numbering::series_like(crate::numbering::QUOTE_PREFIX, tag, fy);
-    Ok(conn
-        .query_row(
-            "SELECT MAX(quote_no) FROM quotations WHERE quote_no LIKE ?1",
-            [pattern],
-            |row| row.get::<_, Option<String>>(0),
-        )
-        .optional()?
-        .flatten())
+    highest_in_series(conn, "quotations", "quote_no", &pattern)
 }
 
 fn quotation_from_row(row: &Row<'_>) -> rusqlite::Result<Quotation> {
