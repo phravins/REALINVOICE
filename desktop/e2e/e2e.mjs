@@ -113,6 +113,13 @@ await step('06-bill', async () => {
   await d.keys(KEY.F2); await pause(400); await d.keys('TMT'); await pause(700);
   await d.click('#picker-results [data-pick="0"]'); await pause(700);
   check('a line enables save', !(await d.js(() => document.getElementById('print-lock').disabled)));
+  // The web's header fields: Net 30 moves the due date; reference, RCM and notes print.
+  await d.js(() => { const t = document.getElementById('inv-terms'); t.value = '30'; t.dispatchEvent(new Event('change')); });
+  const due = await d.js(() => document.getElementById('inv-due').value);
+  const want = await d.js(() => { const x = new Date(); x.setDate(x.getDate() + 30); return [x.getFullYear(), String(x.getMonth() + 1).padStart(2, '0'), String(x.getDate()).padStart(2, '0')].join('-'); });
+  check('Net 30 sets the due date', due === want, due + ' vs ' + want);
+  await d.type('#inv-ref', 'PO-4471'); await d.click('#inv-rcm');
+  await d.type('#inv-notes', 'Deliver to the side gate.');
   await d.shot(path.join(SHOTS, '06a-filled.png'));
   await d.click('#print-lock');
   check('invoice saved', await d.wait(() => !document.getElementById('saved-actions').hidden, 8000));
@@ -123,7 +130,18 @@ await step('06-bill', async () => {
   check('document prints bank and terms', doc && doc.includes('IFSC IDIB000C012') && doc.includes('Goods once sold'));
   check('Bill to prints the address and the GSTIN state', doc && doc.includes('8 Residency Road, Bengaluru 560025') && doc.includes('GSTIN: 29AACCN5678K1ZS') && doc.includes('State: Karnataka (29)'));
   check('inter-state bill prints IGST', doc && doc.includes('IGST'));
+  check('the bill prints its due date, reference and notes', doc && doc.includes('Due date') && doc.includes('PO-4471') && doc.includes('Deliver to the side gate.'));
+  check('reverse charge prints Yes', doc && /Reverse charge\s*Yes/.test(doc), (doc || '').match(/Reverse charge.{0,8}/)?.[0]);
   await d.shot(path.join(SHOTS, '06b-document.png'));
+  // Download PDF: the same bill, saved by the WebView into the Downloads folder.
+  await d.click('#print-pdf');
+  const saved = await d.wait(() => /^Saved .+ as .+\.pdf\.$/.test(document.getElementById('status-line').textContent), 30000);
+  const said = await text('#status-line');
+  const pdfPath = saved ? said.replace(/^Saved \S+ as /, '').replace(/\.$/, '') : '';
+  const pdf = pdfPath && fs.existsSync(pdfPath) ? fs.readFileSync(pdfPath) : null;
+  check('Download PDF writes a PDF', !!pdf && pdf.subarray(0, 5).toString() === '%PDF-' && pdf.length > 2000, said);
+  check('the PDF is named after the invoice', /RI-2026-0001\.pdf$/.test(pdfPath), pdfPath);
+  check('the preview stays open after saving from it', await visible('#print-overlay'));
   await d.click('#print-close'); await pause(300);
 });
 
@@ -137,6 +155,26 @@ await step('07-cancel-bill', async () => {
   check('discarded, on Invoices', (await text('#page-title')).includes('Invoices'));
   const rows = await d.js(() => document.querySelectorAll('#history-body tr').length);
   check('the saved invoice is listed', rows >= 1, String(rows));
+});
+
+await step('07b-dashboard', async () => {
+  await nav('analytics');
+  check('dashboard drawn from the real database', await d.wait(() => !!document.getElementById('q-billed'), 6000));
+  const billed = await text('#q-billed .stat-value');
+  check('money billed is the saved bill', /^₹[1-9]/.test(billed || ''), billed);
+  check('net revenue agrees with money billed', (await text('#kpi-revenue .stat-value')) === billed);
+  check('money pending answers', /^₹/.test((await text('#q-pending .stat-value')) || ''));
+  check('the registered buyer is all B2B', (await text('#registration-chart')).includes('100%'), await text('#registration-chart'));
+  check('top customers names the buyer', (await text('#top-customers')).includes('Vaanavil Systems Pvt Ltd'));
+  check('top items shows the HSN', (await text('#top-items')).includes('HSN 7214'), await text('#top-items'));
+  check('the live line says when', /^Live · updated \d\d:\d\d:\d\d$/.test(await text('#an-updated')), await text('#an-updated'));
+  await d.click('#q-pending');
+  check('money pending opens Receivables', await d.wait(() => document.querySelector('[data-report="receivables"]').dataset.active === 'true' && !!document.getElementById('ageing-total')));
+  check('a cash sale leaves nothing outstanding', (await text('#ageing-total')) === '₹0.00' && (await text('#rp-body')).includes('Nothing outstanding.'), await text('#ageing-total'));
+  await nav('analytics');
+  await d.wait(() => !!document.querySelector('#top-customers [data-dash-customer]'), 6000);
+  await d.click('#top-customers [data-dash-customer]');
+  check('a top customer opens their page', await d.wait(() => document.getElementById('page-title').textContent.trim() === 'Vaanavil Systems Pvt Ltd'));
 });
 
 await step('08-rename', async () => {
@@ -155,6 +193,20 @@ await step('09-series', async () => {
   check('series change asks', await dialogOpen());
   await d.click('#app-confirm-cancel'); await pause(300);
   check('cancel keeps the series', !(await dialogOpen()) && (await text('#series-msg')) === '');
+});
+
+await step('10-password', async () => {
+  await d.click('#settings-tabs [data-settings="account"]'); await pause(400);
+  check('account page names the person', (await text('#account-rows')).includes('owner'));
+  await d.type('#pw-current', 'not-my-password'); await d.type('#pw-new', 'counter-2027!'); await d.type('#pw-new2', 'counter-2027!');
+  await d.click('#pw-save');
+  check('a wrong current password is refused', await d.wait(() => /current password is wrong/.test(document.getElementById('pw-msg').textContent)), await text('#pw-msg'));
+  await d.type('#pw-current', 'counter-2026!'); await d.click('#pw-save');
+  check('the password is changed', await d.wait(() => /^Password changed/.test(document.getElementById('pw-msg').textContent)), await text('#pw-msg'));
+  await d.click('#pw-signout');
+  check('log out returns to sign-in', await d.wait(() => !document.getElementById('login-screen').hidden));
+  await d.type('#login-user', 'owner'); await d.type('#login-pass', 'counter-2027!'); await d.click('#login-submit');
+  check('the new password signs in', await d.wait(() => !document.getElementById('shell').hidden));
 });
 
 const errs = await d.js(() => window.__errs || []);

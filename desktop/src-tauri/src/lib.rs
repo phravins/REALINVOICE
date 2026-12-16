@@ -6,6 +6,7 @@
 //! screen is stage 2.
 
 pub mod commands;
+pub mod pdf;
 pub mod state;
 
 use tauri::Manager;
@@ -38,6 +39,7 @@ pub fn run() {
             commands::create_first_user,
             commands::login,
             commands::logout,
+            commands::change_password,
             commands::get_theme,
             commands::set_theme,
             commands::node_status,
@@ -95,6 +97,7 @@ pub fn run() {
             commands::set_credit_limit,
             commands::check_credit_limit,
             commands::analytics,
+            commands::receivables,
             commands::sync_status,
             commands::sync_now,
             commands::set_sync_endpoint,
@@ -111,6 +114,7 @@ pub fn run() {
             commands::list_todays_invoices,
             commands::list_invoices,
             commands::invoice_detail,
+            commands::save_invoice_pdf,
             commands::creditable_lines,
             commands::create_credit_note,
             commands::credit_history,

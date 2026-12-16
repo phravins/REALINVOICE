@@ -480,3 +480,27 @@ fn the_demo_customers_have_addresses_except_the_walk_in() {
     let customers = realinvoice_core::seed::demo_customers();
     assert!(customers.iter().filter(|c| c.gstin.is_some()).all(|c| c.address.is_some()));
 }
+
+#[test]
+fn customers_are_found_by_gstin_as_on_the_web() {
+    let mut db = Db::open_in_memory().unwrap();
+    db.create_customer(&NewCustomer {
+        name: "Kaveri Hardware".into(),
+        gstin: Some("33AAGCK9021P1Z7".into()),
+        place_of_supply: "TN".into(),
+        mobile: "9000000050".into(),
+        price_list_id: None,
+        credit_limit: None,
+        address: None,
+    })
+    .unwrap();
+    customer(&mut db, "TN", "9000000051");
+    let found = db
+        .list_customers(&CustomerFilter {
+            text: Some("aagck9021".into()),
+            ..CustomerFilter::default()
+        })
+        .unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].customer.name, "Kaveri Hardware");
+}

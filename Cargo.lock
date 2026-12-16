@@ -2728,12 +2728,16 @@ name = "realinvoice-desktop"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "gtk",
  "realinvoice-core",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tempfile",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

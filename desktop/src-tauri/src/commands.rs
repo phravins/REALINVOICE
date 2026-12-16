@@ -9,15 +9,15 @@ use chrono::{DateTime, Local, NaiveDateTime, TimeZone};
 use realinvoice_core::{
     auth, gst, sync, CompanyProfile, ConvertQuotation, CreditCheck, CreditNote, CreditNoteDetail,
     CreditableLine, Customer, CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal,
-    DateRange, DemoDataCleared, DiscountType, DiscountedTotals, GlanceToday, GstSummary, Invoice,
-    InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet, InvoiceSummary, Item, ItemFilter,
-    ItemPrice, ItemPriceRow, LinePriceChoice, Lockout, LoginOutcome, NewCreditNote,
-    NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment, NewPurchase,
-    NewPurchaseLine, NewQuotation, NewStockAdjustment, NewUser, PaymentMix, PriceChange, PriceList,
-    PricedItem, Purchase, PurchaseDetail, Quotation, QuotationDetail, QuotationFilter,
-    QuotationSummary, QuoteStatus, RecordedPayment, ResolvedRate, Role, SalesRegister,
-    SalesSummary, StockLedgerEntry, StockMovement, StockWarning, SyncStatus, TopItem, TopItemSort,
-    User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
+    DashboardFigures, DateRange, DemoDataCleared, DiscountType, DiscountedTotals, GlanceToday,
+    GstSummary, Invoice, InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet, InvoiceSummary,
+    InvoiceTerms, Item, ItemFilter, ItemPrice, ItemPriceRow, LinePriceChoice, Lockout,
+    LoginOutcome, NewCreditNote, NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine,
+    NewItem, NewPayment, NewPurchase, NewPurchaseLine, NewQuotation, NewStockAdjustment, NewUser,
+    PaymentMix, PriceChange, PriceList, PricedItem, Purchase, PurchaseDetail, Quotation,
+    QuotationDetail, QuotationFilter, QuotationSummary, QuoteStatus, Receivables, RecordedPayment,
+    ResolvedRate, Role, SalesRegister, SalesSummary, StockLedgerEntry, StockMovement, StockWarning,
+    SyncStatus, TopItem, TopItemSort, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -154,6 +154,39 @@ pub fn login(
         }
         LoginOutcome::Invalid => {
             Err(LoginError::invalid(state.db().recent_failed_logins(&username).unwrap_or(0)))
+        }
+        LoginOutcome::LockedOut(lockout) => Err(LoginError::locked_out(&lockout)),
+    }
+}
+
+/// Changes the signed-in person's own password, as the web's Account & security does.
+///
+/// The username is the session's, never the caller's: nobody changes another account's
+/// password from here. A wrong current password counts as a failed sign-in.
+#[tauri::command]
+pub fn change_password(
+    current: String,
+    new_password: String,
+    state: State<'_, AppState>,
+) -> Result<(), LoginError> {
+    let session = require_session(&state).map_err(|message| LoginError {
+        kind: "error".to_string(),
+        message,
+        retry_after_seconds: None,
+        attempts_remaining: None,
+    })?;
+    let username = session.user.username;
+    let outcome =
+        state.db().change_password(&username, &current, &new_password).map_err(LoginError::from)?;
+    match outcome {
+        LoginOutcome::Ok(_) => Ok(()),
+        LoginOutcome::Invalid => {
+            let mut err =
+                LoginError::invalid(state.db().recent_failed_logins(&username).unwrap_or(0));
+            err.message = err
+                .message
+                .replace("Incorrect username or password", "The current password is wrong");
+            Err(err)
         }
         LoginOutcome::LockedOut(lockout) => Err(LoginError::locked_out(&lockout)),
     }
@@ -1369,20 +1402,47 @@ pub struct AnalyticsReport {
     pub daily: Vec<DailyTotal>,
     pub top_items: Vec<TopItem>,
     pub payments: Vec<PaymentMix>,
+    /// The owner questions, net GST per component, B2B/B2C and Top customers.
+    pub figures: DashboardFigures,
+    /// The period of the same length just before, for the trend tags; `None` when the
+    /// caller asked for none.
+    pub previous: Option<SalesSummary>,
 }
 
 /// The figures behind the Analytics pane. Every one of them is added up by core; nothing
 /// here computes money, and neither does the JavaScript that displays it.
 #[tauri::command]
-pub fn analytics(range: DateRange, state: State<'_, AppState>) -> Result<AnalyticsReport, String> {
+///
+/// `series` widens the chart only (the web draws at least a fortnight, so a single day is
+/// seen against the days before it); `previous` is the period the trend tags compare with.
+pub fn analytics(
+    range: DateRange,
+    series: Option<DateRange>,
+    previous: Option<DateRange>,
+    state: State<'_, AppState>,
+) -> Result<AnalyticsReport, String> {
     require_session(&state)?;
     let db = state.db();
+    let err = |e: realinvoice_core::CoreError| e.to_string();
     Ok(AnalyticsReport {
-        summary: db.sales_summary(&range).map_err(|e| e.to_string())?,
-        daily: db.daily_totals(&range).map_err(|e| e.to_string())?,
-        top_items: db.top_items(&range, 8).map_err(|e| e.to_string())?,
-        payments: db.payment_mix(&range).map_err(|e| e.to_string())?,
+        summary: db.sales_summary(&range).map_err(err)?,
+        daily: db.daily_totals(series.as_ref().unwrap_or(&range)).map_err(err)?,
+        top_items: db.top_items(&range, 5).map_err(err)?,
+        payments: db.payment_mix(&range).map_err(err)?,
+        figures: db.dashboard_figures(&range, 5).map_err(err)?,
+        previous: match previous {
+            Some(p) => Some(db.sales_summary(&p).map_err(err)?),
+            None => None,
+        },
     })
+}
+
+/// The web's Receivables report as of today: who owes, aged by how late it is.
+#[tauri::command]
+pub fn receivables(state: State<'_, AppState>) -> Result<Receivables, String> {
+    require_session(&state)?;
+    let today = chrono::Local::now().date_naive().to_string();
+    state.db().receivables(&today).map_err(|e| e.to_string())
 }
 
 /// Saves the transaction. Core does the work in one transaction: allocate the next
@@ -1399,9 +1459,12 @@ pub fn create_invoice(
     payload: NewInvoicePayload,
     expected: Option<ExpectedTotals>,
     approval: Option<OwnerApproval>,
+    terms: Option<InvoiceTerms>,
     state: State<'_, AppState>,
 ) -> Result<SavedInvoice, String> {
     let session = require_session(&state)?;
+    // The web's header fields; a bill saved without them is the same bill it always was.
+    let terms = terms.unwrap_or_default();
 
     let mut new_invoice = NewInvoice::from(payload);
     // Attribution is derived, never supplied: the cashier does not pick their own name,
@@ -1439,7 +1502,7 @@ pub fn create_invoice(
         check_expected_totals(&expected, &totals)?;
     }
 
-    let invoice = db.create_invoice(&new_invoice).map_err(|e| e.to_string())?;
+    let invoice = db.create_invoice_with_terms(&new_invoice, &terms).map_err(|e| e.to_string())?;
     let lines = db.invoice_lines(invoice.id).map_err(|e| e.to_string())?;
     let queued_sync_rows = db.pending_sync_rows().map_err(|e| e.to_string())?.len();
 
@@ -1625,6 +1688,34 @@ pub fn invoice_detail(
 ) -> Result<Option<InvoiceDetail>, String> {
     require_session(&state)?;
     state.db().get_invoice_detail(invoice_id).map_err(|e| e.to_string())
+}
+
+/// Saves the invoice in the print sheet as a PDF in the Downloads folder, as the web's
+/// "Download PDF" does, and returns where it went.
+///
+/// The screen puts the invoice in the print sheet first; the PDF is that sheet printed by
+/// the app's own WebView (see `pdf.rs`), so it is the bill as it prints. A file of the
+/// same name — the same invoice saved before — is replaced.
+#[tauri::command]
+pub async fn save_invoice_pdf(
+    invoice_no: String,
+    window: tauri::WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    use tauri::Manager;
+    require_session(&state)?;
+    // The system's Downloads folder; where the desktop never named one (a Linux session
+    // without XDG user folders), the conventional ~/Downloads, created if need be.
+    let dir = app
+        .path()
+        .download_dir()
+        .or_else(|_| app.path().home_dir().map(|home| home.join("Downloads")))
+        .map_err(|e| format!("no Downloads folder to save into: {e}"))?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(crate::pdf::file_name_for(&invoice_no));
+    crate::pdf::print_to_pdf(&window, &path).await?;
+    Ok(path.display().to_string())
 }
 
 /// Today's invoices, newest first. An empty list on a quiet morning — not an error.
