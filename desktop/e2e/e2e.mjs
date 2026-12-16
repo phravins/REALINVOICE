@@ -150,6 +150,7 @@ await step('08-rename', async () => {
 
 await step('09-series', async () => {
   await d.click('#settings-tabs [data-settings="numbering"]'); await pause(500);
+  check('the series says how many it can number', /^up to [\d,]+$/.test(await text('#series-capacity') || ''));
   await d.type('#series-tag', 'K'); await d.click('#series-save'); await pause(400);
   check('series change asks', await dialogOpen());
   await d.click('#app-confirm-cancel'); await pause(300);

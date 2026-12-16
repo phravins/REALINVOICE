@@ -1376,7 +1376,9 @@
                   <span class="font-medium" id="series-clash-example">RI-2026-0001</span> and their bills
                   would clash. Give each one a short tag — <span class="font-medium">A</span>,
                   <span class="font-medium">B</span>, or the shop's initials — and leave the first till
-                  blank to keep the numbers it already has. GST allows a separate series per till.</p>
+                  blank to keep the numbers it already has. GST allows a separate series per till.
+                  A shorter tag holds more: GST caps an invoice number at sixteen characters, so
+                  one letter leaves room for 9,99,999 invoices a year and three letters for 9,999.</p>
               </div>
               <form class="flex flex-wrap items-end gap-4" id="series-form" autocomplete="off">
                 <div class="field mb-0 w-40">
@@ -1387,6 +1389,10 @@
                 <div class="field mb-0">
                   <span class="field-label">Next invoice</span>
                   <span class="flex h-8 items-center font-medium text-ink" id="series-sample">—</span>
+                </div>
+                <div class="field mb-0">
+                  <span class="field-label">Invoices a year</span>
+                  <span class="flex h-8 items-center font-medium text-ink" id="series-capacity">—</span>
                 </div>
                 <button type="submit" id="series-save" class="btn">Save series</button>
                 <span class="text-xs text-ink-2" id="series-msg" aria-live="polite"></span>
