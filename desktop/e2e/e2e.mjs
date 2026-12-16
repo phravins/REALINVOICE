@@ -113,6 +113,13 @@ await step('06-bill', async () => {
   await d.keys(KEY.F2); await pause(400); await d.keys('TMT'); await pause(700);
   await d.click('#picker-results [data-pick="0"]'); await pause(700);
   check('a line enables save', !(await d.js(() => document.getElementById('print-lock').disabled)));
+  // The web's header fields: Net 30 moves the due date; reference, RCM and notes print.
+  await d.js(() => { const t = document.getElementById('inv-terms'); t.value = '30'; t.dispatchEvent(new Event('change')); });
+  const due = await d.js(() => document.getElementById('inv-due').value);
+  const want = await d.js(() => { const x = new Date(); x.setDate(x.getDate() + 30); return [x.getFullYear(), String(x.getMonth() + 1).padStart(2, '0'), String(x.getDate()).padStart(2, '0')].join('-'); });
+  check('Net 30 sets the due date', due === want, due + ' vs ' + want);
+  await d.type('#inv-ref', 'PO-4471'); await d.click('#inv-rcm');
+  await d.type('#inv-notes', 'Deliver to the side gate.');
   await d.shot(path.join(SHOTS, '06a-filled.png'));
   await d.click('#print-lock');
   check('invoice saved', await d.wait(() => !document.getElementById('saved-actions').hidden, 8000));
@@ -123,6 +130,8 @@ await step('06-bill', async () => {
   check('document prints bank and terms', doc && doc.includes('IFSC IDIB000C012') && doc.includes('Goods once sold'));
   check('Bill to prints the address and the GSTIN state', doc && doc.includes('8 Residency Road, Bengaluru 560025') && doc.includes('GSTIN: 29AACCN5678K1ZS') && doc.includes('State: Karnataka (29)'));
   check('inter-state bill prints IGST', doc && doc.includes('IGST'));
+  check('the bill prints its due date, reference and notes', doc && doc.includes('Due date') && doc.includes('PO-4471') && doc.includes('Deliver to the side gate.'));
+  check('reverse charge prints Yes', doc && /Reverse charge\s*Yes/.test(doc), (doc || '').match(/Reverse charge.{0,8}/)?.[0]);
   await d.shot(path.join(SHOTS, '06b-document.png'));
   // Download PDF: the same bill, saved by the WebView into the Downloads folder.
   await d.click('#print-pdf');

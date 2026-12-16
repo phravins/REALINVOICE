@@ -2309,6 +2309,10 @@
     $("saved-actions").hidden = !on || quoting;
     // A saved invoice's discount is part of the document now, not a control.
     $("invoice-discount").hidden = on;
+    // So are its terms, reference and notes: shown as saved, no longer editable.
+    ["inv-terms", "inv-due", "inv-ref", "inv-rcm", "inv-notes"].forEach(function (id) {
+      $(id).disabled = on;
+    });
     if (on) closeLineDiscount();
 
     // "Saving…" was the last thing this row said; the banner has superseded it.
@@ -2429,6 +2433,7 @@
           payload: buildPayload(),
           expected: expected,
           approval: credentials,
+          terms: currentTerms(),
         });
       })
       .then(function (saved) {
@@ -2488,6 +2493,53 @@
   }
 
   /** Clears the card back to a fresh empty state for the next customer. */
+  /* ------------------------------------------------------------- invoice terms */
+
+  /** Today plus `days`, as `YYYY-MM-DD`. */
+  function daysFromToday(days) {
+    var d = new Date();
+    d.setDate(d.getDate() + days);
+    return iso(d);
+  }
+
+  /** A blank bill's terms: due on receipt, today; no reference, notes or RCM. */
+  function resetTerms() {
+    $("inv-terms").value = "0";
+    $("inv-due").value = iso(new Date());
+    $("inv-due").min = iso(new Date());
+    $("inv-ref").value = "";
+    $("inv-rcm").checked = false;
+    $("inv-notes").value = "";
+  }
+
+  /** What the save sends beside the bill. Blank text is sent as nothing. */
+  function currentTerms() {
+    return {
+      due_date: $("inv-due").value || null,
+      reference_no: $("inv-ref").value.trim() || null,
+      notes: $("inv-notes").value.trim() || null,
+      reverse_charge: $("inv-rcm").checked,
+    };
+  }
+
+  // The web's rule: terms drive the due date; a due date typed by hand that the terms
+  // would not give makes the terms "Custom date".
+  $("inv-terms").addEventListener("change", function () {
+    var days = $("inv-terms").value;
+    if (days !== "custom") $("inv-due").value = daysFromToday(Number(days));
+  });
+  resetTerms();
+
+  $("inv-due").addEventListener("change", function () {
+    var days = $("inv-terms").value;
+    if (days === "custom" || $("inv-due").value !== daysFromToday(Number(days))) {
+      var match = ["0", "7", "15", "30", "45", "60"].filter(function (d) {
+        return daysFromToday(Number(d)) === $("inv-due").value;
+      })[0];
+      $("inv-terms").value = match || "custom";
+    }
+  });
+
   function newTransaction() {
     customer = null;
     rows = [];
@@ -2508,6 +2560,7 @@
     setMsg("id-msg", "", false);
     closeLineDiscount();
     setPayment("cash");
+    resetTerms();
     $("inv-no").hidden = true;
     $("inv-no").textContent = "";
 
@@ -2963,7 +3016,9 @@
       "<p>State: " + escapeHtml(stateName(issuerState)) + "</p>" +
       (co ? para(co.email) + para(co.phone) : "") +
       "<p>Billing desk · " + escapeHtml(node) + "</p>";
+    // The bill's own notes first, then the seller's standing terms, as the web prints them.
     var payTo =
+      para(invoice.notes, "invoice-preserve-lines") +
       (co ? para(co.invoice_terms, "invoice-preserve-lines") : "") +
       (co && co.bank_account
         ? '<p id="invoice-bank">Bank: ' + escapeHtml(co.bank_name || "") + " · A/c " +
@@ -3033,8 +3088,12 @@
       '<dl class="invoice-metadata">' +
       "<div><dt>Invoice date</dt><dd>" + escapeHtml(shortDate(invoice.date)) + "</dd></div>" +
       "<div><dt>Place of supply</dt><dd>" + escapeHtml(stateName(buyer.place_of_supply)) + "</dd></div>" +
-      "<div><dt>Reverse charge</dt><dd>No</dd></div>" +
+      "<div><dt>Reverse charge</dt><dd>" + (invoice.reverse_charge ? "Yes" : "No") + "</dd></div>" +
       "<div><dt>Payment type</dt><dd>" + escapeHtml(titleCase(invoice.payment_type)) + "</dd></div>" +
+      (invoice.due_date
+        ? "<div><dt>Due date</dt><dd>" + escapeHtml(shortDate(invoice.due_date)) + "</dd></div>" : "") +
+      (invoice.reference_no
+        ? "<div><dt>Reference / PO</dt><dd>" + escapeHtml(invoice.reference_no) + "</dd></div>" : "") +
       "</dl>" +
       '<section class="invoice-lines-section"><h3 class="invoice-section-label">Line items</h3>' +
       '<div class="invoice-table-scroll"><table class="invoice-lines"><thead><tr>' +
@@ -3658,6 +3717,8 @@
       : "New invoice";
     if (currentPane === "billing") setPageTitle("billing");
     $("quote-fields").hidden = !quoting;
+    $("invoice-fields").hidden = quoting;
+    $("invoice-notes").hidden = quoting;
     $("quote-abandon").hidden = !quoting;
 
     // A quotation has no payment. Nothing has been settled, and how it will be is asked

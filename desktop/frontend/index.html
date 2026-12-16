@@ -433,6 +433,38 @@
                   <p class="text-xs text-ink-3" data-section-summary="payment">Paid in cash</p>
                 </div>
 
+                <!-- Invoice-only, as the web's form: when it falls due, the buyer's reference,
+                     and reverse charge. The bill is dated today; the due date follows the
+                     terms, and typing one makes the terms "Custom date", as on the web. -->
+                <div class="contents" id="invoice-fields">
+                  <div class="space-y-1.5">
+                    <label class="field-label" for="inv-terms">Payment terms</label>
+                    <select id="inv-terms" class="select w-full">
+                      <option value="0" selected>Due on receipt</option>
+                      <option value="7">Net 7</option>
+                      <option value="15">Net 15</option>
+                      <option value="30">Net 30</option>
+                      <option value="45">Net 45</option>
+                      <option value="60">Net 60</option>
+                      <option value="custom">Custom date</option>
+                    </select>
+                  </div>
+                  <div class="space-y-1.5">
+                    <label class="field-label" for="inv-due">Due date</label>
+                    <input id="inv-due" type="date" class="input w-full" />
+                  </div>
+                  <div class="space-y-1.5">
+                    <label class="field-label" for="inv-ref">Reference / PO</label>
+                    <input id="inv-ref" type="text" maxlength="80" placeholder="PO-4471" autocomplete="off" class="input w-full" />
+                  </div>
+                  <div class="space-y-1.5">
+                    <span class="field-label">Reverse charge</span>
+                    <label class="flex h-8 items-center gap-2 text-ink-2">
+                      <input id="inv-rcm" type="checkbox" class="checkbox" /> Recipient pays the tax (RCM)
+                    </label>
+                  </div>
+                </div>
+
                 <!-- Quotation-only: how long the offer stands, and a note for the buyer. -->
                 <div class="contents" id="quote-fields" hidden>
                   <div class="space-y-1.5">
@@ -624,6 +656,16 @@
                 </div>
                 <p class="text-xs text-ink-2" id="id-msg" aria-live="polite"></p>
               </div>
+            </section>
+
+            <!-- The web's Notes: printed on the invoice. A quotation has its own note. -->
+            <section id="invoice-notes">
+              <div class="mb-3">
+                <h2 class="section-title mb-0">Notes</h2>
+                <p class="mt-0.5 text-ink-2">Printed on the invoice — terms, bank details, a thank-you.</p>
+              </div>
+              <textarea id="inv-notes" rows="3" maxlength="2000" placeholder="Payment by NEFT to …"
+                        class="textarea w-full"></textarea>
             </section>
 
             <!-- UPI: a placeholder until QR codes land with the payments stage. -->

@@ -681,3 +681,97 @@ fn ageing_buckets_follow_the_webs_boundaries() {
         assert_eq!(realinvoice_core::AgeingBucket::for_days(days), bucket, "{days} days");
     }
 }
+
+/* ------------------------------------------------------------- invoice terms */
+
+fn terms(due: Option<&str>) -> realinvoice_core::InvoiceTerms {
+    realinvoice_core::InvoiceTerms {
+        due_date: due.map(str::to_string),
+        reference_no: Some("  PO-4471 ".into()),
+        notes: Some("Deliver to the side gate.".into()),
+        reverse_charge: true,
+    }
+}
+
+fn credit_bill(date: &str) -> NewInvoice {
+    let mut db = seeded_db();
+    let buyer = customer(&db, "9840012345");
+    let cement = item(&db, "CEM-OPC-53").id;
+    let _ = &mut db;
+    NewInvoice {
+        customer_id: buyer.id,
+        date: Some(date.into()),
+        payment_type: "credit".into(),
+        created_by_user_id: None,
+        lines: vec![line(cement, 2.0)],
+        invoice_discount_type: DiscountType::None,
+        invoice_discount_value: 0.0,
+    }
+}
+
+#[test]
+fn an_invoice_keeps_its_terms_reference_notes_and_reverse_charge() {
+    let mut db = seeded_db();
+    let new = credit_bill(DAY);
+    let saved = db.create_invoice_with_terms(&new, &terms(Some("2026-10-21"))).unwrap();
+    assert_eq!(saved.due_date.as_deref(), Some("2026-10-21"));
+    assert_eq!(saved.reference_no.as_deref(), Some("PO-4471"), "trimmed");
+    assert_eq!(saved.notes.as_deref(), Some("Deliver to the side gate."));
+    assert!(saved.reverse_charge);
+
+    // Read back as stored, and carried to the back office in the queued row.
+    let read = db.get_invoice(saved.id).unwrap().unwrap();
+    assert_eq!(read, saved);
+    let queued =
+        db.pending_sync_rows().unwrap().into_iter().rfind(|r| r.table_name == "invoices").unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&queued.payload_json).unwrap();
+    assert_eq!(payload["due_date"], "2026-10-21");
+    assert_eq!(payload["reference_no"], "PO-4471");
+    assert_eq!(payload["reverse_charge"], true);
+
+    // Without terms a bill has none, and is due the day it was raised.
+    let plain = db.create_invoice(&credit_bill(DAY)).unwrap();
+    assert_eq!(plain.due_date, None);
+    assert!(!plain.reverse_charge);
+}
+
+#[test]
+fn terms_are_checked_as_the_web_checks_them() {
+    let mut db = seeded_db();
+    let new = credit_bill(DAY);
+    assert!(
+        db.create_invoice_with_terms(&new, &terms(Some("2026-09-20"))).is_err(),
+        "due before the bill"
+    );
+    assert!(db.create_invoice_with_terms(&new, &terms(Some("21/10/2026"))).is_err());
+    let long_ref =
+        realinvoice_core::InvoiceTerms { reference_no: Some("x".repeat(81)), ..Default::default() };
+    assert!(db.create_invoice_with_terms(&new, &long_ref).is_err());
+    let long_notes =
+        realinvoice_core::InvoiceTerms { notes: Some("n".repeat(2001)), ..Default::default() };
+    assert!(db.create_invoice_with_terms(&new, &long_notes).is_err());
+    let blank = realinvoice_core::InvoiceTerms {
+        due_date: Some(" ".into()),
+        reference_no: Some("".into()),
+        ..Default::default()
+    };
+    let saved = db.create_invoice_with_terms(&new, &blank).unwrap();
+    assert_eq!((saved.due_date, saved.reference_no), (None, None), "blanks are nothing");
+}
+
+#[test]
+fn receivables_age_a_bill_from_its_due_date() {
+    let mut db = seeded_db();
+    // Raised on DAY, due thirty days later: on day 45 it is fifteen days late, not 45.
+    db.create_invoice_with_terms(&credit_bill(DAY), &terms(Some("2026-10-21"))).unwrap();
+    let report = db.receivables("2026-11-05").unwrap();
+    let row = report.open.iter().find(|r| r.due == "2026-10-21").unwrap();
+    assert_eq!(row.days_overdue, 15);
+    assert_eq!(row.bucket, realinvoice_core::AgeingBucket::D30);
+    // Before it falls due it is not yet due, however old the bill.
+    let early = db.receivables("2026-10-20").unwrap();
+    assert_eq!(
+        early.open.iter().find(|r| r.due == "2026-10-21").unwrap().bucket,
+        realinvoice_core::AgeingBucket::Current
+    );
+}

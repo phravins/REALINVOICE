@@ -11,13 +11,13 @@ use realinvoice_core::{
     CreditableLine, Customer, CustomerFilter, CustomerLedger, CustomerSummary, DailyTotal,
     DashboardFigures, DateRange, DemoDataCleared, DiscountType, DiscountedTotals, GlanceToday,
     GstSummary, Invoice, InvoiceDetail, InvoiceFilter, InvoiceLine, InvoiceNet, InvoiceSummary,
-    Item, ItemFilter, ItemPrice, ItemPriceRow, LinePriceChoice, Lockout, LoginOutcome,
-    NewCreditNote, NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine, NewItem, NewPayment,
-    NewPurchase, NewPurchaseLine, NewQuotation, NewStockAdjustment, NewUser, PaymentMix,
-    PriceChange, PriceList, PricedItem, Purchase, PurchaseDetail, Quotation, QuotationDetail,
-    QuotationFilter, QuotationSummary, QuoteStatus, Receivables, RecordedPayment, ResolvedRate,
-    Role, SalesRegister, SalesSummary, StockLedgerEntry, StockMovement, StockWarning, SyncStatus,
-    TopItem, TopItemSort, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
+    InvoiceTerms, Item, ItemFilter, ItemPrice, ItemPriceRow, LinePriceChoice, Lockout,
+    LoginOutcome, NewCreditNote, NewCreditNoteLine, NewCustomer, NewInvoice, NewInvoiceLine,
+    NewItem, NewPayment, NewPurchase, NewPurchaseLine, NewQuotation, NewStockAdjustment, NewUser,
+    PaymentMix, PriceChange, PriceList, PricedItem, Purchase, PurchaseDetail, Quotation,
+    QuotationDetail, QuotationFilter, QuotationSummary, QuoteStatus, Receivables, RecordedPayment,
+    ResolvedRate, Role, SalesRegister, SalesSummary, StockLedgerEntry, StockMovement, StockWarning,
+    SyncStatus, TopItem, TopItemSort, User, LOGIN_WINDOW_MINUTES, MAX_FAILED_LOGINS,
 };
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -1452,9 +1452,12 @@ pub fn create_invoice(
     payload: NewInvoicePayload,
     expected: Option<ExpectedTotals>,
     approval: Option<OwnerApproval>,
+    terms: Option<InvoiceTerms>,
     state: State<'_, AppState>,
 ) -> Result<SavedInvoice, String> {
     let session = require_session(&state)?;
+    // The web's header fields; a bill saved without them is the same bill it always was.
+    let terms = terms.unwrap_or_default();
 
     let mut new_invoice = NewInvoice::from(payload);
     // Attribution is derived, never supplied: the cashier does not pick their own name,
@@ -1492,7 +1495,7 @@ pub fn create_invoice(
         check_expected_totals(&expected, &totals)?;
     }
 
-    let invoice = db.create_invoice(&new_invoice).map_err(|e| e.to_string())?;
+    let invoice = db.create_invoice_with_terms(&new_invoice, &terms).map_err(|e| e.to_string())?;
     let lines = db.invoice_lines(invoice.id).map_err(|e| e.to_string())?;
     let queued_sync_rows = db.pending_sync_rows().map_err(|e| e.to_string())?.len();
 

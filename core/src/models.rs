@@ -556,6 +556,33 @@ pub struct Invoice {
     pub cancelled_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_reason: Option<String>,
+    /// When the bill falls due, `YYYY-MM-DD`. `None` means the day it was raised.
+    #[serde(default)]
+    pub due_date: Option<String>,
+    /// The buyer's reference or purchase order number.
+    #[serde(default)]
+    pub reference_no: Option<String>,
+    /// Free text printed on the bill.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// Tax on this supply is payable by the buyer under reverse charge.
+    #[serde(default)]
+    pub reverse_charge: bool,
+}
+
+/// The invoice header beyond who, what and how they paid: the web's payment terms, due
+/// date, reference / PO, notes and reverse charge. Passed beside a [`NewInvoice`] rather
+/// than inside it, and all optional — [`InvoiceTerms::default`] is a bill without them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InvoiceTerms {
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub reference_no: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub reverse_charge: bool,
 }
 
 /// An invoice as the history list shows it: the invoice plus who it was billed to.
@@ -962,8 +989,8 @@ pub struct OpenReceivable {
     pub customer_id: i64,
     pub customer_name: String,
     pub date: String,
-    /// When it fell due. A till keeps no credit terms, so a bill is due the day it is
-    /// raised — the web's rule for a customer with no credit days.
+    /// When it fell due: the invoice's own due date, else the day it was raised — the
+    /// web's rule for a customer with no credit days.
     pub due: String,
     pub outstanding: f64,
     pub days_overdue: i64,

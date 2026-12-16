@@ -21,7 +21,8 @@ const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst
      grand_total, payment_type, sync_status, created_at, created_by_user_id,
      pre_discount_subtotal, discount_amount, invoice_discount_type,
      invoice_discount_value, invoice_discount_amount,
-     amount_paid, amount_due, payment_status, cancelled_at, cancel_reason";
+     amount_paid, amount_due, payment_status, cancelled_at, cancel_reason,
+     due_date, reference_no, notes, reverse_charge";
 
 /// Every column of `items`, in the order [`item_from_row`] reads them. Same reason
 /// [`INVOICE_COLUMNS`] exists: the stock columns were added to four queries at once, and
@@ -1671,6 +1672,18 @@ impl Db {
     /// GST against the customer's place of supply, and queues a `sync_queue` row for the
     /// invoice and for every line.
     pub fn create_invoice(&mut self, new: &NewInvoice) -> Result<Invoice> {
+        self.create_invoice_with_terms(new, &InvoiceTerms::default())
+    }
+
+    /// [`Db::create_invoice`] with the web's header fields: payment terms as a due date,
+    /// the buyer's reference, notes and reverse charge. Checked as the web checks them: a
+    /// due date is a real date not before the invoice's, a reference is at most 80
+    /// characters and notes at most 2,000. Blank text is stored as nothing.
+    pub fn create_invoice_with_terms(
+        &mut self,
+        new: &NewInvoice,
+        terms: &InvoiceTerms,
+    ) -> Result<Invoice> {
         let customer = self
             .get_customer(new.customer_id)?
             .ok_or_else(|| CoreError::NotFound(format!("customer {}", new.customer_id)))?;
@@ -1712,6 +1725,7 @@ impl Db {
         // IMMEDIATE takes the write lock up front, so the number is read and used under
         // the same lock that inserts it. Allocating before the transaction would let two
         // consoles billing at the same moment read the same highest number and collide.
+        let terms = clean_terms(terms, date)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let invoice = Self::insert_invoice(
             &tx,
@@ -1723,6 +1737,7 @@ impl Db {
             new.invoice_discount_value,
             &new.payment_type,
             new.created_by_user_id,
+            &terms,
         )?;
         tx.commit()?;
         Ok(invoice)
@@ -1747,6 +1762,7 @@ impl Db {
         invoice_discount_value: f64,
         payment_type: &str,
         created_by_user_id: Option<i64>,
+        terms: &InvoiceTerms,
     ) -> Result<Invoice> {
         let fy = financial_year(date);
         let tag = series_tag_of(tx)?;
@@ -1773,9 +1789,10 @@ impl Db {
                   invoice_discount_type, invoice_discount_value, invoice_discount_amount,
                   subtotal, cgst, sgst, igst,
                   grand_total, payment_type, amount_paid, amount_due, payment_status,
-                  sync_status, created_at, created_by_user_id)
+                  sync_status, created_at, created_by_user_id,
+                  due_date, reference_no, notes, reverse_charge)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                     ?15, ?16, ?17, 'pending', ?18, ?19)",
+                     ?15, ?16, ?17, 'pending', ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 invoice_no,
                 date.to_string(),
@@ -1796,6 +1813,10 @@ impl Db {
                 payment_status.as_str(),
                 created_at,
                 created_by_user_id,
+                terms.due_date,
+                terms.reference_no,
+                terms.notes,
+                terms.reverse_charge as i64,
             ],
         )?;
         let invoice_id = tx.last_insert_rowid();
@@ -1824,6 +1845,10 @@ impl Db {
             created_by_user_id,
             cancelled_at: None,
             cancel_reason: None,
+            due_date: terms.due_date.clone(),
+            reference_no: terms.reference_no.clone(),
+            notes: terms.notes.clone(),
+            reverse_charge: terms.reverse_charge,
         };
 
         // Queued before its lines, not after. The sync worker sends in queue order, so a
@@ -2046,7 +2071,8 @@ impl Db {
                     i.created_by_user_id, i.pre_discount_subtotal, i.discount_amount,
                     i.invoice_discount_type, i.invoice_discount_value,
                     i.invoice_discount_amount, i.amount_paid, i.amount_due,
-                    i.payment_status, i.cancelled_at, i.cancel_reason, c.name, c.mobile,
+                    i.payment_status, i.cancelled_at, i.cancel_reason,
+                    i.due_date, i.reference_no, i.notes, i.reverse_charge, c.name, c.mobile,
                     (SELECT COUNT(*) FROM invoice_lines l WHERE l.invoice_id = i.id),
                     u.display_name,
                     COALESCE((SELECT SUM(n.grand_total) FROM credit_notes n
@@ -2082,12 +2108,12 @@ impl Db {
             |row| {
                 Ok(InvoiceSummary {
                     invoice: invoice_from_row(row)?,
-                    customer_name: row.get(23)?,
-                    customer_mobile: row.get(24)?,
-                    line_count: row.get(25)?,
-                    created_by: row.get(26)?,
-                    credited_total: gst::round_money(row.get(27)?),
-                    credit_note_count: row.get(28)?,
+                    customer_name: row.get(27)?,
+                    customer_mobile: row.get(28)?,
+                    line_count: row.get(29)?,
+                    created_by: row.get(30)?,
+                    credited_total: gst::round_money(row.get(31)?),
+                    credit_note_count: row.get(32)?,
                 })
             },
         )?;
@@ -3533,6 +3559,7 @@ impl Db {
             quote.invoice_discount_value,
             &convert.payment_type,
             convert.created_by_user_id,
+            &InvoiceTerms::default(),
         )?;
 
         Self::write_quotation_status(&tx, quotation_id, QuoteStatus::Converted, Some(invoice.id))?;
@@ -4936,13 +4963,14 @@ impl Db {
         let as_of_date = NaiveDate::parse_from_str(as_of, "%Y-%m-%d")
             .map_err(|_| CoreError::Invalid(format!("not a date: {as_of}")))?;
         let mut stmt = self.conn.prepare(
-            "SELECT v.id, v.invoice_no, v.customer_id, c.name, v.date, v.amount_due
+            "SELECT v.id, v.invoice_no, v.customer_id, c.name, v.date, v.amount_due,
+                    COALESCE(v.due_date, v.date)
                FROM invoices v
                JOIN customers c ON c.id = v.customer_id
               WHERE v.amount_due > 0.005
                 AND v.cancelled_at IS NULL
                 AND v.date <= ?1
-              ORDER BY v.date, v.id",
+              ORDER BY COALESCE(v.due_date, v.date), v.id",
         )?;
         let rows = stmt.query_map([as_of], |row| {
             Ok((
@@ -4952,12 +4980,13 @@ impl Db {
                 row.get::<_, String>(3)?,
                 row.get::<_, String>(4)?,
                 row.get::<_, f64>(5)?,
+                row.get::<_, String>(6)?,
             ))
         })?;
         let mut open = Vec::new();
         for row in rows {
-            let (invoice_id, invoice_no, customer_id, customer_name, date, owed) = row?;
-            let due = date.get(..10).unwrap_or(&date).to_string();
+            let (invoice_id, invoice_no, customer_id, customer_name, date, owed, due) = row?;
+            let due = due.get(..10).unwrap_or(&due).to_string();
             let days = NaiveDate::parse_from_str(&due, "%Y-%m-%d")
                 .map(|d| (as_of_date - d).num_days().max(0))
                 .unwrap_or(0);
@@ -6307,6 +6336,36 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Item> {
     })
 }
 
+/// [`InvoiceTerms`] as stored: trimmed, blanks as nothing, and checked against the web's
+/// rules so a bill the till accepts is one the back office accepts too.
+fn clean_terms(terms: &InvoiceTerms, date: NaiveDate) -> Result<InvoiceTerms> {
+    let text = |value: &Option<String>| {
+        value.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+    };
+    let due_date = match text(&terms.due_date) {
+        None => None,
+        Some(d) => {
+            let due = NaiveDate::parse_from_str(&d, "%Y-%m-%d")
+                .map_err(|_| CoreError::Invalid(format!("due date must be YYYY-MM-DD, got {d}")))?;
+            if due < date {
+                return Err(CoreError::Invalid(
+                    "the due date cannot be before the invoice date".into(),
+                ));
+            }
+            Some(due.to_string())
+        }
+    };
+    let reference_no = text(&terms.reference_no);
+    if reference_no.as_ref().is_some_and(|r| r.chars().count() > 80) {
+        return Err(CoreError::Invalid("the reference is longer than 80 characters".into()));
+    }
+    let notes = text(&terms.notes);
+    if notes.as_ref().is_some_and(|n| n.chars().count() > 2000) {
+        return Err(CoreError::Invalid("the notes are longer than 2,000 characters".into()));
+    }
+    Ok(InvoiceTerms { due_date, reference_no, notes, reverse_charge: terms.reverse_charge })
+}
+
 fn invoice_from_row(row: &Row<'_>) -> rusqlite::Result<Invoice> {
     Ok(Invoice {
         id: row.get(0)?,
@@ -6333,6 +6392,10 @@ fn invoice_from_row(row: &Row<'_>) -> rusqlite::Result<Invoice> {
             .unwrap_or(PaymentStatus::Unpaid),
         cancelled_at: row.get(21)?,
         cancel_reason: row.get(22)?,
+        due_date: row.get(23)?,
+        reference_no: row.get(24)?,
+        notes: row.get(25)?,
+        reverse_charge: row.get::<_, i64>(26)? != 0,
     })
 }
 
