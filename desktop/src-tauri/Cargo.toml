@@ -23,5 +23,15 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 chrono = { workspace = true }
 
+# The WebViews themselves, for "Download PDF" (src/pdf.rs). Pinned to the versions Tauri
+# already uses, so the handles it gives out are the same types.
+[target.'cfg(target_os = "linux")'.dependencies]
+webkit2gtk = "=2.0.2"
+gtk = "0.18"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Win32_Foundation"] }
+
 [dev-dependencies]
 tempfile = "3"

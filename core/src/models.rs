@@ -413,7 +413,7 @@ pub struct CustomerSummary {
 /// What the Customers list is filtered and ordered by.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct CustomerFilter {
-    /// Substring matched against name or mobile.
+    /// Substring matched against name, GSTIN or mobile, as the web searches.
     #[serde(default)]
     pub text: Option<String>,
     /// Only customers who owe something.
@@ -556,6 +556,33 @@ pub struct Invoice {
     pub cancelled_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cancel_reason: Option<String>,
+    /// When the bill falls due, `YYYY-MM-DD`. `None` means the day it was raised.
+    #[serde(default)]
+    pub due_date: Option<String>,
+    /// The buyer's reference or purchase order number.
+    #[serde(default)]
+    pub reference_no: Option<String>,
+    /// Free text printed on the bill.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// Tax on this supply is payable by the buyer under reverse charge.
+    #[serde(default)]
+    pub reverse_charge: bool,
+}
+
+/// The invoice header beyond who, what and how they paid: the web's payment terms, due
+/// date, reference / PO, notes and reverse charge. Passed beside a [`NewInvoice`] rather
+/// than inside it, and all optional — [`InvoiceTerms::default`] is a bill without them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct InvoiceTerms {
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub reference_no: Option<String>,
+    #[serde(default)]
+    pub notes: Option<String>,
+    #[serde(default)]
+    pub reverse_charge: bool,
 }
 
 /// An invoice as the history list shows it: the invoice plus who it was billed to.
@@ -567,6 +594,12 @@ pub struct InvoiceSummary {
     pub line_count: i64,
     /// Display name of whoever billed it, when it was attributed.
     pub created_by: Option<String>,
+    /// What credit notes against it have taken back, tax included, and how many there
+    /// are: the web's Credits column. Zero and none for an invoice never corrected.
+    #[serde(default)]
+    pub credited_total: f64,
+    #[serde(default)]
+    pub credit_note_count: i64,
 }
 
 /// A saved invoice with everything needed to display or reprint it, with no further
@@ -607,6 +640,10 @@ pub struct InvoiceFilter {
     /// Substring matched against customer name or invoice number.
     #[serde(default)]
     pub text: Option<String>,
+    /// The web's "Any credits" filter: `"credited"` keeps invoices a credit note has
+    /// corrected, `"uncredited"` the rest. Anything else, or none, keeps both.
+    #[serde(default)]
+    pub credited: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
 }
@@ -826,6 +863,9 @@ pub struct TopItem {
     pub stock_quantity: Option<f64>,
     #[serde(default)]
     pub low_stock: bool,
+    /// The item master's HSN/SAC code, shown beside it as the web's dashboard does.
+    #[serde(default)]
+    pub hsn_sac: Option<String>,
 }
 
 /// How a top-sellers list is ranked.
@@ -848,6 +888,168 @@ pub struct PaymentMix {
     pub invoice_count: i64,
     /// Net of credit notes against invoices taken that way.
     pub grand_total: f64,
+}
+
+/// One slice of the period's billing, net of the credit notes against it: a customer on
+/// the dashboard's Top customers, or B2B/B2C on its registration donut.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetShare {
+    pub label: String,
+    /// The customer, for a Top customers row; `None` for a registration slice.
+    #[serde(default)]
+    pub customer_id: Option<i64>,
+    pub gross: f64,
+    pub credited: f64,
+    pub net: f64,
+    pub invoice_count: i64,
+}
+
+/// The dashboard's owner questions and breakdowns that the sales summary does not answer.
+///
+/// The web's dashboard asks these of its own ledger; these are the same questions asked
+/// of the till's, with the same definitions:
+///
+/// * `received` — money that arrived in the period: counter sales and receipts alike,
+///   which on a till are both rows in `payments`.
+/// * `pending` — what customers owe today, whatever the period.
+/// * `cgst`/`sgst`/`igst` — output tax charged less tax reversed by credit notes, per
+///   component, so the Output GST bar shows the net rather than the gross.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct DashboardFigures {
+    pub received: f64,
+    pub pending: f64,
+    pub cgst: f64,
+    pub sgst: f64,
+    pub igst: f64,
+    pub registration: Vec<NetShare>,
+    pub top_customers: Vec<NetShare>,
+}
+
+/// How far past its due date an amount owed is: the web's ageing buckets, shared by
+/// its receivables and payables.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AgeingBucket {
+    /// Not yet due.
+    #[default]
+    Current,
+    /// 1–30 days overdue.
+    D30,
+    /// 31–60 days.
+    D60,
+    /// 61–90 days.
+    D90,
+    /// Over 90 days.
+    Over90,
+}
+
+impl AgeingBucket {
+    /// The bucket for an amount `days` past due (0 when not yet due).
+    pub fn for_days(days: i64) -> Self {
+        match days {
+            d if d <= 0 => AgeingBucket::Current,
+            1..=30 => AgeingBucket::D30,
+            31..=60 => AgeingBucket::D60,
+            61..=90 => AgeingBucket::D90,
+            _ => AgeingBucket::Over90,
+        }
+    }
+}
+
+/// Amounts owed, summed per ageing bucket, and their total.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Ageing {
+    pub current: f64,
+    pub d30: f64,
+    pub d60: f64,
+    pub d90: f64,
+    pub over90: f64,
+    pub total: f64,
+}
+
+impl Ageing {
+    fn add(&mut self, bucket: AgeingBucket, amount: f64) {
+        let slot = match bucket {
+            AgeingBucket::Current => &mut self.current,
+            AgeingBucket::D30 => &mut self.d30,
+            AgeingBucket::D60 => &mut self.d60,
+            AgeingBucket::D90 => &mut self.d90,
+            AgeingBucket::Over90 => &mut self.over90,
+        };
+        *slot = crate::gst::round_money(*slot + amount);
+        self.total = crate::gst::round_money(self.total + amount);
+    }
+}
+
+/// One invoice a customer still owes on.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenReceivable {
+    pub invoice_id: i64,
+    pub invoice_no: String,
+    pub customer_id: i64,
+    pub customer_name: String,
+    pub date: String,
+    /// When it fell due: the invoice's own due date, else the day it was raised — the
+    /// web's rule for a customer with no credit days.
+    pub due: String,
+    pub outstanding: f64,
+    pub days_overdue: i64,
+    pub bucket: AgeingBucket,
+}
+
+/// One customer's open invoices, aged.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomerAgeing {
+    pub customer_id: i64,
+    pub customer_name: String,
+    pub open_count: i64,
+    pub ageing: Ageing,
+}
+
+/// The web's Receivables report: who has to pay, aged by how late it is.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Receivables {
+    pub as_of: String,
+    pub ageing: Ageing,
+    /// Largest total first.
+    pub by_customer: Vec<CustomerAgeing>,
+    /// Oldest due first.
+    pub open: Vec<OpenReceivable>,
+}
+
+impl Receivables {
+    /// Builds the report from open items, adding each into its bucket.
+    pub fn from_open(as_of: String, open: Vec<OpenReceivable>) -> Self {
+        let mut ageing = Ageing::default();
+        let mut by_customer: Vec<CustomerAgeing> = Vec::new();
+        for row in &open {
+            ageing.add(row.bucket, row.outstanding);
+            match by_customer.iter_mut().find(|c| c.customer_id == row.customer_id) {
+                Some(c) => {
+                    c.open_count += 1;
+                    c.ageing.add(row.bucket, row.outstanding);
+                }
+                None => {
+                    let mut a = Ageing::default();
+                    a.add(row.bucket, row.outstanding);
+                    by_customer.push(CustomerAgeing {
+                        customer_id: row.customer_id,
+                        customer_name: row.customer_name.clone(),
+                        open_count: 1,
+                        ageing: a,
+                    });
+                }
+            }
+        }
+        by_customer.sort_by(|a, b| {
+            b.ageing
+                .total
+                .partial_cmp(&a.ageing.total)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.customer_name.cmp(&b.customer_name))
+        });
+        Receivables { as_of, ageing, by_customer, open }
+    }
 }
 
 /// What a sign-in attempt came to.

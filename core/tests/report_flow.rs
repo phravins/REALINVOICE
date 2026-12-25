@@ -560,3 +560,218 @@ fn an_empty_period_exports_a_file_rather_than_nothing() {
     assert!(csv.contains("Net Sales,0.00"));
     assert!(csv.contains("Invoice No,Date,Customer"), "the headers are still there");
 }
+
+/* ----------------------------------------------------------------- dashboard */
+
+#[test]
+fn the_dashboard_splits_net_billing_by_customer_and_registration_as_the_web_does() {
+    let mut db = seeded_db();
+    let t = build_test_day(&mut db);
+
+    // A cash sale to a buyer with no GSTIN: the B2C side.
+    let walk_in = customer(&db, "9000000000");
+    assert!(walk_in.gstin.as_deref().unwrap_or("").is_empty(), "the walk-in has no GSTIN");
+    let cement = item(&db, "CEM-OPC-53").id;
+    let b2c = db
+        .create_invoice(&NewInvoice {
+            customer_id: walk_in.id,
+            date: Some(DAY.into()),
+            payment_type: "cash".into(),
+            created_by_user_id: None,
+            lines: vec![line(cement, 1.0)],
+            invoice_discount_type: DiscountType::None,
+            invoice_discount_value: 0.0,
+        })
+        .unwrap();
+
+    let figures = db.dashboard_figures(&day(), 5).unwrap();
+    let registered =
+        t.full.grand_total + t.discounted.grand_total + t.on_account.grand_total - t.credited;
+
+    // B2B is the registered buyer's three bills less the credit note against one of them.
+    let b2b = figures.registration.iter().find(|r| r.label.starts_with("B2B")).unwrap();
+    assert!((b2b.net - registered).abs() < 0.01, "B2B {} against {registered}", b2b.net);
+    assert!((b2b.credited - t.credited).abs() < 0.01);
+    assert_eq!(b2b.invoice_count, 3);
+    let b2c_row = figures.registration.iter().find(|r| r.label.starts_with("B2C")).unwrap();
+    assert!((b2c_row.net - b2c.grand_total).abs() < 0.01);
+
+    // Top customers: biggest net first, each carrying who it is.
+    assert_eq!(figures.top_customers[0].customer_id, Some(t.full.customer_id));
+    assert!((figures.top_customers[0].net - registered).abs() < 0.01);
+    assert_eq!(figures.top_customers[1].customer_id, Some(walk_in.id));
+    assert_eq!(db.dashboard_figures(&day(), 1).unwrap().top_customers.len(), 1);
+
+    // Output tax per component is net of the credit note, and adds up to the summary's.
+    let summary = db.sales_summary(&day()).unwrap();
+    assert!((figures.cgst + figures.sgst + figures.igst - summary.net_tax).abs() < 0.01);
+
+    // Received is the register's money in; pending is what customers owe now.
+    let register = db.sales_register(&day()).unwrap();
+    assert!((figures.received - register.totals.collected).abs() < 0.01);
+    let owed: f64 = db
+        .list_customers(&Default::default())
+        .unwrap()
+        .iter()
+        .map(|c| c.outstanding.max(0.0))
+        .sum();
+    assert!((figures.pending - owed).abs() < 0.01, "pending {} against {owed}", figures.pending);
+    assert!(figures.pending > 0.0, "the account sale is still part owed");
+}
+
+#[test]
+fn top_items_carry_the_item_masters_hsn() {
+    let mut db = seeded_db();
+    build_test_day(&mut db);
+    let top = db.top_items(&day(), 5).unwrap();
+    let cement = item(&db, "CEM-OPC-53");
+    let row = top.iter().find(|r| r.item_id == cement.id).unwrap();
+    assert_eq!(row.hsn_sac, cement.hsn_sac.filter(|c| !c.trim().is_empty()));
+}
+
+/* --------------------------------------------------------------- receivables */
+
+#[test]
+fn receivables_age_what_is_still_owed_as_the_web_does() {
+    let mut db = seeded_db();
+    let t = build_test_day(&mut db);
+    let cement = item(&db, "CEM-OPC-53").id;
+
+    // Forty-five days on, the part-paid account sale is 31–60 days late; a new account
+    // sale that day is not yet due. Cash sales and the credited bill owe nothing.
+    let as_of = "2026-11-05";
+    let fresh = bill(&mut db, as_of, "credit", vec![line(cement, 1.0)], (DiscountType::None, 0.0));
+    let report = db.receivables(as_of).unwrap();
+
+    let owed_old = t.on_account.grand_total - 5_000.0;
+    assert_eq!(report.open.len(), 2, "{:?}", report.open);
+    assert_eq!(report.open[0].invoice_id, t.on_account.id, "oldest due first");
+    assert_eq!(report.open[0].days_overdue, 45);
+    assert_eq!(report.open[0].bucket, realinvoice_core::AgeingBucket::D60);
+    assert!((report.open[0].outstanding - owed_old).abs() < 0.01);
+    assert_eq!(report.open[1].invoice_id, fresh.id);
+    assert_eq!(report.open[1].bucket, realinvoice_core::AgeingBucket::Current);
+
+    assert!((report.ageing.d60 - owed_old).abs() < 0.01);
+    assert!((report.ageing.current - fresh.grand_total).abs() < 0.01);
+    assert!((report.ageing.total - owed_old - fresh.grand_total).abs() < 0.01);
+    assert_eq!(report.by_customer.len(), 1);
+    assert_eq!(report.by_customer[0].open_count, 2);
+    assert!((report.by_customer[0].ageing.total - report.ageing.total).abs() < 0.01);
+
+    // A bill raised after the report's date is not yet owed as of it.
+    assert_eq!(db.receivables(DAY).unwrap().open.len(), 1);
+    assert!(db.receivables("not a date").is_err());
+}
+
+#[test]
+fn ageing_buckets_follow_the_webs_boundaries() {
+    use realinvoice_core::AgeingBucket::*;
+    let cases = [
+        (0, Current),
+        (1, D30),
+        (30, D30),
+        (31, D60),
+        (60, D60),
+        (61, D90),
+        (90, D90),
+        (91, Over90),
+    ];
+    for (days, bucket) in cases {
+        assert_eq!(realinvoice_core::AgeingBucket::for_days(days), bucket, "{days} days");
+    }
+}
+
+/* ------------------------------------------------------------- invoice terms */
+
+fn terms(due: Option<&str>) -> realinvoice_core::InvoiceTerms {
+    realinvoice_core::InvoiceTerms {
+        due_date: due.map(str::to_string),
+        reference_no: Some("  PO-4471 ".into()),
+        notes: Some("Deliver to the side gate.".into()),
+        reverse_charge: true,
+    }
+}
+
+fn credit_bill(date: &str) -> NewInvoice {
+    let mut db = seeded_db();
+    let buyer = customer(&db, "9840012345");
+    let cement = item(&db, "CEM-OPC-53").id;
+    let _ = &mut db;
+    NewInvoice {
+        customer_id: buyer.id,
+        date: Some(date.into()),
+        payment_type: "credit".into(),
+        created_by_user_id: None,
+        lines: vec![line(cement, 2.0)],
+        invoice_discount_type: DiscountType::None,
+        invoice_discount_value: 0.0,
+    }
+}
+
+#[test]
+fn an_invoice_keeps_its_terms_reference_notes_and_reverse_charge() {
+    let mut db = seeded_db();
+    let new = credit_bill(DAY);
+    let saved = db.create_invoice_with_terms(&new, &terms(Some("2026-10-21"))).unwrap();
+    assert_eq!(saved.due_date.as_deref(), Some("2026-10-21"));
+    assert_eq!(saved.reference_no.as_deref(), Some("PO-4471"), "trimmed");
+    assert_eq!(saved.notes.as_deref(), Some("Deliver to the side gate."));
+    assert!(saved.reverse_charge);
+
+    // Read back as stored, and carried to the back office in the queued row.
+    let read = db.get_invoice(saved.id).unwrap().unwrap();
+    assert_eq!(read, saved);
+    let queued =
+        db.pending_sync_rows().unwrap().into_iter().rfind(|r| r.table_name == "invoices").unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&queued.payload_json).unwrap();
+    assert_eq!(payload["due_date"], "2026-10-21");
+    assert_eq!(payload["reference_no"], "PO-4471");
+    assert_eq!(payload["reverse_charge"], true);
+
+    // Without terms a bill has none, and is due the day it was raised.
+    let plain = db.create_invoice(&credit_bill(DAY)).unwrap();
+    assert_eq!(plain.due_date, None);
+    assert!(!plain.reverse_charge);
+}
+
+#[test]
+fn terms_are_checked_as_the_web_checks_them() {
+    let mut db = seeded_db();
+    let new = credit_bill(DAY);
+    assert!(
+        db.create_invoice_with_terms(&new, &terms(Some("2026-09-20"))).is_err(),
+        "due before the bill"
+    );
+    assert!(db.create_invoice_with_terms(&new, &terms(Some("21/10/2026"))).is_err());
+    let long_ref =
+        realinvoice_core::InvoiceTerms { reference_no: Some("x".repeat(81)), ..Default::default() };
+    assert!(db.create_invoice_with_terms(&new, &long_ref).is_err());
+    let long_notes =
+        realinvoice_core::InvoiceTerms { notes: Some("n".repeat(2001)), ..Default::default() };
+    assert!(db.create_invoice_with_terms(&new, &long_notes).is_err());
+    let blank = realinvoice_core::InvoiceTerms {
+        due_date: Some(" ".into()),
+        reference_no: Some("".into()),
+        ..Default::default()
+    };
+    let saved = db.create_invoice_with_terms(&new, &blank).unwrap();
+    assert_eq!((saved.due_date, saved.reference_no), (None, None), "blanks are nothing");
+}
+
+#[test]
+fn receivables_age_a_bill_from_its_due_date() {
+    let mut db = seeded_db();
+    // Raised on DAY, due thirty days later: on day 45 it is fifteen days late, not 45.
+    db.create_invoice_with_terms(&credit_bill(DAY), &terms(Some("2026-10-21"))).unwrap();
+    let report = db.receivables("2026-11-05").unwrap();
+    let row = report.open.iter().find(|r| r.due == "2026-10-21").unwrap();
+    assert_eq!(row.days_overdue, 15);
+    assert_eq!(row.bucket, realinvoice_core::AgeingBucket::D30);
+    // Before it falls due it is not yet due, however old the bill.
+    let early = db.receivables("2026-10-20").unwrap();
+    assert_eq!(
+        early.open.iter().find(|r| r.due == "2026-10-21").unwrap().bucket,
+        realinvoice_core::AgeingBucket::Current
+    );
+}

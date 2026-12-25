@@ -21,7 +21,8 @@ const INVOICE_COLUMNS: &str = "id, invoice_no, date, customer_id, subtotal, cgst
      grand_total, payment_type, sync_status, created_at, created_by_user_id,
      pre_discount_subtotal, discount_amount, invoice_discount_type,
      invoice_discount_value, invoice_discount_amount,
-     amount_paid, amount_due, payment_status, cancelled_at, cancel_reason";
+     amount_paid, amount_due, payment_status, cancelled_at, cancel_reason,
+     due_date, reference_no, notes, reverse_charge";
 
 /// Every column of `items`, in the order [`item_from_row`] reads them. Same reason
 /// [`INVOICE_COLUMNS`] exists: the stock columns were added to four queries at once, and
@@ -695,6 +696,37 @@ impl Db {
             return Err(CoreError::NotFound(format!("user {user_id}")));
         }
         Ok(())
+    }
+
+    /// Changes a signed-in user's own password, once they have proved the current one.
+    ///
+    /// The current password is checked through [`Db::attempt_login`], so a wrong guess
+    /// here counts against the same limit as one at the sign-in screen: an unattended,
+    /// signed-in till cannot be used to try passwords faster than the door allows. The new
+    /// one is checked for length before anything is attempted, so a short new password
+    /// costs no attempt.
+    pub fn change_password(
+        &mut self,
+        username: &str,
+        current: &str,
+        new_password: &str,
+    ) -> Result<LoginOutcome> {
+        if new_password.len() < auth::MIN_PASSWORD_LEN {
+            return Err(CoreError::Invalid(format!(
+                "the new password must be at least {} characters",
+                auth::MIN_PASSWORD_LEN
+            )));
+        }
+        if new_password == current {
+            return Err(CoreError::Invalid(
+                "the new password is the same as the current one".into(),
+            ));
+        }
+        let outcome = self.attempt_login(username, current)?;
+        if let LoginOutcome::Ok(user) = &outcome {
+            self.set_password(user.id, new_password)?;
+        }
+        Ok(outcome)
     }
 
     // ---------------------------------------------------------------- customers
@@ -1640,6 +1672,18 @@ impl Db {
     /// GST against the customer's place of supply, and queues a `sync_queue` row for the
     /// invoice and for every line.
     pub fn create_invoice(&mut self, new: &NewInvoice) -> Result<Invoice> {
+        self.create_invoice_with_terms(new, &InvoiceTerms::default())
+    }
+
+    /// [`Db::create_invoice`] with the web's header fields: payment terms as a due date,
+    /// the buyer's reference, notes and reverse charge. Checked as the web checks them: a
+    /// due date is a real date not before the invoice's, a reference is at most 80
+    /// characters and notes at most 2,000. Blank text is stored as nothing.
+    pub fn create_invoice_with_terms(
+        &mut self,
+        new: &NewInvoice,
+        terms: &InvoiceTerms,
+    ) -> Result<Invoice> {
         let customer = self
             .get_customer(new.customer_id)?
             .ok_or_else(|| CoreError::NotFound(format!("customer {}", new.customer_id)))?;
@@ -1681,6 +1725,7 @@ impl Db {
         // IMMEDIATE takes the write lock up front, so the number is read and used under
         // the same lock that inserts it. Allocating before the transaction would let two
         // consoles billing at the same moment read the same highest number and collide.
+        let terms = clean_terms(terms, date)?;
         let tx = self.conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let invoice = Self::insert_invoice(
             &tx,
@@ -1692,6 +1737,7 @@ impl Db {
             new.invoice_discount_value,
             &new.payment_type,
             new.created_by_user_id,
+            &terms,
         )?;
         tx.commit()?;
         Ok(invoice)
@@ -1716,6 +1762,7 @@ impl Db {
         invoice_discount_value: f64,
         payment_type: &str,
         created_by_user_id: Option<i64>,
+        terms: &InvoiceTerms,
     ) -> Result<Invoice> {
         let fy = financial_year(date);
         let tag = series_tag_of(tx)?;
@@ -1742,9 +1789,10 @@ impl Db {
                   invoice_discount_type, invoice_discount_value, invoice_discount_amount,
                   subtotal, cgst, sgst, igst,
                   grand_total, payment_type, amount_paid, amount_due, payment_status,
-                  sync_status, created_at, created_by_user_id)
+                  sync_status, created_at, created_by_user_id,
+                  due_date, reference_no, notes, reverse_charge)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14,
-                     ?15, ?16, ?17, 'pending', ?18, ?19)",
+                     ?15, ?16, ?17, 'pending', ?18, ?19, ?20, ?21, ?22, ?23)",
             params![
                 invoice_no,
                 date.to_string(),
@@ -1765,6 +1813,10 @@ impl Db {
                 payment_status.as_str(),
                 created_at,
                 created_by_user_id,
+                terms.due_date,
+                terms.reference_no,
+                terms.notes,
+                terms.reverse_charge as i64,
             ],
         )?;
         let invoice_id = tx.last_insert_rowid();
@@ -1793,6 +1845,10 @@ impl Db {
             created_by_user_id,
             cancelled_at: None,
             cancel_reason: None,
+            due_date: terms.due_date.clone(),
+            reference_no: terms.reference_no.clone(),
+            notes: terms.notes.clone(),
+            reverse_charge: terms.reverse_charge,
         };
 
         // Queued before its lines, not after. The sync worker sends in queue order, so a
@@ -2015,9 +2071,13 @@ impl Db {
                     i.created_by_user_id, i.pre_discount_subtotal, i.discount_amount,
                     i.invoice_discount_type, i.invoice_discount_value,
                     i.invoice_discount_amount, i.amount_paid, i.amount_due,
-                    i.payment_status, i.cancelled_at, i.cancel_reason, c.name, c.mobile,
+                    i.payment_status, i.cancelled_at, i.cancel_reason,
+                    i.due_date, i.reference_no, i.notes, i.reverse_charge, c.name, c.mobile,
                     (SELECT COUNT(*) FROM invoice_lines l WHERE l.invoice_id = i.id),
-                    u.display_name
+                    u.display_name,
+                    COALESCE((SELECT SUM(n.grand_total) FROM credit_notes n
+                               WHERE n.original_invoice_id = i.id), 0),
+                    (SELECT COUNT(*) FROM credit_notes n WHERE n.original_invoice_id = i.id)
                FROM invoices i
                JOIN customers c ON c.id = i.customer_id
                LEFT JOIN users u ON u.id = i.created_by_user_id
@@ -2026,24 +2086,34 @@ impl Db {
                 AND (:pattern IS NULL
                      OR c.name LIKE :pattern COLLATE NOCASE
                      OR i.invoice_no LIKE :pattern COLLATE NOCASE)
+                AND (:credited IS NULL
+                     OR (:credited = 'credited' AND EXISTS
+                          (SELECT 1 FROM credit_notes n WHERE n.original_invoice_id = i.id))
+                     OR (:credited = 'uncredited' AND NOT EXISTS
+                          (SELECT 1 FROM credit_notes n WHERE n.original_invoice_id = i.id)))
               ORDER BY i.date DESC, i.id DESC
               LIMIT :limit",
         )?;
+        let credited =
+            filter.credited.as_deref().filter(|c| matches!(*c, "credited" | "uncredited"));
 
         let rows = stmt.query_map(
             rusqlite::named_params! {
                 ":from": filter.from.as_deref(),
                 ":to": filter.to.as_deref(),
                 ":pattern": pattern.as_deref(),
+                ":credited": credited,
                 ":limit": limit,
             },
             |row| {
                 Ok(InvoiceSummary {
                     invoice: invoice_from_row(row)?,
-                    customer_name: row.get(23)?,
-                    customer_mobile: row.get(24)?,
-                    line_count: row.get(25)?,
-                    created_by: row.get(26)?,
+                    customer_name: row.get(27)?,
+                    customer_mobile: row.get(28)?,
+                    line_count: row.get(29)?,
+                    created_by: row.get(30)?,
+                    credited_total: gst::round_money(row.get(31)?),
+                    credit_note_count: row.get(32)?,
                 })
             },
         )?;
@@ -2826,6 +2896,7 @@ impl Db {
                FROM customers c
               WHERE (?1 = ''
                      OR c.name LIKE ?2 COLLATE NOCASE
+                     OR c.gstin LIKE ?2 COLLATE NOCASE
                      OR c.mobile LIKE ?2)
                 AND (?3 = 0 OR outstanding > 0)
               ORDER BY {order}
@@ -3488,6 +3559,7 @@ impl Db {
             quote.invoice_discount_value,
             &convert.payment_type,
             convert.created_by_user_id,
+            &InvoiceTerms::default(),
         )?;
 
         Self::write_quotation_status(&tx, quotation_id, QuoteStatus::Converted, Some(invoice.id))?;
@@ -4720,7 +4792,8 @@ impl Db {
                     CASE WHEN i.is_stock_tracked = 1 AND i.custom = 0
                           AND i.low_stock_threshold IS NOT NULL
                           AND COALESCE(i.stock_quantity, 0) <= i.low_stock_threshold
-                         THEN 1 ELSE 0 END
+                         THEN 1 ELSE 0 END,
+                    NULLIF(TRIM(i.hsn_sac), '')
                FROM items i
                LEFT JOIN (SELECT l.item_id,
                                  SUM(l.qty) AS qty,
@@ -4754,9 +4827,182 @@ impl Db {
                 credited_revenue: gst::round_money(row.get(6)?),
                 stock_quantity: row.get(7)?,
                 low_stock: row.get::<_, i64>(8)? != 0,
+                hsn_sac: row.get(9)?,
             })
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// The dashboard's figures beyond [`Db::sales_summary`]; see [`DashboardFigures`].
+    ///
+    /// `limit` caps Top customers. Every slice is net of the credit notes issued in the
+    /// range against invoices in that slice, as the web's dashboard counts them: a return
+    /// in October comes off October, whichever month the invoice was raised in.
+    pub fn dashboard_figures(&self, range: &DateRange, limit: i64) -> Result<DashboardFigures> {
+        let (from, to) = (range.from.clone(), range.to.clone());
+
+        let received: f64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(amount), 0) FROM payments
+              WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)",
+            params![from, to],
+            |row| row.get(0),
+        )?;
+
+        // Today's position, not the period's: each customer's balance as the Customers
+        // list works it out, and only the ones that owe. A customer holding credit with
+        // the shop does not cancel out one who owes it.
+        let pending: f64 = self.conn.query_row(
+            "SELECT COALESCE(SUM(owed), 0) FROM (
+                SELECT COALESCE((SELECT SUM(i.amount_due) FROM invoices i
+                                  WHERE i.customer_id = c.id), 0)
+                     - COALESCE((SELECT SUM(p.amount) FROM payments p
+                                  WHERE p.customer_id = c.id
+                                    AND p.invoice_id IS NULL), 0) AS owed
+                  FROM customers c)
+              WHERE owed > 0.005",
+            [],
+            |row| row.get(0),
+        )?;
+
+        let (cgst, sgst, igst): (f64, f64, f64) = self.conn.query_row(
+            "SELECT COALESCE((SELECT SUM(cgst) FROM invoices
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)
+                                 AND cancelled_at IS NULL), 0)
+                  - COALESCE((SELECT SUM(cgst) FROM credit_notes
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)), 0),
+                    COALESCE((SELECT SUM(sgst) FROM invoices
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)
+                                 AND cancelled_at IS NULL), 0)
+                  - COALESCE((SELECT SUM(sgst) FROM credit_notes
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)), 0),
+                    COALESCE((SELECT SUM(igst) FROM invoices
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)
+                                 AND cancelled_at IS NULL), 0)
+                  - COALESCE((SELECT SUM(igst) FROM credit_notes
+                               WHERE (?1 IS NULL OR date >= ?1) AND (?2 IS NULL OR date <= ?2)), 0)",
+            params![from, to],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )?;
+
+        // One query, grouped two ways: by customer for Top customers, and by whether the
+        // customer has a GSTIN for B2B/B2C. Billed and credited are gathered separately and
+        // joined on the key, so a slice with only credits in the range still appears.
+        // Grouped two ways: by customer for Top customers, and by whether the customer has
+        // a GSTIN for B2B/B2C. Billed and credited are gathered separately and joined on the
+        // key, so a slice with only credits in the range still appears, netting negative.
+        let net_shares = |key: &str, label: &str, by_customer: bool, cap: i64| {
+            let sql = format!(
+                "WITH billed AS (
+                     SELECT {key} AS k, COUNT(*) AS n, SUM(v.grand_total) AS gross
+                       FROM invoices v JOIN customers c ON c.id = v.customer_id
+                      WHERE (?1 IS NULL OR v.date >= ?1) AND (?2 IS NULL OR v.date <= ?2)
+                        AND v.cancelled_at IS NULL
+                      GROUP BY k),
+                   credited AS (
+                     SELECT {key} AS k, SUM(cn.grand_total) AS amount
+                       FROM credit_notes cn
+                       JOIN invoices v ON v.id = cn.original_invoice_id
+                       JOIN customers c ON c.id = v.customer_id
+                      WHERE (?1 IS NULL OR cn.date >= ?1) AND (?2 IS NULL OR cn.date <= ?2)
+                      GROUP BY k),
+                   keys AS (SELECT k FROM billed UNION SELECT k FROM credited)
+                 SELECT keys.k, {label}, COALESCE(b.gross, 0), COALESCE(r.amount, 0),
+                        COALESCE(b.n, 0)
+                   FROM keys
+                   LEFT JOIN billed b ON b.k = keys.k
+                   LEFT JOIN credited r ON r.k = keys.k
+                  ORDER BY COALESCE(b.gross, 0) - COALESCE(r.amount, 0) DESC, keys.k
+                  LIMIT ?3"
+            );
+            let mut stmt = self.conn.prepare(&sql)?;
+            let rows = stmt.query_map(params![from, to, cap], |row| {
+                let gross: f64 = row.get(2)?;
+                let credited: f64 = row.get(3)?;
+                Ok(NetShare {
+                    customer_id: if by_customer { Some(row.get(0)?) } else { None },
+                    label: row.get(1)?,
+                    gross: gst::round_money(gross),
+                    credited: gst::round_money(credited),
+                    net: gst::round_money(gross - credited),
+                    invoice_count: row.get(4)?,
+                })
+            })?;
+            rows.collect::<rusqlite::Result<Vec<_>>>().map_err(CoreError::from)
+        };
+
+        let registration = net_shares(
+            "CASE WHEN TRIM(COALESCE(c.gstin, '')) <> '' THEN 1 ELSE 0 END",
+            "CASE keys.k WHEN 1 THEN 'B2B · registered' ELSE 'B2C · unregistered' END",
+            false,
+            -1,
+        )?;
+        let top_customers = net_shares(
+            "v.customer_id",
+            "COALESCE((SELECT c2.name FROM customers c2 WHERE c2.id = keys.k), 'Counter sale')",
+            true,
+            limit,
+        )?;
+
+        Ok(DashboardFigures {
+            received: gst::round_money(received),
+            pending: gst::round_money(pending),
+            cgst: gst::round_money(cgst),
+            sgst: gst::round_money(sgst),
+            igst: gst::round_money(igst),
+            registration,
+            top_customers,
+        })
+    }
+
+    /// Who has to pay, as of `as_of` (`YYYY-MM-DD`): every invoice still owing, aged by
+    /// how far past due it is, oldest due first — the web's Receivables report.
+    ///
+    /// `amount_due` already has payments and credit notes off it, and is zero on a
+    /// cancelled invoice, so an invoice is open exactly when it is above zero.
+    pub fn receivables(&self, as_of: &str) -> Result<Receivables> {
+        let as_of_date = NaiveDate::parse_from_str(as_of, "%Y-%m-%d")
+            .map_err(|_| CoreError::Invalid(format!("not a date: {as_of}")))?;
+        let mut stmt = self.conn.prepare(
+            "SELECT v.id, v.invoice_no, v.customer_id, c.name, v.date, v.amount_due,
+                    COALESCE(v.due_date, v.date)
+               FROM invoices v
+               JOIN customers c ON c.id = v.customer_id
+              WHERE v.amount_due > 0.005
+                AND v.cancelled_at IS NULL
+                AND v.date <= ?1
+              ORDER BY COALESCE(v.due_date, v.date), v.id",
+        )?;
+        let rows = stmt.query_map([as_of], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, String>(4)?,
+                row.get::<_, f64>(5)?,
+                row.get::<_, String>(6)?,
+            ))
+        })?;
+        let mut open = Vec::new();
+        for row in rows {
+            let (invoice_id, invoice_no, customer_id, customer_name, date, owed, due) = row?;
+            let due = due.get(..10).unwrap_or(&due).to_string();
+            let days = NaiveDate::parse_from_str(&due, "%Y-%m-%d")
+                .map(|d| (as_of_date - d).num_days().max(0))
+                .unwrap_or(0);
+            open.push(OpenReceivable {
+                invoice_id,
+                invoice_no,
+                customer_id,
+                customer_name,
+                date,
+                due,
+                outstanding: gst::round_money(owed),
+                days_overdue: days,
+                bucket: AgeingBucket::for_days(days),
+            });
+        }
+        Ok(Receivables::from_open(as_of.to_string(), open))
     }
 
     /// How customers paid, biggest share first.
@@ -6100,6 +6346,36 @@ fn item_from_row(row: &Row<'_>) -> rusqlite::Result<Item> {
     })
 }
 
+/// [`InvoiceTerms`] as stored: trimmed, blanks as nothing, and checked against the web's
+/// rules so a bill the till accepts is one the back office accepts too.
+fn clean_terms(terms: &InvoiceTerms, date: NaiveDate) -> Result<InvoiceTerms> {
+    let text = |value: &Option<String>| {
+        value.as_deref().map(str::trim).filter(|t| !t.is_empty()).map(str::to_string)
+    };
+    let due_date = match text(&terms.due_date) {
+        None => None,
+        Some(d) => {
+            let due = NaiveDate::parse_from_str(&d, "%Y-%m-%d")
+                .map_err(|_| CoreError::Invalid(format!("due date must be YYYY-MM-DD, got {d}")))?;
+            if due < date {
+                return Err(CoreError::Invalid(
+                    "the due date cannot be before the invoice date".into(),
+                ));
+            }
+            Some(due.to_string())
+        }
+    };
+    let reference_no = text(&terms.reference_no);
+    if reference_no.as_ref().is_some_and(|r| r.chars().count() > 80) {
+        return Err(CoreError::Invalid("the reference is longer than 80 characters".into()));
+    }
+    let notes = text(&terms.notes);
+    if notes.as_ref().is_some_and(|n| n.chars().count() > 2000) {
+        return Err(CoreError::Invalid("the notes are longer than 2,000 characters".into()));
+    }
+    Ok(InvoiceTerms { due_date, reference_no, notes, reverse_charge: terms.reverse_charge })
+}
+
 fn invoice_from_row(row: &Row<'_>) -> rusqlite::Result<Invoice> {
     Ok(Invoice {
         id: row.get(0)?,
@@ -6126,6 +6402,10 @@ fn invoice_from_row(row: &Row<'_>) -> rusqlite::Result<Invoice> {
             .unwrap_or(PaymentStatus::Unpaid),
         cancelled_at: row.get(21)?,
         cancel_reason: row.get(22)?,
+        due_date: row.get(23)?,
+        reference_no: row.get(24)?,
+        notes: row.get(25)?,
+        reverse_charge: row.get::<_, i64>(26)? != 0,
     })
 }
 
